@@ -42,6 +42,7 @@ jobs:
         working-directory: capability
     steps:
       - name: Refuse rebuilding a release sequence on another attempt
+        working-directory: ${{ github.workspace }}
         run: test "$GITHUB_RUN_ATTEMPT" = 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

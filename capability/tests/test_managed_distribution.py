@@ -62,3 +62,25 @@ def test_distribution_plan_refuses_unreviewed_or_repeated_runs(
         )
         assert f"publisher={expected}\n" in output.read_text()
         assert "source-revision=" + "a" * 40 + "\n" in output.read_text()
+
+
+@pytest.mark.parametrize("attempt", ["1", "2"])
+def test_attempt_guard_runs_before_any_application_checkout(
+    tmp_path: Path, attempt: str
+) -> None:
+    """A fresh runner can execute the guard without a capability directory."""
+    workflow = Path(__file__).parents[2] / ".github/workflows/managed-build-runtime.yml"
+    document = cast(dict[str, object], yaml.safe_load(workflow.read_text()))
+    jobs = cast(dict[str, dict[str, object]], document["jobs"])
+    steps = cast(list[dict[str, object]], jobs["build"]["steps"])
+    guard = steps[0]
+    assert guard["working-directory"] == "${{ github.workspace }}"
+    assert not (tmp_path / "capability").exists()
+    result = subprocess.run(
+        ["bash", "-c", str(guard["run"])],
+        cwd=tmp_path,
+        env=os.environ | {"GITHUB_RUN_ATTEMPT": attempt},
+        capture_output=True,
+        check=False,
+    )
+    assert (result.returncode == 0) is (attempt == "1")
