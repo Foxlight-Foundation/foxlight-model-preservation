@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from pydantic import JsonValue, TypeAdapter
 from skulk.api.main import API
 from skulk.api.preservation import create_preservation_router
+from skulk.extensions.capability_store import StoreTrustClient
 from skulk.extensions.runtime_artifacts import RuntimeTrust, measure_host
 from skulk.extensions.runtime_install import RuntimeInstaller
 from skulk.extensions.runtime_selection import RuntimeSelector
@@ -200,6 +201,23 @@ async def owner_phase(
         assert await asyncio.wait_for(service, 45)
 
 
+async def runtime_authority(feed: Path, work: Path) -> RuntimeTrust:
+    """Keep disposable qualification keys separate from TUF-authorized releases."""
+    candidate_trust = feed / "throwaway-trust.json"
+    mode = (feed / "distribution-status.txt").read_text().strip()
+    if candidate_trust.exists():
+        assert mode == "unsigned-for-distribution"
+        trust = RuntimeTrust.model_validate_json(candidate_trust.read_bytes())
+        assert set(trust.publishers) == {"qualification"}
+        return trust
+    assert mode == "signed-for-distribution"
+    # A production feed cannot nominate its own trusted key. Use Core's
+    # current TUF-authorized publisher trust, exactly as an ordinary install.
+    return await asyncio.to_thread(
+        StoreTrustClient(work / "store-trust").load, offline=False
+    )
+
+
 async def qualify(feed: Path, work: Path) -> None:
     """Install signed bytes, preserve local companions, restart and reopen Core."""
     importlib.import_module("skulk_pyo3_bindings")
@@ -213,13 +231,13 @@ async def qualify(feed: Path, work: Path) -> None:
     ), "real Core bindings required"
     assert not work.exists()
     secure_directory(work)
-    trust = RuntimeTrust.model_validate_json(
-        (feed / "throwaway-trust.json").read_bytes()
-    )
-    assert set(trust.publishers) == {"qualification"}
+    trust = await runtime_authority(feed, work)
     platform = measure_host().platform
     (candidate,) = feed.glob(f"{BUNDLE}/*/{platform}/release.json")
     signed = SignedRuntimeRelease.model_validate_json(candidate.read_bytes())
+    assert signed.runtime.release.publisher == (
+        "qualification" if (feed / "throwaway-trust.json").exists() else "foxlight"
+    )
     installed = make_preservation_installation(work / "synthetic", "assistant")
     store = ModelStore(installed.primary.parent)
     preservation = PreservationHost(
