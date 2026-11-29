@@ -1,6 +1,8 @@
-# Model Preservation Library capability
+# Sovereign for Skulk
 
-For the optional public SDK1 managed candidate, author setup and three-platform
+For installation and everyday use, read [Use Sovereign in Skulk](../docs/sovereign-in-skulk.md).
+
+For the public SDK1 managed package, author setup and three-platform
 installed qualification, see the [managed capability guide](managed/README.md).
 Standalone Sovereign installation remains independent of the managed SDK.
 

@@ -4,7 +4,7 @@ Sovereign helps you find a model, keep its complete files, and recover them if
 their original host disappears. You do not need Skulk, an account or a GPU to
 keep or recover a model. Running it later needs a compatible model application.
 
-These instructions cover core 0.38.1 / Library 0.34.1: Mac build 23 and Linux revision 18.
+These instructions cover core 0.38.1 / Library 0.34.1: Mac build 23, Windows build 1 and Linux revision 18.
 The first-launch choices, Getting started help, recipient instructions,
 Share → Save kit to send and **Help keep models available** on the Sharing screen
 require that matching cohort. Older native installers
@@ -19,6 +19,13 @@ is also available without a native app or Skulk.
   macOS checks the app's Developer ID and notarization. See
   [Mac installation](macos-distribution.md) for supported systems and independent
   release verification. Intel Macs are not supported.
+- **Windows 11, x64 (build 22000 or later):** download the MSI from the
+  [public Windows release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v0.1.0-build1),
+  open it, then start **Sovereign** from the Start menu. It installs for your
+  account only, with no administrator prompt, and Windows shows **FoxlightAI
+  Inc** as the publisher. See [Windows installation](windows-distribution.md)
+  for independent release verification. Windows on ARM and Windows 10 are not
+  supported.
 - **Ubuntu 24.04, amd64 or arm64:** follow the
   [graphical setup](linux-distribution.md#graphical-setup-recommended), then open
   **Sovereign** from your applications menu. Setup checks the app and update key,

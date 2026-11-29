@@ -1,4 +1,4 @@
-# SDK1 candidate qualification only. Production distribution is a separate gate.
+# SDK1 managed qualification; production requires the protected central main dispatcher.
 name: Sovereign managed SDK1 candidate
 on:
   pull_request:
@@ -6,6 +6,19 @@ on:
       - capability/**
       - .github/workflows/managed-*.yml
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source-revision:
+        description: Exact reviewed public application and release workflow commit.
+        type: string
+        required: true
+      distribution:
+        description: Sign through the central protected main dispatcher only.
+        type: boolean
+        default: false
+    secrets:
+      CAPABILITY_PUBLISHER_KEY:
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -28,6 +41,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          repository: Foxlight-Foundation/foxlight-model-preservation
+          ref: ${{ inputs.source-revision || github.event.pull_request.head.sha || github.sha }}
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
         with:
           version: '0.13.5'
@@ -46,12 +61,29 @@ jobs:
       sequence: ${{ steps.plan.outputs.sequence }}
       expires-at: ${{ steps.plan.outputs.expires-at }}
       publisher: ${{ steps.plan.outputs.publisher }}
+      source-revision: ${{ steps.plan.outputs.source-revision }}
     steps:
       - id: plan
+        env:
+          DISTRIBUTION: ${{ inputs.distribution || false }}
+          SOURCE_REVISION: ${{ inputs.source-revision || github.event.pull_request.head.sha || github.sha }}
+          SIGNING_ENVIRONMENT: ${{ vars.CAPABILITY_SIGNING_ENVIRONMENT }}
         run: |
+          set -euo pipefail
+          python3 -c 'import re, sys; sys.exit(0 if re.fullmatch("[a-f0-9]{40}", sys.argv[1]) else 1)' "$SOURCE_REVISION"
+          publisher=qualification lifetime=2592000
+          if [ "$DISTRIBUTION" = true ]; then
+            [ "$GITHUB_REF" = refs/heads/main ]
+            [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]
+            [ "$GITHUB_REPOSITORY" = Foxlight-Foundation/skulk-capability-nodes ]
+            [ "$GITHUB_RUN_ATTEMPT" = 1 ]
+            [ -n "$SIGNING_ENVIRONMENT" ]
+            publisher=foxlight lifetime=31536000
+          fi
+          echo "source-revision=$SOURCE_REVISION" >> "$GITHUB_OUTPUT"
           echo "sequence=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
-          echo "expires-at=$(( $(date +%s) + 30 * 86400 ))" >> "$GITHUB_OUTPUT"
-          echo 'publisher=qualification' >> "$GITHUB_OUTPUT"
+          echo "expires-at=$(( $(date +%s) + lifetime ))" >> "$GITHUB_OUTPUT"
+          echo "publisher=$publisher" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.platform }}
@@ -70,7 +102,8 @@ jobs:
     with:
       runner: ${{ matrix.runner }}
       platform: ${{ matrix.platform }}
-      publisher: qualification
+      source-revision: ${{ needs.plan.outputs.source-revision }}
+      publisher: ${{ needs.plan.outputs.publisher }}
       sequence: ${{ needs.plan.outputs.sequence }}
       expires-at: ${{ needs.plan.outputs.expires-at }}
 
@@ -81,7 +114,8 @@ jobs:
     with:
       runner: macos-15
       platform: macos-arm64
-      publisher: qualification
+      source-revision: ${{ needs.plan.outputs.source-revision }}
+      publisher: ${{ needs.plan.outputs.publisher }}
       reference: true
       sequence: ${{ needs.plan.outputs.sequence }}
       expires-at: ${{ needs.plan.outputs.expires-at }}
@@ -91,6 +125,7 @@ jobs:
     outputs:
       feed-artifact: sovereign-managed-feed-${{ github.run_id }}
     needs: [plan, build, reference]
+    environment: ${{ inputs.distribution && vars.CAPABILITY_SIGNING_ENVIRONMENT || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -101,6 +136,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          repository: Foxlight-Foundation/foxlight-model-preservation
+          ref: ${{ inputs.source-revision || github.event.pull_request.head.sha || github.sha }}
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: '0.12.23'
@@ -127,11 +164,12 @@ jobs:
           SEQUENCE: ${{ needs.plan.outputs.sequence }}
           PUBLISHER: ${{ needs.plan.outputs.publisher }}
           EXPIRES_AT: ${{ needs.plan.outputs.expires-at }}
-          SIGNING_ENVIRONMENT: ''
-          PUBLISHER_KEY: ''
-          EXPECTED_PUBLIC_KEY: ''
+          SIGNING_ENVIRONMENT: ${{ inputs.distribution && vars.CAPABILITY_SIGNING_ENVIRONMENT || '' }}
+          PUBLISHER_KEY: ${{ inputs.distribution && secrets.CAPABILITY_PUBLISHER_KEY || '' }}
+          EXPECTED_PUBLIC_KEY: ${{ inputs.distribution && vars.CAPABILITY_PUBLISHER_PUBLIC_KEY || '' }}
         run: |
           set -euo pipefail
+          if [ -n "$SIGNING_ENVIRONMENT" ]; then [ "$GITHUB_RUN_ATTEMPT" = 1 ]; fi
           find "$WORK/built" -type d -exec chmod 700 {} +
           find "$WORK/built" -type f -exec chmod 600 {} +
           printf '%s' "$REFERENCE" > "$WORK/reference.json"
@@ -202,6 +240,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          repository: Foxlight-Foundation/foxlight-model-preservation
+          ref: ${{ inputs.source-revision || github.event.pull_request.head.sha || github.sha }}
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
         with:
           version: '0.13.5'

@@ -3,6 +3,10 @@ name: Build one Sovereign managed runtime
 on:
   workflow_call:
     inputs:
+      source-revision:
+        description: Exact reviewed application source commit.
+        type: string
+        required: true
       runner:
         type: string
         required: true
@@ -37,9 +41,13 @@ jobs:
         shell: bash
         working-directory: capability
     steps:
+      - name: Refuse rebuilding a release sequence on another attempt
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          repository: Foxlight-Foundation/foxlight-model-preservation
+          ref: ${{ inputs.source-revision }}
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: '0.12.23'

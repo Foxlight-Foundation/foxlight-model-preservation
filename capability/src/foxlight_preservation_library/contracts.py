@@ -26,7 +26,9 @@ class Contract(BaseModel):
 
 INVENTORY_ID = "foxlight.preservation.library"
 COPY_ID = "foxlight.preservation.copy"
-TITLE = "Model Preservation"
+# The first managed Store release uses the application's established product
+# name; contract identities and the standalone distribution remain independent.
+TITLE = "Sovereign"
 SURFACE = "library"
 
 

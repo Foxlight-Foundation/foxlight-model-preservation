@@ -2,8 +2,10 @@
 
 The following build-provenance commands apply to **Python package releases**.
 Native Mac releases have a separate [verification workflow and predicate](macos-distribution.md#public-download-verification)
-for existing Developer ID signed, notarized containers. That attestation does
-not claim the native app was built by the public publication workflow.
+for existing Developer ID signed, notarized containers, and Windows releases
+[another](windows-distribution.md#public-download-verification) for the existing
+signed MSI. Neither attestation claims the native app was built by the public
+publication workflow.
 
 Each release tag has a GitHub pre-release: `vX.Y.Z` for standalone preservation
 and `library-vX.Y.Z` for the optional Library. Starting at `v0.12.0` and
@@ -23,6 +25,21 @@ and recorded in its public transparency log. Releases up to `v0.6.0` and
 
 **PyPI publishing is not enabled yet.** Until this page says otherwise, a PyPI
 package named like these projects is not from this repository.
+
+## Sovereign in Skulk: managed 0.34.1 on SDK1
+
+The separately distributed `foxlight.model-preservation` capability uses the
+**Sovereign** product name and Library version **0.34.1**, with public SDK
+**1.0.1**, owner **0.18.1** and native kernel **0.7.0**. It requires the matching
+Skulk **2.0.3 preview host**; this is not a stable Skulk publication. Install only
+when the signed Store offers a compatible release for your host.
+
+This is the first managed Store package, with its own protected signing and
+publication gates. It preserves the existing descriptor/state contracts and
+keeps accepted byte jobs in Core across page and capability restarts. The
+standalone core and desktop releases below retain their original identities,
+dependencies and download paths. See [Use Sovereign in Skulk](sovereign-in-skulk.md)
+for the managed setup and recovery workflow.
 
 ## Check the checksums
 

@@ -58,8 +58,9 @@ The **Sovereign managed SDK1 candidate** workflow:
    application source; a separate frozen Core verifies the result.
 3. Verifies the complete frozen dependency closure against the independent
    reference and signs a candidate feed using a disposable qualification key.
-   Its output is explicitly **unsigned for production distribution**. It has
-   no production signing secret or Store-upload step.
+   Direct qualification output is explicitly **unsigned for production
+   distribution**. The central protected distribution call described below
+   signs only after its separate environment review. There is no Store-upload step.
 4. Installs the actual signed candidate through the pinned Core's normal
    installer, selection and supervisor, with real compiled Core bindings.
    The installed child plans and submits a real preservation job over the
@@ -71,12 +72,34 @@ The **Sovereign managed SDK1 candidate** workflow:
    selector is disabled and all owned services close afterward. Only a bounded
    receipt is uploaded, without service roots, keys or bearer URLs.
 
-The Core source is pinned in `skulk-baseline.json` to the accepted coordinated
-consumer comparison baseline `0996766a8da6cb5262207c911f25f5b6c95030ca`.
-Final Windows/engine reconciliation, matched host packages and release
+The Core source is pinned in `skulk-baseline.json` to accepted `dev` commit
+`0873655451d66ed54a76153b3df5ffa0d55cf30b` (2.0.3, bindings 0.2.13).
+Matched host packages and final release
 qualification remain separate gates.
 
 This is the first managed runtime qualification for this wrapper. It does not
 claim an upgrade from an issued managed Store package or replace an independent
 Sovereign desktop release. Production signing, Store publication and the final
 coordinated release remain ahead.
+
+## Production distribution
+
+The managed application uses public SDK 1.0.1, tools 0.2.0, kernel 0.7.0 and
+owner 0.18.1. Its current installed comparison is the accepted Skulk `dev`
+commit `0873655451d66ed54a76153b3df5ffa0d55cf30b` (2.0.3, bindings 0.2.13).
+The matching Skulk preview host is required; publishing this capability does
+not publish a stable Skulk release or change standalone Sovereign dependencies.
+The first managed listing and application surface use the **Sovereign** product
+name. Only these display titles change; the complete descriptor, settings,
+governance and state contracts retain their measured original meanings.
+
+The central capability publisher dispatches this reviewed workflow by full
+commit, builds all three platforms and an independent rebuild, then verifies
+and signs using its existing protected environment. The signing job imports
+only the hash-locked public tools, never the application, Core, owner or kernel.
+Production keys are not copied to the public source repository. Public PRs and
+direct qualification dispatches keep disposable trust and are not installable
+Store releases. The first attempt alone may build a sequence; start a new run
+after a failure rather than replacing its bytes. Store upload is a separate
+protected approval after verifying the signed feed. This is the first managed
+Store release; no historical managed upgrade is invented.

@@ -21,5 +21,11 @@ def test_complete_contract_matches_original_sdk050() -> None:
     )
     current = json.loads(manifest.model_dump_json())
     assert current.pop("runtime_dependencies") == ["httpx", "pydantic", "pyyaml"]
+    assert current["title"] == "Sovereign"
+    assert original["title"] == "Model Preservation"
+    current["title"] = original["title"]
+    assert current["surfaces"][0]["title"] == "Sovereign"
+    assert original["surfaces"][0]["title"] == "Model Preservation"
+    current["surfaces"][0]["title"] = original["surfaces"][0]["title"]
     assert current == original
     assert json.loads(Settings().model_dump_json()) == baseline["settings"]
