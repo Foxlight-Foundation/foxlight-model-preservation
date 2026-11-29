@@ -1,0 +1,406 @@
+{
+  "cleared_signature_entries": [
+    {
+      "named_offset": 1859072,
+      "named_size": 7408,
+      "path": "Sovereign/python/DLLs/tcl86t.dll",
+      "sha256_after": "94e658d82c0a50340d7cbdc22421eeb5ba21384cacfb902cc292e80fc565cb6e",
+      "sha256_before": "59488f67a8e75a5d51c7cb865436b5581fbb16014e9233b34db0c22bea6d4765"
+    },
+    {
+      "named_offset": 1534464,
+      "named_size": 7408,
+      "path": "Sovereign/python/DLLs/tk86t.dll",
+      "sha256_after": "c371d4d9ad1aea0921adf0a895f990dbe71d86f9a679aa71a0589e3e3721d19b",
+      "sha256_before": "e9a5815ad39619e22d581b7124bbaa4192e701229956a2edbaffc0c420864561"
+    }
+  ],
+  "files": [
+    {
+      "path": "Sovereign/python/DLLs/_asyncio.pyd",
+      "sha256": "cc1d807ace4444ee2e492dce6ce1c1fe0ff4ddae27ac7add8e722b7416b6c88c",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_bz2.pyd",
+      "sha256": "da2e1c6dc5e0d59844e32510b989e4c1263a40e5801e215a058a7eba669942e8",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_ctypes.pyd",
+      "sha256": "5d1274d7225657153c3417164cf18541b82a8b7015440b360764ed902cdd273e",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_ctypes_test.pyd",
+      "sha256": "684d4eaa57a594dd928be0defee1e965326f1ad9b74db1ef5f94ec687af18f86",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_decimal.pyd",
+      "sha256": "84b99b0c209818c317834ed03694e4ecb59707df83bccc8bfc2f399c3b159cb7",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_elementtree.pyd",
+      "sha256": "bd34bcb5912afac2f0a840628d43bcf31ded44d5ece3365134e7fb10613f246e",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_hashlib.pyd",
+      "sha256": "3083eadb2c45dc9c605685e7920ffec22e514d82605f2740012751b2565ac257",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_lzma.pyd",
+      "sha256": "ba04589191eee4be03d625d011e6514944d40483f8b4dbe7c83f6699fba61b52",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_multiprocessing.pyd",
+      "sha256": "d774e3cadf14be49eca462cd99889a77939b13455ed4c2ca0f9c0ec96b05e727",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_overlapped.pyd",
+      "sha256": "ac0f15b109b6272a4702f6ea62d0b3823fa6c1d5be97ac5bcabf16538c5fef84",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_queue.pyd",
+      "sha256": "6c8fb49f19bd61597fe5ae35ffd2eee3beea4242fa375eb559f34d65af3cf8ba",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_socket.pyd",
+      "sha256": "8af4826934e08d21e8223138d9a1eaf6b8728efcff08819fffc80358137f5058",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_sqlite3.pyd",
+      "sha256": "eaec96ea86ea25f040e26ef8bd82625c135e9b78c97e16e053a61b0872553432",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_ssl.pyd",
+      "sha256": "e76579e37f28011898d02547808c8ed7b2c69ef209ec001dc5d7521545764b16",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_testbuffer.pyd",
+      "sha256": "c1c2f0c842dc3ab04926a90630f72924ebc8740c223fae0fcac8b4796f600951",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_testcapi.pyd",
+      "sha256": "bc37846f862520da79219fc06592736100da041f159dd1c27e4de57efcdf7cce",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_testclinic.pyd",
+      "sha256": "0699e346325bc849214692cb529b493e722394f0415cd948f6629679b03554cd",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_testclinic_limited.pyd",
+      "sha256": "46c31e162d1c1e88d8e01b6bdedb15ea804b4d66c305d7e0e1897622249f95e2",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_testconsole.pyd",
+      "sha256": "e8647d9ed64d914619c19cc994afa8065dd097257973069107ada07e8fc77d84",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_testimportmultiple.pyd",
+      "sha256": "ad00eb7c667fa8f3f696b7e8d0a6e8a9aeef70549f9406e07efeb939b392c550",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_testinternalcapi.pyd",
+      "sha256": "b7f82911ecc5962a3d338942fafb530ad40dd51fcffc70e18fd685cb4a1446ea",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_testlimitedcapi.pyd",
+      "sha256": "3af44d0a624b52c41105e5aad00bb57bb0b52b1f15c8b35e20698185d4d32db4",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_testmultiphase.pyd",
+      "sha256": "235b73a77f862602aaddac247dbe2c6ea0f076ff4218630c6e18683c661ad390",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_testsinglephase.pyd",
+      "sha256": "285fdad6cfaf21aa55856b00d7f3ea5bdefda829c8d1947c8f14fcb92028bf5e",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_tkinter.pyd",
+      "sha256": "b25318b67c00f29c7193515896bafbe5aa5d67a646a8b092be98364d8a94f770",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_uuid.pyd",
+      "sha256": "8ea4e920fa5ffbc5e6c9344e696172796a3a5140a4173357ffbce5611ca5ef8f",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_wmi.pyd",
+      "sha256": "f5edf9ec49004c049737fbe60fc7c3b6dba0740267f17eaa04aee9553fcdc392",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/_zoneinfo.pyd",
+      "sha256": "08ef282085b62a02c982e52b88cb1e4aefcb11d27393ff4edbd276f97f694863",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/libcrypto-3-x64.dll",
+      "sha256": "c8066b139b1053b79ad1f5b79ec00ee7851711a0442d7e09651398792370dc48",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/libffi-8.dll",
+      "sha256": "c7f923c96b804cef9dcd6b8d314044f0c7567430619fcd8b43b6853b5178bba4",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/libssl-3-x64.dll",
+      "sha256": "63d4dfeba047c750273489e1d2690aaab06934b7e6a11e9e2e3022ba1a79ed57",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/pyexpat.pyd",
+      "sha256": "f14fc2baaac43c03ac7554d4e6ce5de9ad93507c1ee6a8df8e57727cf2f77aec",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/select.pyd",
+      "sha256": "a31e4da7966c99f0a41a370dd84764407dd8dd78f8277b61e9c0e0fe528a664b",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/sqlite3.dll",
+      "sha256": "44a8c40931b62bd131e0b27ca8851031621cb39701c67bef9a5d83755bf55e4e",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/tcl86t.dll",
+      "sha256": "e4acef490060cc60078c27c720919e33a892ac06dc1ef03a2c70c3bef6692bc3",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/tk86t.dll",
+      "sha256": "7d0c315059d4300573b634afc574f964b0417b006b647fb90ed9638d9addc894",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/unicodedata.pyd",
+      "sha256": "2b23faddee15bb2aebb685d6db9125008363b26956a16b4b09dc532bafb81060",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/DLLs/winsound.pyd",
+      "sha256": "27b12cfbc1cbf9d8c1a523bb8f6460c18415b773d330ba4ac6ecc446fa20c7ec",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/Lib/site-packages/pip/_vendor/distlib/t32.exe",
+      "sha256": "b4f05e552b3968f5538736671359c56142830d9ab6339aa849e12701d20f4830",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/Lib/site-packages/pip/_vendor/distlib/t64-arm.exe",
+      "sha256": "d5601b4c0009d51f2975ebce4ee8c338247d66e0995ae959e7ec012af88e4fdd",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/Lib/site-packages/pip/_vendor/distlib/t64.exe",
+      "sha256": "791d66ec16f893e0434cbe97068335d1b30e6a6a8567d40b2411b6ef7817d6bb",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/Lib/site-packages/pip/_vendor/distlib/w32.exe",
+      "sha256": "17f704e5ed217bb91cb93daec305096b7addadc2c2cfa24f2aa09dd7fe90efa8",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/Lib/site-packages/pip/_vendor/distlib/w64-arm.exe",
+      "sha256": "2eb02c122b8e287c63e1dbfbd3472d2642238d74e0027254dd160d8a3866afad",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/Lib/site-packages/pip/_vendor/distlib/w64.exe",
+      "sha256": "7826a028365139703e2924f58a06a3f02684addd9c21491bc88c2b23bf4779e9",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/Lib/venv/scripts/nt/venvlauncher.exe",
+      "sha256": "0b5cc7ee2743c71a1457ab17eac3fac57eeddebcad41fdb2794511c56e9daaad",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/Lib/venv/scripts/nt/venvwlauncher.exe",
+      "sha256": "3a167a551dcb4ed60e6824cc49e107b8c7e3c7d407b60e84e7f8a7aa696ebcd4",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/python.exe",
+      "sha256": "f66187bc09ee74313c058eed2884f72b0c30b61c3ddd4e089329b515328b5840",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/python3.dll",
+      "sha256": "e9cf78ab2628875bd1bb5b6f007df11e400ea75bf4c45920a48546fc838563db",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/python313.dll",
+      "sha256": "78b27fde6a696570052c3c739e1e7af15b1ced92b70db139bd78c0392bf0a474",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/pythonw.exe",
+      "sha256": "d68e27ed19049c7a64d81f28609626d8c97012373c3ae998c1956578b88ef13a",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/tcl/dde1.4/tcldde14.dll",
+      "sha256": "9d1ac0f0c7054b35ed7f83be741d5931ccd3f573d7b2500a692bcc245fc045d8",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/tcl/reg1.3/tclreg13.dll",
+      "sha256": "29b36f464790b86e47e68acf4a916de2abbbdafa956e8d2428cd7e584519643b",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/tcl/tix8.4.3/tix84.dll",
+      "sha256": "2cdd506bc55054a7ecca2aa4643978fe3e96f321912977e4e9974d8cf7699483",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/python/vcruntime140.dll",
+      "sha256": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066",
+      "signed_here": false,
+      "signer": "Microsoft Windows Software Compatibility Publisher"
+    },
+    {
+      "path": "Sovereign/python/vcruntime140_1.dll",
+      "sha256": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f",
+      "signed_here": false,
+      "signer": "Microsoft Windows Software Compatibility Publisher"
+    },
+    {
+      "path": "Sovereign/site-packages/_cffi_backend.cp313-win_amd64.pyd",
+      "sha256": "644f15eb765f73409f2594a7f8e73ce08e6375a3067df02c0b0116acb6a0db08",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/site-packages/cryptography/hazmat/bindings/_rust.pyd",
+      "sha256": "236a16bf4fd8f985c6707cb266b63249ffb2819609f8d15d8cd0e24a610ceadb",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/site-packages/libtorrent/__init__.cp313-win_amd64.pyd",
+      "sha256": "c14310913e1f65add90546a7335717c20de0d00a823c00adb0d74f6a15ab8444",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/site-packages/pydantic_core/_pydantic_core.cp313-win_amd64.pyd",
+      "sha256": "35ea101173217a70f9a1ceed1e74e650516f17e0a68ccb919380d5cf0bcf9699",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/site-packages/rpds/rpds.cp313-win_amd64.pyd",
+      "sha256": "38e9d5dae2cb1b38e194ca253754c79e707f24e26974b9b9ea5ac5f1cfa5838f",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/site-packages/yaml/_yaml.cp313-win_amd64.pyd",
+      "sha256": "b31329c03bc0839e260724ecb1b413212686cb1cd110cadc377d4ebfe0105002",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign/Sovereign.exe",
+      "sha256": "e2559ca9fb97eae8358c655d53c30cd059a4b74b90f68feb7842b15185eb9579",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    },
+    {
+      "path": "Sovereign-0.1.0-build1-windows-x64.msi",
+      "sha256": "1cf97853fc93f44786e7eda502e6a51ef89d86c703a233e2021725a9591035e5",
+      "signed_here": true,
+      "signer": "FoxlightAI Inc"
+    }
+  ],
+  "msi": {
+    "file": "Sovereign-0.1.0-build1-windows-x64.msi",
+    "sha256": "1cf97853fc93f44786e7eda502e6a51ef89d86c703a233e2021725a9591035e5"
+  },
+  "publisher": "FoxlightAI Inc",
+  "schema_version": "foxlight.sovereign-windows-signing.v1",
+  "signed_here": 61,
+  "source_revision": "83493c858d9ef771056d0fbb953a0c5553321663"
+}
