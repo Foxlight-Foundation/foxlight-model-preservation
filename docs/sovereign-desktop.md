@@ -2,7 +2,7 @@
 
 For the everyday install/find/preserve/share/recover journey, start with
 [Getting started](getting-started.md). This page describes core 0.38.1 /
-Library 0.34.1, which Mac build 23 and Linux revision 18 carry. It includes guided
+Library 0.34.1, which Mac build 23, Windows build 1 and Linux revision 18 carry. It includes guided
 entry choices, separate kit/public-mirror sharing, copyable recipient
 verification instructions, backup folders and **Help keep models available**
 with cloud storage, a public address, DHT/Nostr choices and receiving through
@@ -12,8 +12,9 @@ this document or the source changed; install the matching release.
 Sovereign can browse the public model catalog, privately preserve a supported
 exact model selection, save a portable recovery kit and restore its files without
 Skulk Core, a managed capability SDK, a GPU or a hosted account. The native macOS
-shell uses the same Library interface as the public local launcher. The public Python installation archive provides this interface; signed native
-Mac and APT releases have separate publication and qualification gates.
+shell uses the same Library interface as the public local launcher, and so
+does the [Windows app](windows-distribution.md). The public Python installation archive provides this interface; signed native
+Mac, Windows and APT releases have separate publication and qualification gates.
 
 The [Linux desktop recipe](linux-distribution.md) builds offline Debian candidates
 with a native GTK/WebKit window and bundled public runtime. Signed APT publication
@@ -238,8 +239,8 @@ them pauses serving only while that pool itself is copied and checked.
 
 ## Backup folders and public sharing
 
-These controls ship in core 0.38.1 / Library 0.34.1, Mac build 23 and Linux
-revision 18. **Help keep models available** first appeared in Library 0.23;
+These controls ship in core 0.38.1 / Library 0.34.1, Mac build 23, Windows
+build 1 and Linux revision 18. **Help keep models available** first appeared in Library 0.23;
 cloud storage, the public address, the DHT/Nostr choices and the bundled DHT
 binding arrived in Library 0.24. Earlier native apps and Python archives do not
 acquire them automatically.
@@ -773,14 +774,18 @@ saved-copy limit does not block exporting or restoring existing copies. It write
 explicitly enrolled backup folders.
 
 Default data locations are `~/Library/Application Support/Foxlight/Sovereign` on
-macOS and `$XDG_DATA_HOME/foxlight/sovereign` (normally
+macOS, `%LOCALAPPDATA%\Foxlight\Sovereign` on Windows (local, never roaming)
+and `$XDG_DATA_HOME/foxlight/sovereign` (normally
 `~/.local/share/foxlight/sovereign`) on Linux. `--home` selects a dedicated private
 folder; model copies can live elsewhere (see Where model copies are kept).
 Concurrent owners or changed storage identities are refused. Original
 runtime-owned stores are not modified. Capturing can require several times the
 selected bytes for private working copies; insufficient local space refuses the
-download before object requests. Storage needs normal POSIX rename/fsync/flock
-semantics. No Windows support is claimed.
+download before object requests. On macOS and Linux, storage needs normal POSIX
+rename/fsync/flock semantics. On Windows, every path inside a store is opened
+one component at a time, and a symbolic link, junction or cloud placeholder is
+refused rather than followed. The [Windows app's limits](windows-distribution.md#limits)
+list what is not yet qualified there.
 
 See [upgrade and downgrade boundaries](installation.md#upgrade-and-downgrade-boundaries)
 before changing the software that owns an existing private home. Archive recovery

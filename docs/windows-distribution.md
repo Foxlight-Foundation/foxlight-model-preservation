@@ -15,8 +15,9 @@ the same Library as Mac build 23. The [build1 publication record](../desktop/win
 binds the signed MSI to the exact recipe revision, the public inputs and the
 [signing record](../desktop/windows/releases/0.1.0-build1-signing-record.json),
 which lists every program file in the app with its digest and signer.
-Publication still requires the separate workflow below; a reviewed record is
-not publication.
+Build 1 is published as the
+[`sovereign-windows-v0.1.0-build1` pre-release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v0.1.0-build1),
+verified and attested by the workflow below.
 
 ## How it is built and signed
 
