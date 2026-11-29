@@ -2,11 +2,17 @@
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import cast
 
 import pytest
 import yaml
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Managed distribution jobs run on macOS/Linux, not Windows or WSL.",
+)
 
 
 @pytest.mark.parametrize(
