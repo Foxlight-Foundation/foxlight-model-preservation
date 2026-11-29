@@ -28,6 +28,10 @@ install, find, preserve, send a kit and recover on another computer.
 - **Mac (Apple silicon):** [download Sovereign 0.1.0 build 23](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v0.1.0-build23),
   open the DMG and drag **Sovereign** to **Applications**.
   [Verification and installation](docs/macos-distribution.md).
+- **Windows 11 (x64):** [download Sovereign 0.1.0 build 1](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v0.1.0-build1),
+  open the MSI and start **Sovereign** from the Start menu. It installs for
+  your account only and is signed by FoxlightAI Inc.
+  [Verification and installation](docs/windows-distribution.md).
 - **Linux / APT (amd64 or arm64):** [graphical setup](docs/linux-distribution.md#graphical-setup-recommended) detects your processor and configures signed app updates. Guided terminal setup, manual apt and verified Debian packages are also available.
   Then open **Sovereign** from your applications menu.
 
@@ -71,9 +75,10 @@ provides the saved copy’s public verification identifiers for separate compari
   retained-copy inspection/recovery-kit export, offline completion recovery,
   PirateFace lookup/intake and
   the separately opted-in I2P pilots.
-- **Standalone 0.38.1 / Library 0.34.1** run the Library on Windows, ready
-  for the Windows app, and a mirror asked for a file it is withdrawing answers
-  404 instead of closing the connection. They publish
+- **Standalone 0.38.1 / Library 0.34.1** run the Library on Windows, carried
+  by the first Windows app (Sovereign for Windows 0.1.0 build 1), and a mirror
+  asked for a file it is withdrawing answers 404 instead of closing the
+  connection. They publish
   `ghcr.io/foxlight-foundation/sovereign-mirror:0.38.1`.
 - **Standalone 0.38.0 / Library 0.34.0** run the core on Windows too (there
   is no Windows app yet). Server mirrors announce on Nostr and share over

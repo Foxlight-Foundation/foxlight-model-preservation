@@ -147,7 +147,8 @@ desktop profile fails because no libtorrent wheel matches; the default
 Intel Macs are not supported by either installation archive. Core requires
 `cryptography>=50,<51`, which publishes Mac wheels only for Apple silicon, and
 the installation helper accepts only prebuilt wheels, so installation stops on
-an Intel Mac. The signed Mac app is also Apple silicon only.
+an Intel Mac. The signed Mac app is also Apple silicon only. The signed
+[Windows app](windows-distribution.md) needs 64-bit Windows 11 on x64.
 
 This opens the independent Library without installing Skulk or the managed SDK.
 First launch offers **Browse public models**, **Open a recovery kit** and
