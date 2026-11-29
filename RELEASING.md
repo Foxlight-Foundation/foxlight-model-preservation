@@ -75,6 +75,51 @@ is independent and unchanged. Draft download needs GitHub contents write
 permission; it is confined to intake and publication jobs, neither of which
 executes the incoming app. The Mac verification job has contents read only.
 
+## Publish an existing signed Windows MSI
+
+[`windows-release.yml`](.github/workflows/windows-release.yml) accepts only the
+signed MSI named and SHA-256 pinned in
+[`0.1.0-build1.json`](desktop/windows/releases/0.1.0-build1.json). That record
+binds the recipe revision, the public inputs, the validated Azure Artifact
+Signing publisher and the [signing record](desktop/windows/releases/0.1.0-build1-signing-record.json)
+from skulk-desktop's approved `sovereign-signed-windows` run. No signing
+credential enters this workflow. Changing the MSI requires a new reviewed record
+and a distinct release identity. See [Windows distribution](docs/windows-distribution.md).
+
+After this lane is reviewed and merged:
+
+1. Create the native tag `sovereign-windows-v0.1.0-build1` at the recipe
+   `83493c858d9ef771056d0fbb953a0c5553321663`, and
+   `sovereign-windows-publisher-v0.1.0-build1` at the reviewed publisher commit
+   on `main`. Never replace either tag; a repaired publisher gets a new
+   publisher tag.
+2. Create a **draft** pre-release at the native tag with release notes stating
+   the supported Windows, verification scope and limits, installation steps and
+   the verification commands from
+   [Windows distribution](docs/windows-distribution.md#public-download-verification).
+   Upload **only** the MSI whose hash matches the record, downloaded from the
+   signing run's artifact and checked against it.
+3. Dispatch `windows-release.yml` **at the publisher tag**, `mode=rehearse`,
+   confirmation `verify Sovereign for Windows 0.1.0 build 1`. Intake checks the
+   closed one-file inventory. A fresh hosted Windows runner checks the MSI's
+   signature and publisher, every program file inside it against the signing
+   record, the build receipt, then installs it per user, runs the bundled
+   checks and offline PMF recovery/tamper refusal, and uninstalls it. A
+   separate OIDC job attests the files; rehearsal leaves the draft private.
+4. Dispatch the same publisher tag with `mode=publish` and the same
+   confirmation. It repeats verification, checks every attested subject against
+   the exact workflow, tag and verifier commit, re-downloads the draft to
+   confirm unchanged bytes, adds the public evidence without replacing assets,
+   then publishes the pre-release. If it fails after uploading evidence, resume
+   that **failed publish job**; never clobber assets or move a tag.
+5. Download anonymously and verify the public files and attestation bundle
+   again, including `Get-AuthenticodeSignature` on Windows.
+
+This lane asserts verification of previously signed bytes, **not a native
+build in the public workflow**. Draft download needs contents write permission;
+it is confined to the intake and publication jobs, which never run the MSI. The
+Windows verification job has contents read only.
+
 | Tag | Project | Version | Changelog |
 | --- | --- | --- | --- |
 | `vX.Y.Z` | Standalone preservation | `pyproject.toml` | `CHANGELOG.md` |
