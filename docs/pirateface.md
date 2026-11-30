@@ -124,7 +124,9 @@ separate evaluation; this adapter provides no protected transport or clearnet
 fallback policy.
 
 These limits describe this adapter only. The Library app separately offers
-Pirate Face search, swarm downloads and, inside **Help keep models available**,
-an off-by-default choice to share matching Pirate Face torrents from a mirror's
-stored files; see [Pirate Face as a source](sovereign-desktop.md#pirate-face-as-a-source)
+Pirate Face search, direct URL/repository lookup, swarm downloads and, inside
+**Help keep models available**, Pirate Face sharing (on by default inside the
+sharing consent when BitTorrent is present, supporting both complete and
+partial-repository sharing in upload mode inside the unified persistent
+BitTorrent session); see [Pirate Face as a source](sovereign-desktop.md#pirate-face-as-a-source)
 and [Mirrors sharing on Pirate Face](sovereign-desktop.md#mirrors-sharing-on-pirate-face).

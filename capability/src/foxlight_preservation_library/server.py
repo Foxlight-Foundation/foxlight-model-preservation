@@ -70,6 +70,7 @@ CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     # A library folder on a NAS can be slow to inspect or create.
     "desktop-library-review": 60,
     "desktop-library-setup": 60,
+    "desktop-adopt-review": 60,
     "desktop-community-bucket-connect": 150,
     "desktop-community-bucket-disconnect": 60,
     "desktop-community-check-address": 45,
@@ -778,6 +779,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-backup-read",
                         "api/desktop-backup-review",
                         "api/desktop-backup-setup",
+                        "api/desktop-adopt-review",
                         "api/desktop-backup-forget",
                         "api/desktop-folder-choose",
                         "api/desktop-library-folder-choose",

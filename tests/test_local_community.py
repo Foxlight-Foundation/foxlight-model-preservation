@@ -1096,7 +1096,8 @@ def test_seeding_on_pirate_face_restarts_serving_with_the_new_choice(
         assert first["available"] is True and first["on"] is False
         assert not (home / "sharing/community/mirror").exists()
         view = enable(owner, port)
-        assert view["policy"]["seed_pirate_face"] is False
+        # Sharing turns Pirate Face sharing on by default when BitTorrent is available.
+        assert view["policy"]["seed_pirate_face"] is True
         identity = wait_for(
             lambda: next(
                 (
@@ -1109,21 +1110,9 @@ def test_seeding_on_pirate_face_restarts_serving_with_the_new_choice(
         )
         wait_for(lambda: served(port, identity) == 200)
         ledger = MirrorLedger(home / "sharing/community/mirror")
-        # Sharing shares files as Sovereign's own torrents; Pirate Face waits
-        # for its own choice.
         native = ledger.read().native_policy
-        assert native is not None and native.file_torrents and not native.pirate_face
-        view = owner.control("community-configure", {"seed_pirate_face": True})
-        assert view["policy"]["seed_pirate_face"] is True
-        wait_for(
-            lambda: (
-                (policy := ledger.read().native_policy) is not None
-                and policy.pirate_face
-            )
-        )
-        # Serving resumes under the same standing consent, and the shared
-        # model is looked up on Pirate Face (where it isn't listed).
-        wait_for(lambda: served(port, identity) == 200)
+        assert native is not None and native.file_torrents and native.pirate_face
+        # The shared model is looked up on Pirate Face (where it isn't listed).
         assert ledger.read().restart is not None
         wait_for(lambda: "test/weights" in lookups)
         status = wait_for(
@@ -1139,10 +1128,22 @@ def test_seeding_on_pirate_face_restarts_serving_with_the_new_choice(
             "listed": 0,
             "matched": 0,
             "seeding": 0,
+            "partial": 0,
             "differs": 0,
         }
+        # Turning Pirate Face off restarts serving cleanly and respects the opt-out.
         owner.control("community-configure", {"seed_pirate_face": False})
         wait_for(lambda: not ledger.read().native_policy.pirate_face)
+        wait_for(lambda: served(port, identity) == 200)
+        # Turning it back on restarts serving with Pirate Face enabled again.
+        view = owner.control("community-configure", {"seed_pirate_face": True})
+        assert view["policy"]["seed_pirate_face"] is True
+        wait_for(
+            lambda: (
+                (policy := ledger.read().native_policy) is not None
+                and policy.pirate_face
+            )
+        )
         wait_for(lambda: served(port, identity) == 200)
     finally:
         owner.close()

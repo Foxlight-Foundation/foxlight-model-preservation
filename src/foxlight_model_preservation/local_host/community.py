@@ -103,7 +103,12 @@ from ..models import (
 )
 from ..nostr import DEFAULT_RELAYS, LISTING_TOPIC, find_cards, publish_card
 from ..operations import OperationControl, OperationError, failure_code
-from ..pirateface_seed import issue_torrents, seeded
+from ..pirateface_seed import (
+    has_mapping,
+    is_complete_mapping,
+    issue_torrents,
+    seeded,
+)
 from ..signing import (
     canonical_bytes,
     create_key,
@@ -192,9 +197,11 @@ class CommunityPolicy(Record):
     nostr_relays: tuple[str, ...] = Field(default=DEFAULT_RELAYS, max_length=16)
     consent_expires: int | None = None
     rarest_first: bool = False
-    # Also seed each shared model's matching Pirate Face torrent from the
-    # mirror's stored files (after looking it up on Pirate Face).
-    seed_pirate_face: bool = False
+    # Also share each shared model's matching Pirate Face torrent from the
+    # mirror's stored files (after looking it up on Pirate Face). None means
+    # never explicitly chosen: new sharing consent turns it on by default when
+    # BitTorrent is available; an explicit False is always respected.
+    seed_pirate_face: bool | None = None
     # Ask the home router (UPnP / NAT-PMP) to forward the mirror's port while
     # sharing, so people outside can reach it. Recorded only by an explicit
     # choice in the sharing consent (on by default there). None means never
@@ -603,8 +610,16 @@ class CommunityMirror:
             if body.get("consent") is not True:
                 raise PreservationError("community_consent_required")
             changes["consent_expires"] = int(time.time()) + CONSENT_SECONDS
-            # The consent agreed to now includes sharing over BitTorrent.
+            # The consent agreed to now includes sharing over BitTorrent and
+            # (when BitTorrent is available and not explicitly turned off)
+            # matching Pirate Face torrents.
             changes["bittorrent_consent"] = True
+            if (
+                "seed_pirate_face" not in body
+                and policy.seed_pirate_face is None
+                and rendezvous_available()
+            ):
+                changes["seed_pirate_face"] = True
         elif body.get("enabled") is False:
             changes["consent_expires"] = None
             changes["bittorrent_consent"] = False
@@ -942,24 +957,27 @@ class CommunityMirror:
 
     def _native_wanted(self, policy: CommunityPolicy) -> tuple[bool, bool, bool]:
         """The mirror's BitTorrent transports this policy asks for: Pirate Face
-        seeding, per-file sharing, and asking the router for the sharing port."""
+        sharing, per-file sharing, and asking the router for the sharing port."""
         consented = self.consented(policy) and rendezvous_available()
         files = consented and policy.bittorrent_consent
+        pf = bool(policy.seed_pirate_face and consented)
         return (
-            bool(policy.seed_pirate_face and consented),
+            pf,
             files,
             # The sharing session asks the router to forward its BitTorrent
             # port under the same choice as the mirror's own port: only when
             # the owner kept it, and gave no address of their own.
-            files and policy.open_router_port is True and policy.public_url is None,
+            (files or pf)
+            and policy.open_router_port is True
+            and policy.public_url is None,
         )
 
     def _apply_pirate_face(self, ledger: MirrorLedger, policy: CommunityPolicy) -> bool:
         """Match the mirror's BitTorrent sharing to the choice; True if changed.
 
         Sharing shares every shared file as Sovereign's own per-file torrent
-        (when the BitTorrent component is installed), and also seeds Pirate
-        Face torrents when the owner turned that on.
+        (when the BitTorrent component is installed), and also shares matching
+        Pirate Face torrents (complete or partial) when enabled.
         """
         native = ledger.read().native_policy
         current = (
@@ -983,7 +1001,7 @@ class CommunityMirror:
         return True
 
     def pirate_face_status(self, state: MirrorState) -> dict[str, JsonValue]:
-        """How many shared models were found on Pirate Face, and are seeded."""
+        """How many shared models were found on Pirate Face, and are shared."""
         shared = {
             identity
             for identity, held in state.models.items()
@@ -1000,11 +1018,21 @@ class CommunityMirror:
             "on": bool(native and native.pirate_face),
             "checked": len(records),
             "listed": sum(1 for record in records if record.listed),
-            "matched": sum(1 for record in records if record.objects),
+            "matched": sum(1 for record in records if has_mapping(record.objects)),
             "seeding": sum(
                 1
                 for record in records
-                if record.objects and record.verified and record.error is None
+                if has_mapping(record.objects)
+                and record.verified
+                and record.error is None
+            ),
+            "partial": sum(
+                1
+                for record in records
+                if has_mapping(record.objects)
+                and not is_complete_mapping(record.objects)
+                and record.verified
+                and record.error is None
             ),
             "differs": sum(
                 1 for record in records if record.error == "pirate_face_copy_differs"
@@ -1880,16 +1908,33 @@ class CommunityMirror:
             "listed": 0,
             "matched": 0,
             "seeding": 0,
+            "partial": 0,
             "differs": 0,
         }
         # Files shared as Sovereign's own per-file torrents (one swarm each).
         torrent_files = 0
+        pf_by_manifest: dict[str, str] = {}
         try:
             state = MirrorLedger(path).read()
         except FileNotFoundError:
             pass  # Not created yet, or being created by the mirror thread.
         else:
             pirate_face = self.pirate_face_status(state)
+            for identity, record in state.pirate_face.items():
+                if record.error == "pirate_face_copy_differs":
+                    pf_by_manifest[identity] = "differs"
+                elif (
+                    has_mapping(record.objects)
+                    and record.verified
+                    and record.error is None
+                ):
+                    pf_by_manifest[identity] = (
+                        "sharing" if is_complete_mapping(record.objects) else "partial"
+                    )
+                elif has_mapping(record.objects) and record.error is None:
+                    pf_by_manifest[identity] = "checking"
+                elif not record.listed:
+                    pf_by_manifest[identity] = "unlisted"
             with contextlib.suppress(PreservationError, OSError, ValueError):
                 torrent_files = len(listed(MirrorLedger(path), self.held()))
             usage = {
@@ -1904,7 +1949,22 @@ class CommunityMirror:
             "licence_definition": LICENCE_DEFINITION_VERSION,
             "copies": cast(
                 list[JsonValue],
-                [{k: v for k, v in row.items() if k != "decisions"} for row in rows],
+                [
+                    {
+                        **{k: v for k, v in row.items() if k != "decisions"},
+                        **(
+                            {
+                                "pirate_face": pf_by_manifest[
+                                    str(row["public_manifest_id"])
+                                ]
+                            }
+                            if row.get("public_manifest_id")
+                            and str(row["public_manifest_id"]) in pf_by_manifest
+                            else {}
+                        ),
+                    }
+                    for row in rows
+                ],
             ),
             "sharing_count": sum(1 for row in rows if row["status"] == "sharing"),
             "running": bool(observation and observation.running),

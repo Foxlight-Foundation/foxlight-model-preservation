@@ -417,6 +417,39 @@ def copy_exact(
         raise PreservationError("source exceeds the declared length")
 
 
+def materialize_object(
+    source: int,
+    source_path: str,
+    target: int,
+    relative: str,
+    size: int,
+    *,
+    control: OperationControl | None = None,
+) -> bool:
+    """Materialize an object into ``target/relative`` using CoW cloning when supported.
+
+    Tries an isolated copy-on-write clone (APFS ``fclonefileat`` on macOS,
+    ``FICLONE`` on Linux Btrfs/XFS) so restoring onto the same volume uses no
+    extra disk blocks while keeping the restored file fully isolated from the
+    store. Falls back to an exact byte copy whenever cloning is unsupported or
+    across filesystems. Returns True if cloned, False if copied.
+    """
+    if control is not None:
+        control.checkpoint()
+    with open_file(source, source_path) as origin:
+        with parent_directory(target, relative, create=True) as (parent, name):
+            if safefs.clone_file_at(origin.fileno(), parent, name):
+                os.fsync(parent)
+                if control is not None:
+                    control.advance(copied=size)
+                return True
+        with open_file(target, relative, write=True) as output:
+            copy_exact(origin, output, size, control=control)
+            output.flush()
+            os.fsync(output.fileno())
+    return False
+
+
 def copy_verified_object(
     source: int,
     source_path: str,
@@ -701,13 +734,14 @@ def _restore(
             for member in manifest.members:
                 for file in member.files:
                     relative = "members/" + member.member_id + "/" + file.path
-                    with (
-                        open_file(source, object_path(file.sha256)) as origin,
-                        open_file(target, relative, write=True) as output,
-                    ):
-                        copy_exact(origin, output, file.size, control=control)
-                        output.flush()
-                        os.fsync(output.fileno())
+                    materialize_object(
+                        source,
+                        object_path(file.sha256),
+                        target,
+                        relative,
+                        file.size,
+                        control=control,
+                    )
                     copied = file_identity(target, relative, control=control)
                     if (copied.size, copied.sha256) != (file.size, file.sha256):
                         raise PreservationError("restored file failed verification")

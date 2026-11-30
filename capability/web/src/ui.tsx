@@ -101,8 +101,8 @@ export function Step({n,title,children,aside}:{n:number;title:ReactNode;children
 }
 
 /** Long fine print stays available behind a native disclosure. */
-export function Details({summary='Details',children,className}:{summary?:ReactNode;children:ReactNode;className?:string}) {
-  return <details className={`sk-details${className?' '+className:''}`}><summary>{summary}</summary><div className="sk-details-body">{children}</div></details>;
+export function Details({summary='Details',children,className,open}:{summary?:ReactNode;children:ReactNode;className?:string;open?:boolean}) {
+  return <details className={`sk-details${className?' '+className:''}`} open={open}><summary>{summary}</summary><div className="sk-details-body">{children}</div></details>;
 }
 
 /** Calm callouts; `warn` uses danger-tinted ink, never amber. */

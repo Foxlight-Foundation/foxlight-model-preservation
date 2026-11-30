@@ -244,6 +244,9 @@ class FileSharer:
         safefs.make_dir(home, parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._handles: dict[str, Any] = {}
+        # Pirate Face torrents in this same session: infohash -> (handle, complete).
+        self._pirate_face: dict[str, tuple[Any, bool]] = {}
+        self._pirate_face_mappings: dict[str, tuple[tuple[int, str], ...]] = {}
         # This computer's own signed listing, shared beside its files.
         self._listings: dict[str, Any] = {}
         self._current: str | None = None
@@ -354,8 +357,109 @@ class FileSharer:
         with self._lock:
             return frozenset(self._listings)
 
+    def share_pirate_face(
+        self,
+        infohash: str,
+        data: bytes,
+        mapping: Iterable[tuple[int, Path]],
+        *,
+        complete: bool,
+        verified: bool,
+        upload_rate: int = 0,
+    ) -> None:
+        """Share a Pirate Face torrent (complete or partial) in upload mode.
+
+        Maps only held files onto stored objects via ``renamed_files``; missing
+        files stay unmapped with ``default_dont_download`` and are never written.
+        ``upload_rate`` is a per-torrent cap in bytes per second (0 = uncapped).
+        """
+        if upload_rate < 0:
+            raise PreservationError("upload rate must not be negative")
+        resolved = tuple((index, str(path.resolve())) for index, path in mapping)
+        if not resolved:
+            raise PreservationError("pirate_face_mapping_invalid")
+        limit = upload_rate if upload_rate > 0 else -1
+        with self._lock:
+            existing = self._pirate_face.get(infohash)
+            if (
+                existing is not None
+                and self._pirate_face_mappings.get(infohash) == resolved
+            ):
+                existing[0].set_upload_limit(limit)
+                return
+            if existing is not None:
+                self.stop_pirate_face(infohash)
+            native = self._engine.torrent_info(self._engine.bdecode(data))
+            if str(native.info_hashes().v1) != infohash:
+                raise PreservationError("pirate_face_torrent_differs")
+            flags = self._engine.torrent_flags
+            mode = (
+                flags.upload_mode | (flags.seed_mode if verified else 0)
+                if complete
+                else flags.upload_mode | flags.default_dont_download
+            )
+            pf_home = self._home / "pirateface"
+            safefs.make_dir(pf_home, parents=True, exist_ok=True)
+            handle = self.session.add_torrent(
+                {
+                    "ti": native,
+                    "save_path": str(pf_home),
+                    "renamed_files": dict(resolved),
+                    "flags": mode,
+                }
+            )
+            handle.set_upload_limit(limit)
+            self._pirate_face[infohash] = (handle, complete)
+            self._pirate_face_mappings[infohash] = resolved
+
+    def stop_pirate_face(self, infohash: str) -> None:
+        """Stop sharing one Pirate Face torrent; stored objects are untouched."""
+        with self._lock:
+            entry = self._pirate_face.pop(infohash, None)
+            self._pirate_face_mappings.pop(infohash, None)
+            if entry is not None:
+                handle, _complete = entry
+                self._earlier += int(handle.status().total_payload_upload)
+                self.session.remove_torrent(handle)
+
+    def pirate_face_shared(self) -> frozenset[str]:
+        """Infohashes of Pirate Face torrents currently in this session."""
+        with self._lock:
+            return frozenset(self._pirate_face)
+
+    def pirate_face_check(self, infohash: str) -> tuple[bool, bool, bool, int]:
+        """Return ``(checking, ready, errored, num_pieces)`` for a Pirate Face item."""
+        with self._lock:
+            entry = self._pirate_face.get(infohash)
+            if entry is None:
+                return False, False, False, 0
+            handle, complete = entry
+            status = handle.status()
+            checking_states = {
+                self._engine.torrent_status.checking_files,
+                self._engine.torrent_status.checking_resume_data,
+            }
+            checking = status.state in checking_states
+            errored = bool(status.errc.value())
+            pieces = int(status.num_pieces)
+            ready = (
+                not checking
+                and not errored
+                and (bool(status.is_seeding) if complete else pieces > 0)
+            )
+            return checking, ready, errored, pieces
+
+    def active_peers(self) -> int:
+        """Number of currently connected peers across all shared torrents."""
+        with self._lock:
+            return sum(int(handle.status().num_peers) for handle in self._all())
+
     def _all(self) -> list[Any]:
-        return [*self._handles.values(), *self._listings.values()]
+        return [
+            *self._handles.values(),
+            *(handle for handle, _complete in self._pirate_face.values()),
+            *self._listings.values(),
+        ]
 
     def uploaded(self) -> int:
         """Bytes uploaded since this session began (for upload totals)."""
@@ -391,6 +495,8 @@ class FileSharer:
             for handle in self._all():
                 self.session.remove_torrent(handle)
             self._handles.clear()
+            self._pirate_face.clear()
+            self._pirate_face_mappings.clear()
             self._listings.clear()
             self._current = None
             self.session.pause()
@@ -480,19 +586,17 @@ class FileSharing:
         self._control = OperationControl()
         self._watch: threading.Thread | None = None
         self._watching = threading.Event()
+        self._pf_torrents: dict[str, Any] = {}
+        # Immutable manifest digest -> object digests owned by that manifest.
+        self._manifest_objects: dict[str, frozenset[str]] = {}
 
     def tick(self, state: MirrorState, allowed: Callable[[str], bool]) -> None:
         """Bring sharing in line with the policy and the copies it may serve."""
         policy = state.native_policy
-        if policy is None or not policy.file_torrents:
+        if policy is None or not (policy.file_torrents or policy.pirate_face):
             self.stop()
             return
         store = self.ledger.path / "store"
-        wanted: dict[str, int] = {}
-        for manifest in sorted(state.models):
-            if allowed(manifest):
-                for sha256, size, _path in held_files(store, manifest):
-                    wanted.setdefault(sha256, size)
         if self.sharer is not None and self._router != policy.map_ports:
             self.stop()  # the router choice changed: start a fresh session
         if self.sharer is None:
@@ -514,31 +618,177 @@ class FileSharing:
             self._watch = threading.Thread(target=self._watchdog, daemon=True)
             self._watch.start()
         sharer = self.sharer
-        for sha256 in sharer.shared() - wanted.keys():
-            sharer.stop(sha256)
-        missing: list[str] = []
-        shared = sharer.shared()  # once per tick, not once per file
-        for sha256, size in wanted.items():
-            if sha256 in shared or sha256 in self.failed:
-                continue
-            torrent = self.cache.get(sha256, size)
-            if torrent is not None:
-                sharer.share(torrent, store / object_path(sha256))
-            else:
-                missing.append(sha256)
-        # The signed listing the owner's app published in this mirror's root,
-        # and its signed pointer in the DHT this session already takes part in.
-        listing = current_listing(self.ledger.path)
-        sharer.share_listing(listing, previous_listing(self.ledger.path))
-        self._point(sharer, listing)
-        if missing and (self._build is None or not self._build.is_alive()):
-            sha256 = missing[0]
-            self._build = threading.Thread(
-                target=self._make,
-                args=(store / object_path(sha256), sha256),
-                daemon=True,
+        if policy.file_torrents:
+            wanted: dict[str, int] = {}
+            for manifest in sorted(state.models):
+                if allowed(manifest):
+                    for sha256, size, _path in held_files(store, manifest):
+                        wanted.setdefault(sha256, size)
+            for sha256 in sharer.shared() - wanted.keys():
+                sharer.stop(sha256)
+            missing: list[str] = []
+            shared = sharer.shared()  # once per tick, not once per file
+            for sha256, size in wanted.items():
+                if sha256 in shared or sha256 in self.failed:
+                    continue
+                torrent = self.cache.get(sha256, size)
+                if torrent is not None:
+                    sharer.share(torrent, store / object_path(sha256))
+                else:
+                    missing.append(sha256)
+            # The signed listing the owner's app published in this mirror's root,
+            # and its signed pointer in the DHT this session already takes part in.
+            listing = current_listing(self.ledger.path)
+            sharer.share_listing(listing, previous_listing(self.ledger.path))
+            self._point(sharer, listing)
+            if missing and (self._build is None or not self._build.is_alive()):
+                sha256 = missing[0]
+                self._build = threading.Thread(
+                    target=self._make,
+                    args=(store / object_path(sha256), sha256),
+                    daemon=True,
+                )
+                self._build.start()
+        else:
+            for sha256 in sharer.shared():
+                sharer.stop(sha256)
+            sharer.share_listing(None)
+        if policy.pirate_face:
+            self._tick_pirate_face(sharer, state, allowed, store)
+        else:
+            for infohash in sharer.pirate_face_shared():
+                sharer.stop_pirate_face(infohash)
+
+    def _owned_objects(self, store: Path, manifest: str) -> frozenset[str]:
+        """Return object digests owned by ``manifest`` (manifests are immutable)."""
+        owned = self._manifest_objects.get(manifest)
+        if owned is None:
+            owned = frozenset(
+                sha256 for sha256, _size, _path in held_files(store, manifest)
             )
-            self._build.start()
+            if owned:
+                self._manifest_objects[manifest] = owned
+        return owned
+
+    def _tick_pirate_face(
+        self,
+        sharer: FileSharer,
+        state: MirrorState,
+        allowed: Callable[[str], bool],
+        store: Path,
+    ) -> None:
+        """Keep matched Pirate Face torrents running in this shared session."""
+        from .pirateface_find import MAX_TORRENT_BYTES, parse_torrent
+        from .pirateface_seed import (
+            TORRENTS_DIRECTORY,
+            is_complete_mapping,
+            record_seed,
+            seedable,
+        )
+        from .storage import directory as open_directory
+
+        groups: dict[str, list[tuple[str, Any]]] = {}
+        for manifest in sorted(state.models):
+            if allowed(manifest) and seedable(state, manifest):
+                record = state.pirate_face[manifest]
+                if record.infohash is not None:
+                    groups.setdefault(record.infohash, []).append((manifest, record))
+        for infohash in sharer.pirate_face_shared() - groups.keys():
+            sharer.stop_pirate_face(infohash)
+        home = self.ledger.path / TORRENTS_DIRECTORY
+        for infohash, items in groups.items():
+            swarm = self._pf_torrents.get(infohash)
+            if swarm is None:
+                try:
+                    with open_directory(home) as root:
+                        descriptor = safefs.open_at(
+                            root, infohash + ".torrent", os.O_RDONLY
+                        )
+                        with os.fdopen(descriptor, "rb") as stream:
+                            data = stream.read(MAX_TORRENT_BYTES + 1)
+                    swarm = parse_torrent(data, infohash, items[0][1].repository)
+                except (PreservationError, OSError, ValueError):
+                    continue
+                self._pf_torrents[infohash] = swarm
+            merged: list[str | None] = [None] * len(swarm.files)
+            for manifest, record in items:
+                if len(record.objects) != len(swarm.files):
+                    continue
+                owned = self._owned_objects(store, manifest)
+                for idx, sha256 in enumerate(record.objects):
+                    if sha256 is not None and sha256 in owned and merged[idx] is None:
+                        merged[idx] = sha256
+            mapping = tuple(
+                (item.index, store / object_path(sha256))
+                for item, sha256 in zip(swarm.files, merged, strict=True)
+                if sha256 is not None
+            )
+            if not mapping:
+                sharer.stop_pirate_face(infohash)
+                continue
+            complete = is_complete_mapping(merged)
+            all_verified = all(
+                record.verified and tuple(record.objects) == tuple(merged)
+                for _manifest, record in items
+            )
+            upload_rate = (
+                state.native_policy.upload_rate
+                if state.native_policy is not None
+                else 0
+            )
+            try:
+                sharer.share_pirate_face(
+                    infohash,
+                    swarm.data,
+                    mapping,
+                    complete=complete,
+                    verified=complete and all_verified,
+                    upload_rate=upload_rate,
+                )
+            except (PreservationError, OSError, RuntimeError) as error:
+                for manifest, record in items:
+                    record_seed(
+                        self.ledger,
+                        manifest,
+                        checked=(infohash, record.objects),
+                        error=str(error)[:400],
+                        verified=False,
+                    )
+                continue
+            checking, ready, errored, _pieces = sharer.pirate_face_check(infohash)
+            if errored:
+                sharer.stop_pirate_face(infohash)
+                for manifest, record in items:
+                    record_seed(
+                        self.ledger,
+                        manifest,
+                        checked=(infohash, record.objects),
+                        error="pirate_face_seed_failed",
+                        verified=False,
+                    )
+            elif not checking:
+                if ready:
+                    now = int(time.time())
+                    for manifest, record in items:
+                        if not record.verified:
+                            record_seed(
+                                self.ledger,
+                                manifest,
+                                checked=(infohash, record.objects),
+                                verified=True,
+                                last_started=now,
+                                sessions=record.sessions + 1,
+                            )
+                else:
+                    sharer.stop_pirate_face(infohash)
+                    for manifest, record in items:
+                        record_seed(
+                            self.ledger,
+                            manifest,
+                            checked=(infohash, record.objects),
+                            error="pirate_face_copy_differs",
+                            verified=False,
+                        )
 
     def _point(self, sharer: FileSharer, listing: Listing | None) -> None:
         """Store the DHT pointer to the current listing: when it changes, and
@@ -637,10 +887,12 @@ class FileSharing:
             self.failed[sha256] = type(error).__name__
 
     def status(self) -> dict[str, int | bool]:
-        """How many files are shared, and whether an upload total paused them."""
+        """Count shared files, Pirate Face torrents, connected peers and pause state."""
         return {
             "unavailable": self.unavailable,
             "files": len(self.sharer.shared()) if self.sharer else 0,
+            "pirate_face": len(self.sharer.pirate_face_shared()) if self.sharer else 0,
+            "peers": self.sharer.active_peers() if self.sharer else 0,
             "listing": bool(self.sharer and self.sharer.listing()),
             "uploaded_bytes": self.sharer.uploaded() if self.sharer else 0,
             "paused": self.paused,

@@ -6,6 +6,7 @@ import sys
 
 assert sys.platform != "win32"  # noqa: S101 - imported only on POSIX
 
+import ctypes
 import errno
 import fcntl
 import os
@@ -14,6 +15,7 @@ from pathlib import Path
 
 __all__ = [
     "change_time",
+    "clone_file_at",
     "identity",
     "link_at",
     "link_path",
@@ -157,6 +159,76 @@ def link_at(source_parent: int, source: str, target_parent: int, target: str) ->
 def link_path(source: Path | str, target: Path | str) -> None:
     """Hard-link ``source`` as ``target`` by path; a symlink is linked, not followed."""
     os.link(source, target, follow_symlinks=False)
+
+
+# macOS APFS clone flag (do not follow symlinks) and Linux FICLONE ioctl number.
+_CLONE_NOFOLLOW = 0x0001
+_FICLONE = 0x40049409
+_libc: ctypes.CDLL | None = None
+
+
+def _darwin_libc() -> ctypes.CDLL | None:
+    global _libc
+    if _libc is None and sys.platform == "darwin":
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.fclonefileat.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+        ]
+        libc.fclonefileat.restype = ctypes.c_int
+        _libc = libc
+    return _libc
+
+
+def clone_file_at(source_fd: int, target_parent: int, target: str) -> bool:
+    """Create a CoW clone of ``source_fd`` as ``target`` inside ``target_parent``.
+
+    Returns True when the filesystem created an isolated CoW clone (APFS
+    ``fclonefileat`` on macOS, ``FICLONE`` on Linux Btrfs/XFS). Returns False
+    when unsupported or across filesystems so callers fall back to a regular
+    copy. The clone gets ``PRIVATE_FILE`` permissions and a distinct inode:
+    modifying it never mutates the source object.
+    """
+    name = _one(target)
+    if sys.platform == "darwin":
+        libc = _darwin_libc()
+        if libc is None:
+            return False
+        if (
+            libc.fclonefileat(
+                source_fd, target_parent, os.fsencode(name), _CLONE_NOFOLLOW
+            )
+            != 0
+        ):
+            return False
+        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=target_parent)
+        try:
+            os.fchmod(descriptor, PRIVATE_FILE)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        return True
+    if sys.platform.startswith("linux"):
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        descriptor = os.open(name, flags, PRIVATE_FILE, dir_fd=target_parent)
+        cloned = False
+        try:
+            fcntl.ioctl(descriptor, _FICLONE, source_fd)
+            os.fsync(descriptor)
+            cloned = True
+        except OSError:
+            pass
+        finally:
+            os.close(descriptor)
+        if not cloned:
+            try:
+                os.unlink(name, dir_fd=target_parent)
+            except OSError:
+                pass
+        return cloned
+    return False
 
 
 def remove_tree_at(parent: int, name: str, *, ignore_errors: bool = False) -> None:

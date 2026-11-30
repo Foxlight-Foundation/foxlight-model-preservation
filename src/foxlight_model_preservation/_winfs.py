@@ -39,6 +39,7 @@ from pathlib import Path
 
 __all__ = [
     "change_time",
+    "clone_file_at",
     "identity",
     "link_at",
     "link_path",
@@ -1443,3 +1444,9 @@ def identity(info: os.stat_result) -> tuple[int, int]:
     in the stores' state files.
     """
     return (_fold(info.st_dev), _fold(info.st_ino))
+
+
+def clone_file_at(source_fd: int, target_parent: int, target: str) -> bool:
+    """Copy-on-write clone helper; returns False on Windows to fall back to copy."""
+    _ = (source_fd, target_parent, target)
+    return False

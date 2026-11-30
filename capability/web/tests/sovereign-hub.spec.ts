@@ -22,7 +22,7 @@ test('Hugging Face search waits for consent, then plans the exact reviewed files
   // Nothing goes to Hugging Face before the person turns it on beside the search.
   const hub=page.getByRole('switch',{name:'Hugging Face'});
   await expect(hub).not.toBeChecked();
-  await page.getByPlaceholder('Search by name or use').fill('tiny');
+  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('tiny');
   await page.waitForTimeout(800);
   expect(searches).toEqual([]);
   await hub.click();

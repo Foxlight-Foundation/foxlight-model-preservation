@@ -69,10 +69,15 @@ def test_match_uses_recorded_hashes_then_unique_path_and_size() -> None:
         _sha(weights),
         _sha(notes),
     )
-    # A recorded hash the mirror doesn't hold means another copy of the file.
+    # A recorded hash contradicting the file held at that path means another revision.
     assert match(swarm, {"model.bin": "0" * 64}, held) is None
-    # One file the mirror lacks means the torrent isn't this copy.
-    assert match(_swarm(("model.bin", 10), ("extra.bin", 1)), {}, held) is None
+    # A torrent with extra unheld files yields a partial mapping for the files we hold.
+    assert match(_swarm(("model.bin", 10), ("extra.bin", 1)), {}, held) == (
+        _sha(weights),
+        None,
+    )
+    # A torrent with zero matching files returns None.
+    assert match(_swarm(("other.bin", 10), ("extra.bin", 1)), {}, held) is None
     # The same path and size held twice, with different bytes, is ambiguous.
     twice = (*held, FileIdentity(path="model.bin", size=10, sha256="1" * 64))
     assert match(swarm, {}, twice) is None
@@ -171,20 +176,32 @@ def test_refresh_records_a_match_and_keeps_a_verified_torrent(
     assert record.infohash == "d" * 40 and not record.verified
 
 
-def test_a_torrent_with_files_the_copy_lacks_is_never_kept(
+def test_partial_match_is_kept_and_unmatched_torrent_is_skipped(
     tmp_path, capture, monkeypatch
 ) -> None:
     ledger, _ = mirror(tmp_path, capture)
     cycle(ledger)
     configure(ledger, pirate_face=True)
     files = _weights(capture)
-    swarm = _swarm(
+    # A torrent containing an extra file we don't hold still maps the files we do hold.
+    partial_swarm = _swarm(
         *((name, len(data)) for name, data in files.items()), ("extra.bin", 5)
     )
-    _listing(monkeypatch, swarm, {})
+    _listing(monkeypatch, partial_swarm, {})
+    record = refresh(ledger, capture.identity, "test/weights")
+    assert record.listed and record.objects[-1] is None and any(record.objects)
+    assert (
+        ledger.path / TORRENTS_DIRECTORY / (partial_swarm.infohash + ".torrent")
+    ).exists()
+
+    # A torrent with no matching files is not kept.
+    unmatched = _swarm(("unrelated.bin", 9), infohash="e" * 40)
+    _listing(monkeypatch, unmatched, {})
     record = refresh(ledger, capture.identity, "test/weights")
     assert record.listed and record.objects == ()
-    assert not (ledger.path / TORRENTS_DIRECTORY).exists()
+    assert not (
+        ledger.path / TORRENTS_DIRECTORY / (unmatched.infohash + ".torrent")
+    ).exists()
 
 
 def test_lookups_are_paced_by_what_they_found() -> None:
