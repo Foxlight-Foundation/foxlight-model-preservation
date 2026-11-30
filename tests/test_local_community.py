@@ -644,8 +644,9 @@ def test_reachable_mirror_publishes_its_card_to_the_chosen_relays(
     tmp_path: Path, capture: Capture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from foxlight_model_preservation.local_host import community as module
-    from foxlight_model_preservation.mirror_cards import verify_card
+    from foxlight_model_preservation.mirror_cards import CARD_TYPE, verify_card
     from foxlight_model_preservation.operations import OperationControl
+    from foxlight_model_preservation.signing import Envelope
 
     published: list[tuple[bytes, tuple[str, ...]]] = []
     queried: list[tuple[str, ...]] = []
@@ -682,9 +683,18 @@ def test_reachable_mirror_publishes_its_card_to_the_chosen_relays(
         published.clear()
         owner.community.gossip(OperationControl())
         assert queried[-1] == tuple(relays)
-        card, used = published[-1]
-        assert used == tuple(relays)
-        assert verify_card(card).addresses == (f"http://127.0.0.1:{port}",)
+        # With the optional BitTorrent binding, this round also publishes a
+        # listing envelope. Select signed mirror-card types rather than assume
+        # that the last announcement is the HTTP mirror card.
+        cards = [
+            (verify_card(card), used)
+            for card, used in published
+            if Envelope.model_validate_json(card).payloadType == CARD_TYPE
+        ]
+        assert cards
+        for card, used in cards:
+            assert used == tuple(relays)
+            assert card.addresses == (f"http://127.0.0.1:{port}",)
         with pytest.raises(PreservationError, match="relay_invalid"):
             owner.control(
                 "community-configure", {"nostr_relays": ["https://x.example"]}

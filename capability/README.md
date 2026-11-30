@@ -1,4 +1,10 @@
-# Model Preservation Library capability
+# Sovereign for Skulk
+
+For installation and everyday use, read [Use Sovereign in Skulk](../docs/sovereign-in-skulk.md).
+
+For the public SDK1 managed package, author setup and three-platform
+installed qualification, see the [managed capability guide](managed/README.md).
+Standalone Sovereign installation remains independent of the managed SDK.
 
 This separately packaged capability provides Guided first setup, Library for
 everyday use, and Activity through Skulk Core's durable preservation host. It
