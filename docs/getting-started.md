@@ -237,10 +237,12 @@ checks every byte, so nobody has to trust your computer.
      are shared over BitTorrent, it also publishes a signed listing card saying
      which models this computer shares, even when it can't be reached directly.
      The relays see your computer's address when it publishes or reads.
-4. **Pirate Face:** **Also share on Pirate Face**, off by default. Where a
-   shared model's Pirate Face torrent holds exactly the files you share, your
-   computer shares that torrent too, from the same files. Nothing is
-   downloaded, and people in that swarm see your computer's address.
+4. **Pirate Face:** **Also share on Pirate Face**, on by default when the
+   BitTorrent component is included. Where a shared model's Pirate Face torrent
+   holds files you share (even if you kept only one version of the model), your
+   computer shares those files in that torrent too, straight from your stored
+   bytes with no second copy. Nothing is downloaded, and people in that swarm
+   see your computer's address.
 5. **What others can see:**
    - Anyone who connects can download the shared models and sees this
      computer's address. Direct sharing isn't anonymous or encrypted.
@@ -259,10 +261,13 @@ checks every byte, so nobody has to trust your computer.
    - Sharing keeps running after you restart this computer, for one year, then
      asks again.
 
-Last comes one consent line that names what you chose, for example: "Keep
-sharing these models from this computer until I turn it off, and share them
-over BitTorrent, listed on the BitTorrent DHT, and announce this computer
-publicly on the BitTorrent DHT and 5 Nostr relays, and ask my router to open
+On first setup, a single summary card and one consent line appear at the top
+(with **Customize licences, limits & network** underneath for changing any of
+the five steps above), for example: "Keep sharing these models from this
+computer until I turn it off, and share them over BitTorrent, listed on the
+BitTorrent DHT, and announce this computer publicly on the BitTorrent DHT and
+5 Nostr relays, and share matching Pirate Face torrents, and ask my router to
+open
 port 8743." **Start sharing** is available once you tick it.
 
 Once BitTorrent sharing is on, two things happen whatever you chose under **How
