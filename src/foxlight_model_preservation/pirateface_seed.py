@@ -96,47 +96,6 @@ def held_files(manifest: Any) -> tuple[FileIdentity, ...]:
     return tuple(file for member in manifest.members for file in member.files)
 
 
-def repository_files(
-    ledger: MirrorLedger,
-    manifest: str,
-    repository: str,
-) -> tuple[FileIdentity, ...]:
-    """Pool held files across active retained copies sharing ``repository``.
-
-    Keeping two quantizations of the same repository as separate copies lets
-    the mirror share both in the repository's Pirate Face torrent.
-    """
-    store = ledger.path / "store"
-    state = ledger.read()
-    seen: set[tuple[str, int, str]] = set()
-    pooled: list[FileIdentity] = []
-    candidates = [manifest] + [
-        identity
-        for identity, held in sorted(state.models.items())
-        if identity != manifest
-        and held.state == "retained"
-        and not held.blocked
-        and not held.error
-    ]
-    for identity in candidates:
-        document = held_manifest(store, identity)
-        if document is None:
-            continue
-        if identity != manifest:
-            try:
-                repo = holding(identity, document).origin_repository
-            except (StopIteration, ValueError, PreservationError):
-                continue
-            if repo != repository:
-                continue
-        for item in held_files(document):
-            key = (item.path, item.size, item.sha256)
-            if key not in seen:
-                seen.add(key)
-                pooled.append(item)
-    return tuple(pooled)
-
-
 def match(
     swarm: SwarmTorrent,
     recorded: Mapping[str, str],
@@ -378,13 +337,14 @@ def refresh(
 ) -> PirateFaceSeed:
     """Ask Pirate Face for one held copy's torrent and record what matches.
 
-    Nothing is shared here. Pools held files across active copies from the same
-    repository and accepts partial-repository matches so single-quantization
-    saves still share their verified pieces. A failed lookup or a delisting
-    keeps whatever was already verified; a different listed torrent replaces
-    it. ``reserve`` charges the torrent file's bound to the mirror's download
-    allowance before it is fetched (the caller charged the listing's). Once
-    ``stopped`` is true (the controller closed, or the lookup ran past its
+    Nothing is shared here. Matches only this copy's own held files (complete or
+    partial) so revoking another copy from the same repository can never leave
+    its unique bytes in this copy's mapping; active sharing pools currently
+    allowed copies sharing the same torrent infohash. A failed lookup or a
+    delisting keeps whatever was already verified; a different listed torrent
+    replaces it. ``reserve`` charges the torrent file's bound to the mirror's
+    download allowance before it is fetched (the caller charged the listing's).
+    Once ``stopped`` is true (the controller closed, or the lookup ran past its
     deadline) a slow response is dropped: nothing more is charged, written or
     recorded.
     """
@@ -412,8 +372,7 @@ def refresh(
             document = held_manifest(ledger.path / "store", manifest)
             if document is None:
                 raise PreservationError("pirate_face_copy_unreadable")
-            pooled = repository_files(ledger, manifest, repository)
-            objects = match(swarm, dict(entry.hashes), pooled) or ()
+            objects = match(swarm, dict(entry.hashes), held_files(document)) or ()
             if has_mapping(objects) and not stopped():
                 with directory(ledger.path / TORRENTS_DIRECTORY, create=True) as root:
                     atomic_bytes(root, swarm.infohash + ".torrent", swarm.data)

@@ -91,6 +91,6 @@ def test_adopt_refuses_symlink_root_and_empty_folder(tmp_path: Path) -> None:
     with pytest.raises(PreservationError, match="adopt_folder_empty"):
         inspect_local_folder(str(empty))
     link = tmp_path / "link"
-    link.symlink_to(empty)
+    link.symlink_to(empty, target_is_directory=True)
     with pytest.raises(PreservationError, match="adopt_folder_unavailable"):
         inspect_local_folder(str(link))

@@ -213,19 +213,21 @@ def clone_file_at(source_fd: int, target_parent: int, target: str) -> bool:
     if sys.platform.startswith("linux"):
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         descriptor = os.open(name, flags, PRIVATE_FILE, dir_fd=target_parent)
+        cloned = False
         try:
             fcntl.ioctl(descriptor, _FICLONE, source_fd)
             os.fsync(descriptor)
-            return True
+            cloned = True
         except OSError:
+            pass
+        finally:
             os.close(descriptor)
+        if not cloned:
             try:
                 os.unlink(name, dir_fd=target_parent)
             except OSError:
                 pass
-            return False
-        else:
-            os.close(descriptor)
+        return cloned
     return False
 
 

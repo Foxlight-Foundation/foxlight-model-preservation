@@ -353,3 +353,83 @@ def test_unified_session_shares_sovereign_files_and_pirate_face_together(
         assert manager.sessions == {}
     finally:
         manager.close()
+
+
+def test_revoking_copy_drops_its_objects_from_active_pirate_face_mapping(
+    tmp_path, capture, monkeypatch
+) -> None:
+    """Reconciliation filters Pirate Face mappings to allowed copies' objects."""
+    from foxlight_model_preservation.pirateface_seed import record_seed
+
+    ledger, _ = mirror(tmp_path, capture)
+    cycle(ledger)
+    # Build a 3-file torrent where the third file is NOT owned by capture.
+    extra = capture.sources["weights"] / "blocked-extra.bin"
+    extra.write_bytes(b"blocked-copy-bytes" * 4096)
+    extra_sha = hashlib.sha256(extra.read_bytes()).hexdigest()
+    # Place the extra object in the store as if another (now-blocked) copy owned it.
+    extra_stored = ledger.path / "store" / object_path(extra_sha)
+    extra_stored.parent.mkdir(parents=True, exist_ok=True)
+    extra_stored.write_bytes(extra.read_bytes())
+
+    names = ["LICENSE", "model.bin", "blocked-extra.bin"]
+    swarm = _torrent(capture.sources["weights"], names)
+    hashes = {
+        name: hashlib.sha256(
+            (capture.sources["weights"] / name).read_bytes()
+        ).hexdigest()
+        for name in names
+    }
+    entry = SwarmEntry(
+        repository="test/weights",
+        revision=None,
+        on_hub=True,
+        seeders=1,
+        leechers=0,
+        infohash=swarm.infohash,
+        torrent_path=f"/api/torrents/{swarm.infohash}.torrent",
+        hashes=tuple(sorted(hashes.items())),
+    )
+    monkeypatch.setattr(
+        "foxlight_model_preservation.pirateface_seed.lookup",
+        lambda _repository, **_kwargs: entry,
+    )
+    monkeypatch.setattr(
+        "foxlight_model_preservation.pirateface_seed.torrent",
+        lambda _entry, **_kwargs: swarm,
+    )
+    configure(ledger, file_torrents=False, pirate_face=True)
+    manifest = capture.identity
+    record = refresh(ledger, manifest, "test/weights")
+    # refresh() only records objects owned by this manifest (extra is None).
+    assert record.objects[2] is None
+
+    # Even if a stale persisted record included the unowned/blocked object,
+    # active reconciliation must filter it out before sharing.
+    record_seed(
+        ledger,
+        manifest,
+        objects=(record.objects[0], record.objects[1], extra_sha),
+    )
+    manager = NativeMirrors(
+        MirrorLedger(ledger.path),
+        lambda _state: True,
+        file_settings=SETTINGS,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            manager.tick()
+            if manager.files and manager.files.sharer:
+                mappings = manager.files.sharer._pirate_face_mappings
+                if swarm.infohash in mappings:
+                    break
+            time.sleep(0.05)
+        assert manager.files is not None
+        assert manager.files.sharer is not None
+        active = manager.files.sharer._pirate_face_mappings[swarm.infohash]
+        mapped_paths = {path for _idx, path in active}
+        assert str(extra_stored.resolve()) not in mapped_paths
+        assert len(active) == 2
+    finally:
+        manager.close()

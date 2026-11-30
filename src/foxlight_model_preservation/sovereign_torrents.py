@@ -579,6 +579,8 @@ class FileSharing:
         self._watch: threading.Thread | None = None
         self._watching = threading.Event()
         self._pf_torrents: dict[str, Any] = {}
+        # Immutable manifest digest -> object digests owned by that manifest.
+        self._manifest_objects: dict[str, frozenset[str]] = {}
 
     def tick(self, state: MirrorState, allowed: Callable[[str], bool]) -> None:
         """Bring sharing in line with the policy and the copies it may serve."""
@@ -649,6 +651,17 @@ class FileSharing:
             for infohash in sharer.pirate_face_shared():
                 sharer.stop_pirate_face(infohash)
 
+    def _owned_objects(self, store: Path, manifest: str) -> frozenset[str]:
+        """Return object digests owned by ``manifest`` (manifests are immutable)."""
+        owned = self._manifest_objects.get(manifest)
+        if owned is None:
+            owned = frozenset(
+                sha256 for sha256, _size, _path in held_files(store, manifest)
+            )
+            if owned:
+                self._manifest_objects[manifest] = owned
+        return owned
+
     def _tick_pirate_face(
         self,
         sharer: FileSharer,
@@ -690,11 +703,12 @@ class FileSharing:
                     continue
                 self._pf_torrents[infohash] = swarm
             merged: list[str | None] = [None] * len(swarm.files)
-            for _manifest, record in items:
+            for manifest, record in items:
                 if len(record.objects) != len(swarm.files):
                     continue
+                owned = self._owned_objects(store, manifest)
                 for idx, sha256 in enumerate(record.objects):
-                    if sha256 is not None and merged[idx] is None:
+                    if sha256 is not None and sha256 in owned and merged[idx] is None:
                         merged[idx] = sha256
             mapping = tuple(
                 (item.index, store / object_path(sha256))

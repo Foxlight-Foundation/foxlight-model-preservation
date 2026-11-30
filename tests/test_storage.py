@@ -289,3 +289,43 @@ def test_restore_cow_clone_is_isolated_from_store_mutations(
     out_file.write_bytes(b"mutated-by-runner")
     verify_store(capture.store, capture.identity, capture.trust)
     assert original_bytes != b"mutated-by-runner"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX clone_file_at test")
+def test_linux_clone_file_at_closes_destination_descriptor_on_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Linux FICLONE path must close the destination fd after a successful clone."""
+    import os
+
+    from foxlight_model_preservation import _posixfs
+
+    source = tmp_path / "src.bin"
+    source.write_bytes(b"payload")
+    opened: list[int] = []
+    closed: list[int] = []
+    real_open = os.open
+    real_close = os.close
+
+    def track_open(*args: object, **kwargs: object) -> int:
+        fd = real_open(*args, **kwargs)  # type: ignore[arg-type]
+        opened.append(fd)
+        return fd
+
+    def track_close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(_posixfs.sys, "platform", "linux")
+    monkeypatch.setattr(_posixfs.fcntl, "ioctl", lambda _fd, _req, _src: 0)
+    monkeypatch.setattr(_posixfs.os, "open", track_open)
+    monkeypatch.setattr(_posixfs.os, "close", track_close)
+
+    src_fd = real_open(source, os.O_RDONLY)
+    dir_fd = real_open(tmp_path, os.O_RDONLY)
+    try:
+        assert _posixfs.clone_file_at(src_fd, dir_fd, "dst.bin") is True
+    finally:
+        real_close(src_fd)
+        real_close(dir_fd)
+    assert opened and opened == closed
