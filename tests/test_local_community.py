@@ -648,20 +648,26 @@ def test_reachable_mirror_publishes_its_card_to_the_chosen_relays(
     from foxlight_model_preservation.operations import OperationControl
     from foxlight_model_preservation.signing import Envelope
 
-    published: list[tuple[bytes, tuple[str, ...]]] = []
-    queried: list[tuple[str, ...]] = []
+    # Each call records the thread that made it. The mirror's own background
+    # round, started before the relays are configured, may still publish to
+    # the default relays while this test runs its round; only this thread's
+    # round is the one under test (it failed on Windows and macOS when the
+    # background round landed after the clear below).
+    published: list[tuple[bytes, tuple[str, ...], int]] = []
+    queried: list[tuple[tuple[str, ...], int]] = []
     monkeypatch.setattr(
         module,
         "publish_card",
         lambda card, secret, relays, policy, control=None: (
-            published.append((card, tuple(relays))) or len(relays)
+            published.append((card, tuple(relays), threading.get_ident()))
+            or len(relays)
         ),
     )
     monkeypatch.setattr(
         module,
         "find_cards",
         lambda relays, policy, control=None, topic=None: (
-            queried.append(tuple(relays)) or []
+            queried.append((tuple(relays), threading.get_ident())) or []
         ),
     )
     port = free_port()
@@ -681,15 +687,20 @@ def test_reachable_mirror_publishes_its_card_to_the_chosen_relays(
             },
         )
         published.clear()
+        queried.clear()
         owner.community.gossip(OperationControl())
-        assert queried[-1] == tuple(relays)
+        this_round = threading.get_ident()
+        assert [used for used, thread in queried if thread == this_round][-1] == tuple(
+            relays
+        )
         # With the optional BitTorrent binding, this round also publishes a
         # listing envelope. Select signed mirror-card types rather than assume
         # that the last announcement is the HTTP mirror card.
         cards = [
             (verify_card(card), used)
-            for card, used in published
-            if Envelope.model_validate_json(card).payloadType == CARD_TYPE
+            for card, used, thread in published
+            if thread == this_round
+            and Envelope.model_validate_json(card).payloadType == CARD_TYPE
         ]
         assert cards
         for card, used in cards:
