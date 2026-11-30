@@ -294,11 +294,18 @@ Skulk, capability SDK, model runtime, GPU or hosted account. Sharing is opt-in.
 To remove the software, use `sudo apt remove foxlight-sovereign`. The Library,
 models, provenance and saved recovery files remain under your control.
 
-The current recipe is **0.1.0 revision 18**, paired with the authenticated public
-core 0.38.1 / Library 0.34.1 cohort, whose Library also runs on Windows, ready for the Windows app,
-and whose mirrors answer a request for a file they are withdrawing with 404
-instead of closing the connection. Its packages, signed apt indexes and
-guided setup are published.
+The current recipe is **0.1.0 revision 19**, paired with the authenticated public
+core 0.39.0 / Library 0.35.0 cohort, which turns **Also share on Pirate Face** on
+by default inside desktop sharing consent (supporting complete and
+partial-repository sharing in the unified BitTorrent session), streamlines
+sharing to a single setup screen, adds direct Hugging Face / Pirate Face URL
+paste in Find, adds **Library → Add from folder**, and uses isolated
+copy-on-write restores (`FICLONE` on Linux Btrfs/XFS) with model-app runner
+hints. Its packages, signed apt indexes and qualification are published
+separately; until then the channel and guided setup remain revision 18.
+Revision 18 (core 0.38.1 / Library 0.34.1) ran the Library on Windows, ready for the Windows app,
+and had mirrors answer a request for a file they are withdrawing with 404
+instead of closing the connection.
 Revision 17 (core 0.38.0 / Library 0.34.0) let the core run on Windows (no Windows app yet), had server mirrors
 announce on Nostr and share over BitTorrent by default, and renamed the
 Pirate Face switch to Also share on Pirate Face.

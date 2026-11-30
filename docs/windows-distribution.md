@@ -10,7 +10,11 @@ Uninstalling removes the app and keeps the Library's saved models, keys and
 settings in `%LOCALAPPDATA%\Foxlight\Sovereign`. Windows on ARM and Windows 10
 are not supported.
 
-Build 1 pairs the authenticated public core 0.38.1 / Library 0.34.1 cohort,
+The build2 recipe pairs the authenticated public core 0.39.0 / Library 0.35.0 cohort
+(Pirate Face sharing on by default inside desktop sharing consent with
+partial-repository sharing, streamlined 1-screen sharing setup, direct URL paste
+in Find, **Library → Add from folder**, and runner hints on restore); native
+signing and publication remain separate gates. Build 1 pairs the authenticated public core 0.38.1 / Library 0.34.1 cohort,
 the same Library as Mac build 23. The [build1 publication record](../desktop/windows/releases/0.1.0-build1.json)
 binds the signed MSI to the exact recipe revision, the public inputs and the
 [signing record](../desktop/windows/releases/0.1.0-build1-signing-record.json),

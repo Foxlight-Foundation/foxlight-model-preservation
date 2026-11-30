@@ -17,7 +17,12 @@ rebuilding or signing them. Developer ID signing, Apple notarization and an
 installed-app journey remain separate checks. A locally passing Gatekeeper
 check does not establish clean-host acceptance, model compatibility or anonymity.
 
-The build23 recipe pairs the authenticated public core 0.38.1 / Library 0.34.1 cohort,
+The build24 recipe pairs the authenticated public core 0.39.0 / Library 0.35.0 cohort
+with the macOS menu bar status item (closing the window keeps sharing running
+quietly until **Quit Sovereign**), Pirate Face sharing on by default inside
+desktop sharing consent with partial-repository sharing, streamlined 1-screen
+sharing setup, direct URL paste in Find, **Library → Add from folder**, and APFS
+copy-on-write restores (`fclonefileat`) with runner hints. Build 23 paired core 0.38.1 / Library 0.34.1,
 whose Library also runs on Windows, ready for the Windows app,
 and whose mirrors answer a request for a file they are withdrawing with 404
 instead of closing the connection. Build 22 paired core 0.38.0 / Library 0.34.0, which let the core run on Windows (no Windows app yet), had server mirrors

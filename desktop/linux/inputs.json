@@ -1,11 +1,11 @@
 {
   "schema_version": "sovereign.linux-inputs.v1",
   "version": "0.1.0",
-  "revision": "18",
+  "revision": "19",
   "library": {
-    "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.34.1/foxlight-preservation-library-0.34.1-install.zip",
-    "sha256": "f6c57f22cf43b17de2346fce87aeb1d3a05c9c5b2d78e26cd4c95354ed3961c3",
-    "source_revision": "07086189b36677e0b15cd03498c424fe16da02c3"
+    "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.35.0/foxlight-preservation-library-0.35.0-install.zip",
+    "sha256": "59fd840393af6c88e977934721bf079a79082cad3f71a829370b0b719953bb6c",
+    "source_revision": "6d9b0bf220cf6fcd3acd6e41f0b4a6f62abbaf80"
   },
   "architectures": {
     "amd64": {
