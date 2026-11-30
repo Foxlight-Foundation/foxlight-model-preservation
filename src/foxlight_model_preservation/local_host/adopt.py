@@ -66,6 +66,12 @@ def _detect_format(paths: list[str]) -> str:
     return "weights"
 
 
+def _read_header(path: Path) -> str:
+    """Read at most ``MAX_HEADER_BYTES`` from ``path`` without loading the rest."""
+    with path.open("rb") as stream:
+        return stream.read(MAX_HEADER_BYTES).decode("utf-8", "ignore")
+
+
 def _detect_licence(folder: Path, files: dict[str, Path]) -> str | None:
     """Best-effort SPDX licence hint from README frontmatter or LICENSE text."""
     for name in ("README.md", "readme.md"):
@@ -73,7 +79,7 @@ def _detect_licence(folder: Path, files: dict[str, Path]) -> str | None:
         if source is None:
             continue
         try:
-            text = source.read_bytes()[:MAX_HEADER_BYTES].decode("utf-8", "ignore")
+            text = _read_header(source)
         except OSError:
             continue
         if text.startswith("---"):
@@ -87,7 +93,7 @@ def _detect_licence(folder: Path, files: dict[str, Path]) -> str | None:
         if source is None:
             continue
         try:
-            text = source.read_bytes()[:MAX_HEADER_BYTES].decode("utf-8", "ignore")
+            text = _read_header(source)
         except OSError:
             continue
         first = text[:2000].lower()

@@ -94,3 +94,23 @@ def test_adopt_refuses_symlink_root_and_empty_folder(tmp_path: Path) -> None:
     link.symlink_to(empty, target_is_directory=True)
     with pytest.raises(PreservationError, match="adopt_folder_unavailable"):
         inspect_local_folder(str(link))
+
+
+def test_adopt_licence_detection_bounds_read_to_max_header_bytes(
+    tmp_path: Path,
+) -> None:
+    """Large README/LICENSE files only read up to MAX_HEADER_BYTES."""
+    from foxlight_model_preservation.local_host.adopt import (
+        MAX_HEADER_BYTES,
+        _read_header,
+    )
+
+    folder = tmp_path / "huge-readme"
+    folder.mkdir()
+    readme = folder / "README.md"
+    # Write a 1 MiB README with licence frontmatter at the top.
+    readme.write_bytes(b"---\nlicense: mit\n---\n" + b"x" * (1024 * 1024))
+    (folder / "model.gguf").write_bytes(b"weights")
+    assert len(_read_header(readme)) == MAX_HEADER_BYTES
+    info = inspect_local_folder(str(folder))
+    assert info["licence"] == "mit"

@@ -351,6 +351,14 @@ def test_unified_session_shares_sovereign_files_and_pirate_face_together(
         assert status["files"] >= 2
         assert status["pirate_face"] == 1
         assert manager.sessions == {}
+        # NativePolicy.upload_rate is preserved on the Pirate Face handle.
+        assert manager.files.sharer is not None
+        handle, _complete = manager.files.sharer._pirate_face[swarm.infohash]
+        assert handle.upload_limit() == 1024**2
+        # Live upload_rate updates apply to active Pirate Face handles on tick.
+        configure(ledger, file_torrents=True, pirate_face=True, upload_rate=256 * 1024)
+        manager.tick()
+        assert handle.upload_limit() == 256 * 1024
     finally:
         manager.close()
 

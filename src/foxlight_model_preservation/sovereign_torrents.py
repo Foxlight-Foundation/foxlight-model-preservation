@@ -365,22 +365,29 @@ class FileSharer:
         *,
         complete: bool,
         verified: bool,
+        upload_rate: int = 0,
     ) -> None:
         """Share a Pirate Face torrent (complete or partial) in upload mode.
 
         Maps only held files onto stored objects via ``renamed_files``; missing
         files stay unmapped with ``default_dont_download`` and are never written.
+        ``upload_rate`` is a per-torrent cap in bytes per second (0 = uncapped).
         """
+        if upload_rate < 0:
+            raise PreservationError("upload rate must not be negative")
         resolved = tuple((index, str(path.resolve())) for index, path in mapping)
         if not resolved:
             raise PreservationError("pirate_face_mapping_invalid")
+        limit = upload_rate if upload_rate > 0 else -1
         with self._lock:
+            existing = self._pirate_face.get(infohash)
             if (
-                infohash in self._pirate_face
+                existing is not None
                 and self._pirate_face_mappings.get(infohash) == resolved
             ):
+                existing[0].set_upload_limit(limit)
                 return
-            if infohash in self._pirate_face:
+            if existing is not None:
                 self.stop_pirate_face(infohash)
             native = self._engine.torrent_info(self._engine.bdecode(data))
             if str(native.info_hashes().v1) != infohash:
@@ -401,6 +408,7 @@ class FileSharer:
                     "flags": mode,
                 }
             )
+            handle.set_upload_limit(limit)
             self._pirate_face[infohash] = (handle, complete)
             self._pirate_face_mappings[infohash] = resolved
 
@@ -723,6 +731,11 @@ class FileSharing:
                 record.verified and tuple(record.objects) == tuple(merged)
                 for _manifest, record in items
             )
+            upload_rate = (
+                state.native_policy.upload_rate
+                if state.native_policy is not None
+                else 0
+            )
             try:
                 sharer.share_pirate_face(
                     infohash,
@@ -730,6 +743,7 @@ class FileSharing:
                     mapping,
                     complete=complete,
                     verified=complete and all_verified,
+                    upload_rate=upload_rate,
                 )
             except (PreservationError, OSError, RuntimeError) as error:
                 for manifest, record in items:
