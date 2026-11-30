@@ -1083,6 +1083,11 @@ fn close_requested(window: HWND) {
             }
         }
         request_close(window);
+    } else {
+        // Cancel keeps Sovereign open, which also withdraws an earlier
+        // "quit as soon as the save finishes".
+        with_app(|app| app.quit_after_saves = false);
+        show_title(window);
     }
 }
 
