@@ -6,6 +6,10 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+## 0.35.0
+
+- Requires core 0.39.0.
+
 - Effortless sharing, Pirate Face defaults, direct URL paste, local folder adoption, and runner helpers:
   - Streamlined single-screen **Help keep models available** setup with **Also share on Pirate Face** on by default inside consent, collapsible **Customize licences, limits & network** drawer, per-model Pirate Face pills, and unified **Library → Share**.
   - Direct Hugging Face / Pirate Face URL and `owner/model` paste in **Find**, HF-404 fallback to Pirate Face, and one-step **Turn on swarm downloads & review** on rescued and BitTorrent-only models.
