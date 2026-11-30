@@ -39,6 +39,10 @@ const WM_LIBRARY_EXITED: u32 = WM_APP + 2;
 const WM_DIALOG: u32 = WM_APP + 3;
 const QUIT_TIMER: usize = 1;
 const QUIT_WAIT_MS: u32 = 30_000;
+/// Puts the plain title back a while after a save finished.
+const TITLE_TIMER: usize = 2;
+const TITLE_WAIT_MS: u32 = 15_000;
+const TITLE: &str = "Sovereign";
 const STARTUP_LIMIT: usize = 4096;
 const OPENING: &str = "Opening your Library\u{2026}";
 const STOPPED: &str = "Sovereign stopped. Your saved copies are kept. Reopen the application to \
@@ -85,12 +89,28 @@ struct App {
     message: Option<&'static str>,
     quitting: bool,
     font: HFONT,
+    /// Saves the person chose a place for that WebView2 has not finished.
+    saves: Vec<Save>,
+    /// The person asked to quit once those saves finish.
+    quit_after_saves: bool,
+    title: String,
+}
+
+/// One save in progress. WebView2 writes the file at the chosen path but only
+/// counts it as saved once its state is Completed; closing WebView2 before then
+/// cancels it and deletes the file, even at full size (skulk-desktop runs
+/// 46398314519, 46403178594 and 46406400665).
+struct Save {
+    operation: ICoreWebView2DownloadOperation,
+    what: &'static str,
 }
 
 /// Dialog work queued by WebView2 callbacks. Showing a modal dialog inside a
 /// callback would run a nested message loop under it, which WebView2 does not
 /// support, so the callback queues the work and returns.
 enum Dialog {
+    /// A save could not finish; say so, since WebView2's own download UI is hidden.
+    Notice(String),
     Folder {
         id: u64,
         library: bool,
@@ -123,6 +143,17 @@ fn show_dialog(window: HWND) -> windows::core::Result<()> {
         return Ok(());
     };
     match dialog {
+        Dialog::Notice(text) => {
+            unsafe {
+                MessageBoxW(
+                    Some(window),
+                    &HSTRING::from(text),
+                    w!("Sovereign"),
+                    MB_OK | MB_ICONWARNING,
+                );
+            }
+            Ok(())
+        }
         Dialog::Folder { id, library, reply } => {
             let chosen = choose_folder(window, library).map(|folder| {
                 folder
@@ -148,6 +179,8 @@ fn show_dialog(window: HWND) -> windows::core::Result<()> {
                 Some(path) => unsafe {
                     args.SetResultFilePath(&HSTRING::from(path.as_os_str()))
                         .and_then(|()| args.SetHandled(true))
+                        .and_then(|()| args.DownloadOperation())
+                        .and_then(|operation| track_save(window, operation, kind))
                 },
                 None => unsafe { args.SetCancel(true) },
             };
@@ -217,6 +250,9 @@ fn run(arguments: &[String]) -> windows::core::Result<()> {
             message: Some(OPENING),
             quitting: false,
             font,
+            saves: Vec::new(),
+            quit_after_saves: false,
+            title: TITLE.to_owned(),
         })
     });
     unsafe {
@@ -504,6 +540,7 @@ fn create_webview(window: HWND) -> windows::core::Result<()> {
     watch_navigation(&webview)?;
     watch_messages(&webview, window)?;
     watch_downloads(&webview, window)?;
+    allow_repeated_saves(&webview)?;
     with_app(|app| {
         app.controller = Some(controller);
         app.webview = Some(webview);
@@ -695,6 +732,217 @@ fn choose_save_path(window: HWND, name: &str, kind: &str, pattern: &str) -> Opti
     }
 }
 
+/// Follow one chosen save until WebView2 finishes or stops it.
+fn track_save(
+    window: HWND,
+    operation: ICoreWebView2DownloadOperation,
+    kind: &'static str,
+) -> windows::core::Result<()> {
+    let what = if kind.ends_with("handoff") {
+        "sharing file"
+    } else {
+        "recovery kit"
+    };
+    let mut token = 0i64;
+    let handler = StateChangedEventHandler::create(Box::new(move |sender, _| {
+        let Some(operation) = sender else {
+            return Ok(());
+        };
+        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+        unsafe { operation.State(&mut state)? };
+        if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+            return Ok(());
+        }
+        let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;
+        if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+            unsafe { operation.InterruptReason(&mut reason)? };
+        }
+        save_ended(
+            window,
+            what,
+            state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
+            reason,
+        );
+        Ok(())
+    }));
+    unsafe { operation.add_StateChanged(&handler, &mut token)? };
+    let handler = BytesReceivedChangedEventHandler::create(Box::new(move |_, _| {
+        show_title(window);
+        Ok(())
+    }));
+    unsafe { operation.add_BytesReceivedChanged(&handler, &mut token)? };
+    with_app(|app| app.saves.push(Save { operation, what }));
+    show_title(window);
+    Ok(())
+}
+
+fn in_progress(operation: &ICoreWebView2DownloadOperation) -> bool {
+    let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+    unsafe { operation.State(&mut state) }.is_ok()
+        && state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS
+}
+
+/// A save finished or stopped: update the title, explain a failure, and quit
+/// if the person asked to once the saves were done.
+fn save_ended(
+    window: HWND,
+    what: &'static str,
+    saved: bool,
+    reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON,
+) {
+    let (quitting, quit_now) = with_app(|app| {
+        app.saves.retain(|save| in_progress(&save.operation));
+        (app.quitting, app.quit_after_saves && app.saves.is_empty())
+    })
+    .unwrap_or((true, false));
+    if saved {
+        set_title(
+            window,
+            &format!("{} saved \u{2014} {TITLE}", capitalised(what)),
+        );
+        unsafe {
+            SetTimer(Some(window), TITLE_TIMER, TITLE_WAIT_MS, None);
+        }
+    } else {
+        show_title(window);
+        if !quitting && reason != COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
+            queue_dialog(window, Dialog::Notice(save_failed(what, reason)));
+        }
+    }
+    if quit_now {
+        // Not from inside this WebView2 callback: closing ends the browser.
+        unsafe {
+            let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+fn capitalised(text: &str) -> String {
+    let mut characters = text.chars();
+    characters
+        .next()
+        .map(|first| first.to_uppercase().chain(characters).collect())
+        .unwrap_or_default()
+}
+
+/// Plain words for why a save stopped; WebView2's own download UI is hidden.
+fn save_failed(what: &str, reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON) -> String {
+    let cause = match reason {
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE => "The chosen drive is full.",
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED => {
+            "Windows did not allow writing to that folder."
+        }
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG => {
+            "The folder path or file name is too long."
+        }
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE => {
+            "The chosen drive cannot hold a file this large."
+        }
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS => {
+            "Windows security settings stopped the file."
+        }
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN => "Windows was shutting down.",
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH => {
+            "The Library stopped sending it."
+        }
+        _ => "Windows reported a problem writing the file.",
+    };
+    format!(
+        "Sovereign could not save the {what}. {cause}\n\nNo complete {what} was saved there. \
+         Your Library is unchanged; save it again when ready."
+    )
+}
+
+/// The window title shows saves in progress, since WebView2's download UI is hidden.
+fn show_title(window: HWND) {
+    let title = with_app(|app| {
+        app.saves.retain(|save| in_progress(&save.operation));
+        let (mut received, mut total) = (0i64, 0i64);
+        for save in &app.saves {
+            let (mut done, mut size) = (0i64, 0i64);
+            unsafe {
+                let _ = save.operation.BytesReceived(&mut done);
+                let _ = save.operation.TotalBytesToReceive(&mut size);
+            }
+            received += done;
+            total += size.max(0);
+        }
+        let what = match app.saves.as_slice() {
+            [] => return TITLE.to_owned(),
+            [save] => save.what,
+            _ => "files",
+        };
+        let percent = if total > 0 {
+            format!(" {}%", (received.clamp(0, total) * 100 / total))
+        } else {
+            String::new()
+        };
+        let then = if app.quit_after_saves {
+            ", then quitting"
+        } else {
+            ""
+        };
+        format!("Saving {what}\u{2026}{percent}{then} \u{2014} {TITLE}")
+    })
+    .unwrap_or_else(|| TITLE.to_owned());
+    set_title(window, &title);
+}
+
+fn set_title(window: HWND, title: &str) {
+    let changed = with_app(|app| {
+        let changed = app.title != title;
+        app.title = title.to_owned();
+        changed
+    })
+    .unwrap_or(false);
+    if changed {
+        unsafe {
+            let _ = SetWindowTextW(window, &HSTRING::from(title));
+        }
+    }
+}
+
+/// WebView2 refuses a page's second download unless this permission is given,
+/// and then shows nothing: a second save in one window opened no dialog until
+/// the app restarted (skulk-desktop runs 46379580497, 46387457444, 46394832130).
+/// Every download here still asks the person where to save it.
+fn allow_repeated_saves(webview: &ICoreWebView2) -> windows::core::Result<()> {
+    let mut token = 0i64;
+    let handler = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+        unsafe { args.PermissionKind(&mut kind)? };
+        if kind != COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS {
+            return Ok(());
+        }
+        let mut uri = PWSTR::null();
+        unsafe { args.Uri(&mut uri)? };
+        let uri = take_pwstr(uri);
+        if current_base().is_some_and(|base| library_origin(&base, &uri)) {
+            unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)? };
+        }
+        Ok(())
+    }));
+    unsafe { webview.add_PermissionRequested(&handler, &mut token)? };
+    Ok(())
+}
+
+/// A permission request names the page's origin, or a page under the ticket.
+fn library_origin(base: &str, uri: &str) -> bool {
+    let origin = base
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split_once('/'))
+        .map(|(host, _)| format!("http://{host}"));
+    permitted(base, uri) || origin.is_some_and(|origin| uri.trim_end_matches('/') == origin)
+}
+
 /// Navigate once both the browser and the Library's address are ready.
 fn show_library() {
     let Some(address) = ADDRESS.lock().unwrap().clone() else {
@@ -781,6 +1029,60 @@ fn paint(window: HWND) {
             SelectObject(context, previous);
         }
         let _ = EndPaint(window, &paint);
+    }
+}
+
+/// Closing during a save would cancel it and delete the file, so ask first.
+fn close_requested(window: HWND) {
+    let saving = with_app(|app| {
+        app.saves.retain(|save| in_progress(&save.operation));
+        app.saves.first().map(|save| (save.what, app.saves.len()))
+    })
+    .flatten();
+    let Some((what, count)) = saving else {
+        return request_close(window);
+    };
+    let what = if count > 1 { "files" } else { what };
+    let text = format!(
+        "Sovereign is still saving your {what}. Quitting now stops the save and deletes the \
+         unfinished file.\n\nYes: quit as soon as the save finishes.\nNo: stop the save and \
+         quit now.\nCancel: keep Sovereign open."
+    );
+    let answer = unsafe {
+        MessageBoxW(
+            Some(window),
+            &HSTRING::from(text),
+            w!("Sovereign"),
+            MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON1,
+        )
+    };
+    if answer == IDYES {
+        let done = with_app(|app| {
+            app.saves.retain(|save| in_progress(&save.operation));
+            app.quit_after_saves = true;
+            app.saves.is_empty()
+        })
+        .unwrap_or(true);
+        if done {
+            request_close(window);
+        } else {
+            show_title(window);
+        }
+    } else if answer == IDNO {
+        let saves = with_app(|app| {
+            app.quitting = true;
+            app.saves
+                .drain(..)
+                .map(|save| save.operation)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+        for operation in saves {
+            unsafe {
+                let _ = operation.Cancel();
+            }
+        }
+        request_close(window);
     }
 }
 
@@ -873,6 +1175,13 @@ extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM, l: LP
             }
             LRESULT(0)
         }
+        WM_TIMER if w.0 == TITLE_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), TITLE_TIMER);
+            }
+            show_title(window);
+            LRESULT(0)
+        }
         WM_TIMER if w.0 == QUIT_TIMER => {
             // The Library did not stop in time: end it. Saved copies are
             // written atomically, so an interrupted save resumes later.
@@ -888,7 +1197,7 @@ extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM, l: LP
             LRESULT(0)
         }
         WM_CLOSE => {
-            request_close(window);
+            close_requested(window);
             LRESULT(0)
         }
         WM_DESTROY => {
@@ -956,6 +1265,29 @@ mod tests {
         ] {
             assert!(!valid_address(&bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn repeated_saves_are_allowed_only_for_the_library() {
+        let base = format!("http://127.0.0.1:8123/s/{TICKET}/");
+        assert!(library_origin(&base, "http://127.0.0.1:8123"));
+        assert!(library_origin(&base, "http://127.0.0.1:8123/"));
+        assert!(library_origin(&base, &format!("{base}api/desktop-kit/x")));
+        assert!(!library_origin(&base, "http://127.0.0.1:8124/"));
+        assert!(!library_origin(&base, "http://127.0.0.1:8123.evil/"));
+        assert!(!library_origin(&base, "https://127.0.0.1:8123/"));
+        assert!(!library_origin(&base, "http://127.0.0.1:8123/other"));
+    }
+
+    #[test]
+    fn failed_saves_are_explained() {
+        let text = save_failed(
+            "recovery kit",
+            COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE,
+        );
+        assert!(text
+            .starts_with("Sovereign could not save the recovery kit. The chosen drive is full."));
+        assert_eq!(capitalised("recovery kit"), "Recovery kit");
     }
 
     #[test]
