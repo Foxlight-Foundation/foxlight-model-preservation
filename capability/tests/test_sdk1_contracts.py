@@ -6,7 +6,11 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("skulk_capability_sdk", reason="optional managed adapter")
-from foxlight_preservation_library.contracts import Settings, build_manifest
+from foxlight_preservation_library.contracts import (
+    BUNDLE_VERSION,
+    Settings,
+    build_manifest,
+)
 
 
 def test_complete_contract_matches_original_sdk050() -> None:
@@ -21,6 +25,9 @@ def test_complete_contract_matches_original_sdk050() -> None:
     )
     current = json.loads(manifest.model_dump_json())
     assert current.pop("runtime_dependencies") == ["httpx", "pydantic", "pyyaml"]
+    assert current["bundle_version"] == BUNDLE_VERSION
+    assert original["bundle_version"] == "0.34.1"
+    current["bundle_version"] = original["bundle_version"]
     assert current["title"] == "Sovereign"
     assert original["title"] == "Model Preservation"
     current["title"] = original["title"]

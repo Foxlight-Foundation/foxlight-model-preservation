@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.39.0
+
 - Effortless sharing & Pirate Face interoperability:
   - Desktop **Help keep models available** now enables **Also share on Pirate Face** by default inside the explicit sharing consent (matching server mirrors), with a streamlined single-screen setup summary and collapsible **Customize licences, limits & network** drawer.
   - Pirate Face mirror sharing now supports **partial-repository sharing** in `upload_mode` (so single-quantization GGUF or pruned Safetensors saves share their verified pieces without requiring every file in the repository), pools held files across active copies from the same repository, and runs persistently inside the unified `FileSharer` session (sharing its router-mapped port and uncapped/policy-driven upload accounting).

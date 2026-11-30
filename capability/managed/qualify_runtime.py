@@ -113,7 +113,7 @@ async def owner_phase(
                 await asyncio.sleep(0.1)
         assert len(nodes) == 1
         node = nodes[0]
-        assert node["bundle_id"] == BUNDLE and node["version"] == "0.34.1"
+        assert node["bundle_id"] == BUNDLE and node["version"] == "0.35.0"
         node_id = STRING.validate_python(node["node_id"])
         if retained is None:
             for operation in ("edit", "enable"):
