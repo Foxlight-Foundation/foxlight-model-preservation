@@ -81,54 +81,124 @@ ERROR_SECONDS = 3600
 TORRENTS_DIRECTORY = "scratch/native/pirateface"
 
 
+def has_mapping(objects: Sequence[str | None]) -> bool:
+    """Whether a Pirate Face file mapping holds at least one stored object."""
+    return any(item is not None for item in objects)
+
+
+def is_complete_mapping(objects: Sequence[str | None]) -> bool:
+    """Whether a Pirate Face file mapping holds every file of the torrent."""
+    return bool(objects) and all(item is not None for item in objects)
+
+
 def held_files(manifest: Any) -> tuple[FileIdentity, ...]:
     """Every file of a held copy, across its members."""
     return tuple(file for member in manifest.members for file in member.files)
+
+
+def repository_files(
+    ledger: MirrorLedger,
+    manifest: str,
+    repository: str,
+) -> tuple[FileIdentity, ...]:
+    """Pool held files across active retained copies sharing ``repository``.
+
+    Keeping two quantizations of the same repository as separate copies lets
+    the mirror share both in the repository's Pirate Face torrent.
+    """
+    store = ledger.path / "store"
+    state = ledger.read()
+    seen: set[tuple[str, int, str]] = set()
+    pooled: list[FileIdentity] = []
+    candidates = [manifest] + [
+        identity
+        for identity, held in sorted(state.models.items())
+        if identity != manifest
+        and held.state == "retained"
+        and not held.blocked
+        and not held.error
+    ]
+    for identity in candidates:
+        document = held_manifest(store, identity)
+        if document is None:
+            continue
+        if identity != manifest:
+            try:
+                repo = holding(identity, document).origin_repository
+            except (StopIteration, ValueError, PreservationError):
+                continue
+            if repo != repository:
+                continue
+        for item in held_files(document):
+            key = (item.path, item.size, item.sha256)
+            if key not in seen:
+                seen.add(key)
+                pooled.append(item)
+    return tuple(pooled)
 
 
 def match(
     swarm: SwarmTorrent,
     recorded: Mapping[str, str],
     files: Sequence[FileIdentity],
-) -> tuple[str, ...] | None:
-    """The stored object for each torrent file, in torrent order, or None.
+) -> tuple[str | None, ...] | None:
+    """Map each torrent file onto a held object, or ``None`` for unheld files.
 
     A file Pirate Face recorded a SHA-256 for maps to the held object with that
-    hash and the same size; any other file maps to the one held file at the
-    same path and size. One file that maps to nothing (or to more than one
-    object) means the torrent is not this copy, so nothing is seeded.
+    hash and the same size; if the mirror holds that exact path with different
+    bytes, the copy belongs to a different revision and ``None`` is returned.
+    Any unrecorded file maps to the unique held file at the same path and size
+    (ambiguous duplicates at the same path and size return ``None``). Missing
+    files map to ``None`` so single-quantization or partial-repository saves can
+    still share their complete verified pieces in upload mode. Returns ``None``
+    if zero files match.
     """
     sizes = {file.sha256: file.size for file in files}
+    by_path_hashes: dict[str, set[str]] = {}
     by_path: dict[tuple[str, int], set[str]] = {}
     for file in files:
+        by_path_hashes.setdefault(file.path, set()).add(file.sha256)
         by_path.setdefault((file.path, file.size), set()).add(file.sha256)
-    objects: list[str] = []
+    objects: list[str | None] = []
+    matched = 0
     for item in swarm.files:
         sha256 = recorded.get(item.path)
         if sha256 is not None:
-            if sizes.get(sha256) != item.size_bytes:
+            if sizes.get(sha256) == item.size_bytes:
+                objects.append(sha256)
+                matched += 1
+                continue
+            if item.path in by_path_hashes:
+                # Mirror holds this exact path with different bytes: wrong revision.
                 return None
-            objects.append(sha256)
+            objects.append(None)
             continue
         candidates = by_path.get((item.path, item.size_bytes), set())
-        if len(candidates) != 1:
+        if len(candidates) > 1:
             return None
-        objects.append(next(iter(candidates)))
-    return tuple(objects) if objects else None
+        if len(candidates) == 1:
+            objects.append(next(iter(candidates)))
+            matched += 1
+        else:
+            objects.append(None)
+    return tuple(objects) if matched > 0 else None
 
 
 class PirateFaceSeeder:
-    """One finite seeding session for one verified mapping; never downloads.
+    """One finite sharing session for one verified mapping; never downloads.
 
-    ``verified`` skips the full check on start (seed mode): libtorrent still
-    checks each piece the first time a peer asks for it.
+    Supports both complete and partial repository mappings. For complete
+    mappings, ``verified`` skips the full check on start (seed mode): libtorrent
+    still checks each piece the first time a peer asks for it. Partial mappings
+    always check pieces in ``upload_mode | default_dont_download`` so only
+    complete verified pieces are shared and missing files are never written.
     """
 
     def __init__(
         self,
         swarm: SwarmTorrent,
         store: Path,
-        mapping: Sequence[str],
+        mapping: Sequence[str | None],
         home: Path,
         *,
         verified: bool,
@@ -137,9 +207,10 @@ class PirateFaceSeeder:
         stop_after_bytes: int,
         settings: dict[str, str | int | bool] | None = None,
     ) -> None:
-        if len(mapping) != len(swarm.files):
+        if len(mapping) != len(swarm.files) or not has_mapping(mapping):
             raise PreservationError("pirate_face_mapping_invalid")
         self.swarm = swarm
+        self.complete = is_complete_mapping(mapping)
         self.max_seconds = max_seconds
         self.stop_after_bytes = stop_after_bytes
         engine = cast(Any, torrent_engine())
@@ -149,6 +220,7 @@ class PirateFaceSeeder:
         renamed = {
             item.index: str(store / object_path(sha256))
             for item, sha256 in zip(swarm.files, mapping, strict=True)
+            if sha256 is not None
         }
         self._session = engine.session(
             {
@@ -167,12 +239,17 @@ class PirateFaceSeeder:
             }
         )
         flags = engine.torrent_flags
+        mode = (
+            flags.upload_mode | (flags.seed_mode if verified else 0)
+            if self.complete
+            else flags.upload_mode | flags.default_dont_download
+        )
         self._handle = self._session.add_torrent(
             {
                 "ti": native,
                 "save_path": str(home),
                 "renamed_files": renamed,
-                "flags": flags.upload_mode | (flags.seed_mode if verified else 0),
+                "flags": mode,
             }
         )
         self._handle.set_upload_limit(upload_rate)
@@ -189,10 +266,11 @@ class PirateFaceSeeder:
         verified: Callable[[], None] | None = None,
         poll: float = 0.25,
     ) -> int:
-        """Check, then seed until the time or byte allowance ends; return bytes sent.
+        """Check, then share until the time or byte allowance ends; return bytes sent.
 
         The time allowance starts once the check passes, so a large copy is
-        never cut off mid-check. A copy whose pieces differ raises.
+        never cut off mid-check. A complete copy whose pieces differ, or a
+        partial copy with zero complete verified pieces, raises.
         """
         engine = cast(Any, torrent_engine())
         checking = {
@@ -206,7 +284,8 @@ class PirateFaceSeeder:
             if status.errc.value():
                 raise PreservationError("pirate_face_seed_failed")
             if started is None and status.state not in checking:
-                if not status.is_seeding:
+                ready = status.is_seeding if self.complete else status.num_pieces > 0
+                if not ready:
                     raise PreservationError("pirate_face_copy_differs")
                 started = time.monotonic()
                 if verified is not None:
@@ -262,7 +341,7 @@ def record_seed(
     ledger: MirrorLedger,
     manifest: str,
     *,
-    checked: tuple[str, tuple[str, ...]] | None = None,
+    checked: tuple[str, tuple[str | None, ...]] | None = None,
     **changes: object,
 ) -> None:
     """Change one held copy's Pirate Face record, if it still has one.
@@ -299,12 +378,15 @@ def refresh(
 ) -> PirateFaceSeed:
     """Ask Pirate Face for one held copy's torrent and record what matches.
 
-    Nothing is seeded here. A failed lookup or a delisting keeps whatever was
-    already verified; a different listed torrent replaces it. ``reserve``
-    charges the torrent file's bound to the mirror's download allowance
-    before it is fetched (the caller charged the listing's). Once ``stopped``
-    is true (the controller closed, or the lookup ran past its deadline) a
-    slow response is dropped: nothing more is charged, written or recorded.
+    Nothing is shared here. Pools held files across active copies from the same
+    repository and accepts partial-repository matches so single-quantization
+    saves still share their verified pieces. A failed lookup or a delisting
+    keeps whatever was already verified; a different listed torrent replaces
+    it. ``reserve`` charges the torrent file's bound to the mirror's download
+    allowance before it is fetched (the caller charged the listing's). Once
+    ``stopped`` is true (the controller closed, or the lookup ran past its
+    deadline) a slow response is dropped: nothing more is charged, written or
+    recorded.
     """
     now = int(time.time())
     previous = ledger.read().pirate_face.get(manifest)
@@ -330,8 +412,9 @@ def refresh(
             document = held_manifest(ledger.path / "store", manifest)
             if document is None:
                 raise PreservationError("pirate_face_copy_unreadable")
-            objects = match(swarm, dict(entry.hashes), held_files(document)) or ()
-            if objects and not stopped():
+            pooled = repository_files(ledger, manifest, repository)
+            objects = match(swarm, dict(entry.hashes), pooled) or ()
+            if has_mapping(objects) and not stopped():
                 with directory(ledger.path / TORRENTS_DIRECTORY, create=True) as root:
                     atomic_bytes(root, swarm.infohash + ".torrent", swarm.data)
             same = (
@@ -347,7 +430,7 @@ def refresh(
                 objects=objects,
                 verified=bool(same and previous and previous.verified),
                 # A copy whose pieces differed stays refused until the
-                # listing changes; other seeding failures are retried.
+                # listing changes; other sharing failures are retried.
                 error=previous.error
                 if same
                 and previous is not None
@@ -398,7 +481,7 @@ def refresh(
 
 
 def seedable(state: MirrorState, manifest: str) -> bool:
-    """Whether a held copy has a matched torrent that may be seeded now."""
+    """Whether a held copy has a matched torrent that may be shared now."""
     policy = state.native_policy
     record = state.pirate_face.get(manifest)
     return bool(
@@ -406,7 +489,7 @@ def seedable(state: MirrorState, manifest: str) -> bool:
         and policy.pirate_face
         and record is not None
         and record.infohash
-        and record.objects
+        and has_mapping(record.objects)
         and record.error is None
     )
 
@@ -419,9 +502,9 @@ def seed(
     *,
     settings: dict[str, str | int | bool] | None = None,
 ) -> None:
-    """One finite seeding session for a held copy's matched torrent."""
+    """One finite sharing session for a held copy's matched torrent."""
     record = ledger.read().pirate_face[manifest]
-    if record.infohash is None or not record.objects:
+    if record.infohash is None or not has_mapping(record.objects):
         raise PreservationError("pirate_face_not_matched")
     home = ledger.path / TORRENTS_DIRECTORY
     with directory(home) as root:

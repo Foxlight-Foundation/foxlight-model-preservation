@@ -82,17 +82,20 @@ class NativePolicy(Record):
 class PirateFaceSeed(Record):
     """What one held copy's Pirate Face lookup found; claims until pieces check.
 
-    ``objects`` maps every file of the listed torrent onto a held object (by
-    the SHA-256 Pirate Face recorded, or the same path and size). ``verified``
-    is set only after libtorrent checked every piece against those bytes. A
-    failed lookup or a delisting keeps a verified torrent seeding.
+    ``objects`` maps each file of the listed torrent onto a held object (by
+    the SHA-256 Pirate Face recorded, or the same path and size), or ``None``
+    when the mirror does not hold that file (partial-repository sharing in
+    upload mode). ``verified`` is set only after libtorrent checked pieces
+    against those bytes (all pieces for a complete match, at least one complete
+    piece for a partial match). A failed lookup or a delisting keeps a verified
+    torrent sharing.
     """
 
     repository: str = Field(min_length=3, max_length=200)
     checked_at: int = Field(ge=0)
     listed: bool = False
     infohash: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
-    objects: tuple[Digest, ...] = Field(default=(), max_length=100_000)
+    objects: tuple[Digest | None, ...] = Field(default=(), max_length=100_000)
     verified: bool = False
     lookup_error: str | None = Field(default=None, max_length=400)
     error: str | None = Field(default=None, max_length=400)

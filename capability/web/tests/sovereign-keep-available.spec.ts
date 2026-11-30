@@ -48,6 +48,7 @@ test('a finished save asks once, and agreeing opens the same sharing review for 
  const start=page.getByRole('button',{name:'Start sharing',exact:true});
  await expect(start).toBeDisabled();
  // Sharing only chosen backups starts with the one the question was about.
+ await page.getByText('Customize licences, limits & network',{exact:true}).click();
  await page.getByRole('radio',{name:/Only the backups I choose/}).check();
  await page.getByRole('checkbox',{name:/^Keep sharing these models from this computer until I turn it off/}).check();
  const chose=page.waitForResponse(response=>response.url().endsWith('/api/desktop-community-choose'));

@@ -657,11 +657,14 @@ repacked under the owner's key. A list grants no trust.
 Pirate Face (pirateface.co) lists community torrents of Hugging Face models and
 hosts no files. Searching it is off by default and is a switch (**Also search:
 Pirate Face**) in Find and under **Settings → Search sources and privacy**,
-because search words go to pirateface.co. Sovereign uses only the interfaces
-Pirate Face documents or its own client uses: the plain-text search `/s/<words>`, one model's entry
-`/api/torrents?repo=`, that entry's `.torrent` file and `/api/rescue`. A torrent
-file is accepted only when its v1 infohash is the one the entry names; its
-paths must be safe, and a Pirate Face web-seed URL names the exact commit.
+because search words go to pirateface.co. You can also paste a Hugging Face URL,
+Pirate Face URL, or `owner/model` directly into Find to inspect that model (and
+if Hugging Face no longer has it, jump straight to checking Pirate Face).
+Sovereign uses only the interfaces Pirate Face documents or its own client uses:
+the plain-text search `/s/<words>`, one model's entry `/api/torrents?repo=`,
+that entry's `.torrent` file and `/api/rescue`. A torrent file is accepted only
+when its v1 infohash is the one the entry names; its paths must be safe, and a
+Pirate Face web-seed URL names the exact commit.
 
 A model still on Hugging Face is reviewed and saved as a Hub model at the
 commit its torrent names. A model Hugging Face no longer has ("Rescued") can be
@@ -670,35 +673,67 @@ are offered, each file is checked against it, and the save needs the same
 acknowledgement as an unconfirmed mirror copy, which the copy records.
 
 Swarm downloads are a separate choice, off by default: the **Swarm downloads**
-switch under **Settings → Search sources and privacy**, also offered once in
-Find before the first swarm save. Peers in a public swarm can see this
-computer's address. A swarm receive is download-only: the session
-never unchokes a peer, so nothing is uploaded, and it ends with the save. With
-swarm downloads on, a Hub save also uses a listed torrent of the same commit as
-its last source, after Hugging Face and community mirrors. **Ask Pirate Face to
-rescue this** appears on a reviewed model Pirate Face doesn't list and sends
-only the model's name, only when clicked. Seed counts are Pirate Face's own
-observations and never rank or hide anything.
+switch under **Settings → Search sources and privacy**, also offered inline in
+Find before the first swarm save (**Turn on swarm downloads & review**). Peers
+in a public swarm can see this computer's address. A swarm receive is
+download-only: the session never unchokes a peer, so nothing is uploaded, and it
+ends with the save. With swarm downloads on, a Hub save also uses a listed
+torrent of the same commit as its last source, after Hugging Face and community
+mirrors. **Ask Pirate Face to rescue this** appears on a reviewed model Pirate
+Face doesn't list and sends only the model's name, only when clicked. Counts are
+Pirate Face's own observations and never rank or hide anything.
 
 ### Mirrors sharing on Pirate Face
 
-**Help keep models available** has a separate, off-by-default choice: **Also
-share on Pirate Face**. With it on, the mirror looks up each shared model's
-origin repository on Pirate Face (one lookup at a time, at most one every 30
-seconds; daily for a listed model, weekly otherwise, hourly after a failure).
-When every file of the listed torrent is held, by the SHA-256 Pirate Face
-recorded for it, or else the one held file at the same path and size, the
-torrent's files are mapped onto the mirror's stored objects: no second copy is
-written. libtorrent checks every piece against those bytes before the first
-upload; a copy whose pieces differ is never seeded and is not checked again
-until Pirate Face lists a different torrent. The torrent stays in upload mode,
-so nothing is downloaded and stored files are only read.
+**Help keep models available** includes **Also share on Pirate Face**, on by
+default inside the explicit sharing consent when the BitTorrent component is
+present (and toggleable inside **Customize licences, limits & network** or
+**Change what's shared**). Turning sharing on presents a single-screen summary
+and consent checkbox with sensible defaults, while keeping all licence, upload
+limit and network controls in **Customize licences, limits & network**. With
+Pirate Face sharing on, the mirror looks up each shared model's origin
+repository on Pirate Face (one lookup at a time, at most one every 30 seconds;
+daily for a listed model, weekly otherwise, hourly after a failure).
 
-Seeding uses the mirror's existing session slots, serving hours, upload rate
-and daily/monthly limits. If Pirate Face's site is unreachable, or stops
-listing the model, a torrent that already passed its check keeps seeding.
-Turning the choice on or off restarts serving briefly. Peers in the public
-swarm see this computer's address.
+Files are matched across all active shared copies from that repository — first
+by the SHA-256 Pirate Face recorded for each file, or else a unique held file at
+the same path and size. Both complete and **partial-repository** matches are
+supported: if you saved a single GGUF quantization from a multi-quantization
+repository, only the files you hold are mapped onto the mirror's stored objects
+(`objects/sha256/<hash>`) with no second copy written, while unheld files stay
+at priority zero in `upload_mode` and are never downloaded or written.
+libtorrent verifies piece hashes against the stored bytes before uploading; a
+copy with conflicting bytes or zero complete verified pieces is never shared and
+is not checked again until Pirate Face lists a different torrent.
+
+Matched Pirate Face torrents run persistently inside the same unified
+BitTorrent session as Sovereign's own per-file torrents, sharing its
+router-mapped port (UPnP / NAT-PMP when enabled), serving hours, and
+daily/monthly upload limits with no artificial per-session byte cap. If Pirate
+Face's site is unreachable, or stops listing the model, a torrent that already
+passed its check keeps sharing. Turning the choice on or off restarts serving
+briefly. Peers in the public swarm see this computer's address.
+
+### Adopting existing local models and restoring without doubling disk space
+
+In **Library → Add from folder**, you can point Sovereign at a model folder you
+already downloaded (such as a GGUF directory, LM Studio / llama.cpp folder, or a
+Hugging Face cache snapshot under `~/.cache/huggingface/hub/models--…/snapshots/…`).
+Sovereign scans regular files locally with no network call, detects format,
+repository/commit (for HF snapshots) and licence hints, hashes every selected
+file, and stores a verified Library copy without modifying or deleting your
+original files. If **Help keep models available** is on and the licence allows
+sharing, the adopted copy joins Sovereign and Pirate Face sharing automatically
+with zero re-download.
+
+When restoring files onto the same APFS (macOS) or Btrfs/XFS (Linux) filesystem,
+Sovereign uses isolated copy-on-write clones (`fclonefileat` / `FICLONE`) before
+verifying every file's SHA-256 — avoiding duplicate disk usage while keeping the
+Library store completely isolated from changes. Activity also shows copyable
+restored paths and ready-to-use runner hints for `llama.cpp`, LM Studio and
+Ollama without installing or executing any runtime. On macOS, closing the
+Sovereign window leaves it running quietly from the menu bar so sharing and
+active jobs continue until you choose **Quit Sovereign**.
 
 Mirrors list the torrents they share at
 `/.well-known/sovereign/torrents.json` (`sovereign.mirror-torrents.v1`,

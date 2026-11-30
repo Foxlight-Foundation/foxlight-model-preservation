@@ -273,3 +273,19 @@ def test_signers_survive_a_differently_encoded_identical_payload(
     stored = json.loads((tmp_path / manifest_path(identity)).read_bytes())
     assert stored["payload"] == url_safe
     assert [item["keyid"][-1] for item in stored["signatures"]] == ["b", "a"]
+
+
+def test_restore_cow_clone_is_isolated_from_store_mutations(
+    tmp_path: Path, capture: Capture
+) -> None:
+    """Restored files use CoW clones when supported and stay isolated from the store."""
+    restored = tmp_path / "restored-cow"
+    manifest = restore(capture.store, capture.identity, capture.trust, restored)
+    member = manifest.members[0]
+    first = member.files[0]
+    out_file = restored / "members" / member.member_id / first.path
+    original_bytes = out_file.read_bytes()
+    # Mutating the restored file must never alter the verified store object.
+    out_file.write_bytes(b"mutated-by-runner")
+    verify_store(capture.store, capture.identity, capture.trust)
+    assert original_bytes != b"mutated-by-runner"

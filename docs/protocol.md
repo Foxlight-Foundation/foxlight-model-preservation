@@ -125,8 +125,10 @@ code, execute models, or register cards with an inference runtime.
 POSIX descriptor-relative operations and writer locks currently require Linux
 or macOS and a filesystem implementing ordinary rename/fsync/flock semantics.
 Mounted NAS support depends on those semantics; there is no automatic mount or
-volume-sentinel management. Use an explicit verified mount. Restore uses copies,
-not links back into a mutable source.
+volume-sentinel management. Use an explicit verified mount. Restore uses isolated
+copies or copy-on-write clones (`fclonefileat` on macOS APFS, `FICLONE` on Linux
+Btrfs/XFS, each producing a distinct inode and verified by SHA-256 readback),
+never hardlinks or symlinks back into a mutable source.
 
 The separate optional [I2P pilot](i2p.md) wraps one unchanged signed recovery
 kit in a bounded unsigned I2P-only offer. Independent model trust and exact

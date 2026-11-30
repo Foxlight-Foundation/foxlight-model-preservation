@@ -18,12 +18,65 @@ struct SovereignApplication: App {
 @MainActor
 final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     let owner = LocalProcess()
-    func applicationDidFinishLaunching(_ notification: Notification) { owner.start() }
+    private var statusItem: NSStatusItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        owner.start()
+        installMenuBarItem()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // Closing the window keeps sharing and active jobs running quietly from the menu bar.
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { showMainWindow() }
+        return true
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard owner.process?.isRunning == true else { return .terminateNow }
         owner.quitting = true
         owner.process?.terminate()
         return .terminateLater
+    }
+
+    private func installMenuBarItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            if let icon = NSImage(systemSymbolName: "shippingbox.fill", accessibilityDescription: "Sovereign") {
+                icon.isTemplate = true
+                button.image = icon
+            } else {
+                button.title = "Sovereign"
+            }
+            button.toolTip = "Sovereign · Model Library"
+        }
+        let menu = NSMenu()
+        let openItem = NSMenuItem(title: "Open Sovereign", action: #selector(showMainWindow), keyEquivalent: "o")
+        openItem.target = self
+        menu.addItem(openItem)
+        let note = NSMenuItem(title: "Closing the window keeps sharing running", action: nil, keyEquivalent: "")
+        note.isEnabled = false
+        menu.addItem(note)
+        menu.addItem(.separator())
+        let quitItem = NSMenuItem(title: "Quit Sovereign", action: #selector(quitSovereign), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+        item.menu = menu
+        statusItem = item
+    }
+
+    @objc private func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    @objc private func quitSovereign() {
+        NSApp.terminate(nil)
     }
 }
 

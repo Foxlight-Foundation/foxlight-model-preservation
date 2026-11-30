@@ -77,6 +77,7 @@ from ..storage import (
 )
 from ..swarm import SwarmReceiver
 from ..transfer import SourcesExhausted, TransferPolicy, fetch_object
+from .adopt import inspect_local_folder, local_recipe, scan_folder
 from .backups import Backups
 from .catalog import RegistryCatalog, with_licence
 from .community import CommunityMirror
@@ -1334,6 +1335,11 @@ class LocalOwner:
         """Validate explicit view controls; never accept arbitrary API forwarding."""
         # An unavailable NAS can block OS filesystem calls. Do not hold the
         # owner's receipt/search lock while inspecting an explicitly chosen path.
+        if action == "adopt-review" and set(body) == {"path"}:
+            if not isinstance(body["path"], str):
+                raise PreservationError("invalid_control")
+            with self._backup_call():
+                return inspect_local_folder(body["path"])
         if action == "backup-review" and set(body) == {"path", "label"}:
             if not isinstance(body["path"], str) or not isinstance(body["label"], str):
                 raise PreservationError("invalid_control")
@@ -1604,6 +1610,105 @@ class LocalOwner:
                         if job.kind != "source_metadata" or job.state != "succeeded":
                             raise PreservationError("model_metadata_unavailable")
                     return self._plan(self.sources.receive_plan(body))
+                if kind == "receive" and body.get("origin") == "local":
+                    allowed_keys = {
+                        "kind",
+                        "origin",
+                        "path",
+                        "name",
+                        "files",
+                        "repository",
+                        "revision",
+                        "licence",
+                        "format",
+                    }
+                    if (
+                        not {"kind", "origin", "path", "name", "files"}
+                        <= set(body)
+                        <= allowed_keys
+                    ):
+                        raise PreservationError("invalid_control")
+                    path_text = body["path"]
+                    name_text = body["name"]
+                    raw_files = body["files"]
+                    if (
+                        not isinstance(path_text, str)
+                        or not isinstance(name_text, str)
+                        or not isinstance(raw_files, list)
+                        or not raw_files
+                        or not all(isinstance(item, str) for item in raw_files)
+                    ):
+                        raise PreservationError("invalid_control")
+                    repo_value = body.get("repository")
+                    rev_value = body.get("revision")
+                    lic_value = body.get("licence")
+                    fmt_value = body.get("format")
+                    if (
+                        (repo_value is not None and not isinstance(repo_value, str))
+                        or (rev_value is not None and not isinstance(rev_value, str))
+                        or (lic_value is not None and not isinstance(lic_value, str))
+                        or (fmt_value is not None and not isinstance(fmt_value, str))
+                    ):
+                        raise PreservationError("invalid_control")
+                    resolved, scanned = scan_folder(path_text)
+                    selected_paths: list[str] = []
+                    total_bytes = 0
+                    for rel in cast(list[str], raw_files):
+                        if rel not in scanned:
+                            raise PreservationError("adopt_file_missing")
+                        selected_paths.append(rel)
+                        total_bytes += scanned[rel][1]
+                    notice_paths = [
+                        rel
+                        for rel in selected_paths
+                        if Path(rel).name.lower()
+                        in {"license", "license.txt", "license.md", "copying", "notice"}
+                    ]
+                    if not notice_paths:
+                        selected_with_notice = [*selected_paths, NOTICE_PATH]
+                        notice_list = [NOTICE_PATH]
+                    else:
+                        selected_with_notice = selected_paths
+                        notice_list = notice_paths
+                    recipe = local_recipe(
+                        name=name_text,
+                        repository=repo_value.strip() if repo_value else None,
+                        revision=rev_value.strip() if rev_value else None,
+                        licence=lic_value.strip() if lic_value else None,
+                        format_name=(fmt_value or "weights").strip(),
+                        files=selected_with_notice,
+                        notice_paths=notice_list,
+                    )
+                    member = recipe.members[0]
+                    member_licence = (
+                        member.intake.license_id
+                        if member.intake.license_id != "unspecified"
+                        else None
+                    )
+                    return self._plan(
+                        {
+                            "kind": "receive",
+                            "origin": "local",
+                            "path": str(resolved),
+                            "name": recipe.name,
+                            "recipe": recipe.model_dump(mode="json"),
+                            "details": {
+                                "source_repository": member.origin_repository,
+                                "format": member.format,
+                                "license": member_licence,
+                            },
+                            "terms": terms_review(
+                                member_terms(
+                                    recipe.members,
+                                    fallback=member_licence or "",
+                                )
+                            ),
+                            "file_count": len(selected_paths),
+                            "members": [member.origin_repository],
+                            "size_bytes": total_bytes,
+                            "source": "local folder on this computer",
+                        }
+                    )
                 if kind == "receive" and set(body) == {"kind", "catalog_id", "card_id"}:
                     with self._catalog_lock:
                         card, proof = self.catalog.select(
@@ -2303,16 +2408,23 @@ class LocalOwner:
             {
                 urlsplit(source).hostname or "mirror"
                 for source in counts
-                if source != "origin"
+                if source not in {"origin", "swarm", "local"}
             }
         )[:4]
-        return {
+        result: dict[str, JsonValue] = {
             "origin_files": counts.get("origin", 0),
             "mirror_files": sum(
-                n for source, n in counts.items() if source != "origin"
+                n
+                for source, n in counts.items()
+                if source not in {"origin", "swarm", "local"}
             ),
             "mirrors": cast(list[JsonValue], mirrors),
         }
+        if counts.get("swarm", 0):
+            result["swarm_files"] = counts["swarm"]
+        if counts.get("local", 0):
+            result["local_files"] = counts["local"]
+        return result
 
     def _save_file(
         self,
@@ -2572,6 +2684,101 @@ class LocalOwner:
         holders = tuple(
             str(address) for address in cast(list[JsonValue], plan.get("holders") or [])
         )
+        if plan.get("origin") == "local":
+            recipe = Recipe.model_validate_json(identity_json(plan["recipe"]))
+            selected_bytes = cast(int, plan["size_bytes"])
+            free = self.library.free_bytes()
+            if free is not None and free < working_space(selected_bytes):
+                raise PreservationError("insufficient_space")
+            work = self._work(job.job_id)
+            with directory(work, create=True):
+                pass
+            _resolved, scanned = scan_folder(str(plan["path"]))
+            local_sources: dict[str, Path] = {}
+            local_count = 0
+            control.phase("copying")
+            for member in recipe.members:
+                selected = work / member.member_id
+                with directory(selected, create=True) as target_root:
+                    local_sources[member.member_id] = selected
+                    for file in member.files:
+                        control.checkpoint()
+                        if file.path == NOTICE_PATH:
+                            (selected / file.path).write_bytes(NOTICE)
+                            continue
+                        if file.path not in scanned:
+                            raise PreservationError("adopt_file_missing")
+                        src_path, src_size = scanned[file.path]
+                        dest = selected / file.path
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        # Prefer an isolated CoW clone on the same volume; fall
+                        # back to copying so the user's original files stay intact.
+                        cloned = False
+                        with src_path.open("rb") as origin_stream:
+                            from ..storage import parent_directory
+
+                            with parent_directory(
+                                target_root, file.path, create=True
+                            ) as (parent_fd, leaf_name):
+                                cloned = safefs.clone_file_at(
+                                    origin_stream.fileno(), parent_fd, leaf_name
+                                )
+                            if not cloned:
+                                with dest.open("wb") as out_stream:
+                                    while chunk := origin_stream.read(1024 * 1024):
+                                        control.checkpoint()
+                                        out_stream.write(chunk)
+                                        control.advance(copied=len(chunk))
+                            else:
+                                control.advance(copied=src_size)
+                        local_count += 1
+                        finished = self._kept.get(job.job_id, (0, None))[0]
+                        self._kept[job.job_id] = (finished + src_size, None)
+            with directory(self.home / "job-sources", create=True) as root:
+                atomic_bytes(
+                    root,
+                    job.job_id + ".json",
+                    identity_json(cast(JsonValue, {"local": local_count})),
+                )
+            trust = self._capture_trust()
+            key = load_key(self.home / "capture-key.pem", None)
+            legacy = work / "original"
+            self._begin_stage(job, "sign")
+            identity = pack(
+                recipe,
+                local_sources,
+                legacy,
+                (key,),
+                control=control.fork(),
+                consume=False,
+            )
+            destination = self._data() / "copies" / job.job_id
+            with directory(destination.parent, create=True):
+                pass
+            self._begin_stage(job, "store")
+            conversion = import_preservation(
+                legacy,
+                identity,
+                trust,
+                destination,
+                (key,),
+                control=control.fork(),
+                consume=True,
+            )
+            manifest_id = conversion.output_identity
+            manifest = published_archive_manifest(destination, manifest_id, trust)
+            self._record_copy(
+                job,
+                Copy(
+                    copy_id=job.job_id,
+                    manifest_id=manifest_id,
+                    name=manifest.name,
+                    size_bytes=manifest.total_bytes,
+                    member_count=len(manifest.members),
+                    trust=trust,
+                ),
+            )
+            return
         if plan.get("origin") in {"mirror", "pirateface"}:
             # The plan holds the exact recipe and files reviewed; the job
             # verifies every byte against them.

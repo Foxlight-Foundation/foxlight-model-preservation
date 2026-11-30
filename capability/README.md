@@ -28,9 +28,14 @@ that Sovereign resumes the standing **Help keep models available** sharing
 consent holds.
 
 The current source also adds independent backup folders (now under **Settings →
-Storage → Backup folders**) and a **Sharing** area,
-complete kit readback, offline HTTP sharing-file review and separately confirmed
-finite HTTP mirror sessions. See [current independent app behavior](../docs/sovereign-desktop.md#backup-folders-and-public-sharing).
+Storage → Backup folders**), a streamlined **Sharing** area (with **Also share
+on Pirate Face** on by default inside the standing sharing consent, supporting
+partial-repository sharing in the unified persistent BitTorrent session),
+**Library → Add from folder** to adopt existing local models without
+re-downloading, direct Hugging Face / Pirate Face URL paste in **Find**,
+copy-on-write same-volume restores with runner hints, complete kit readback,
+offline HTTP sharing-file review and separately confirmed finite HTTP mirror
+sessions. See [current independent app behavior](../docs/sovereign-desktop.md#backup-folders-and-public-sharing).
 These source changes are separate from publishing or replacing a signed app.
 
 Library 0.15.0 adds [offline pending-copy checks](#check-a-pending-mirror-copy), keeps [retained-copy recovery](#recover-a-retained-mirror-copy), [persistent mirror controls](#keep-models-available), and explicit [I2P HTTP source and receiving controls](#i2p-source-and-receiving-controls)

@@ -47,10 +47,12 @@ test('one switch shares every eligible backup after a single standing consent',a
  await panel.getByRole('button',{name:'Turn on',exact:true}).click();
  // The consent sheet is modal: the page behind it is inert until it closes.
  await expect(page.locator('#sovereign-main')).toHaveAttribute('inert','');
+ // Open the Customize drawer to tweak individual choices.
+ await page.getByText('Customize licences, limits & network',{exact:true}).click();
  await expect(page.getByRole('radio',{name:/Every backup whose licence allows it/})).toBeChecked();
  const start=page.getByRole('button',{name:'Start sharing',exact:true});
  await expect(start).toBeDisabled();
- await expect(page.getByText('will see this computer’s network address',{exact:false})).toBeVisible();
+ await expect(page.getByText('will see this computer’s network address',{exact:false}).first()).toBeVisible();
  // Licence families are one choice for every model, not a per-model review.
  // Permissive, attribution, copyleft and responsible-AI licences start on.
  await expect(page.getByText('2 of your 3 backups match.',{exact:false})).toBeVisible();
@@ -232,6 +234,7 @@ test('each public announcement is disclosed before consent and named in it',asyn
  await page.route('**/api/desktop-community-configure',r=>{configured=r.request().postDataJSON();return r.fulfill({json:view(true)});});
  await page.goto('/');await page.getByRole('button',{name:'Sharing',exact:true}).click();
  await page.getByRole('region',{name:'Help keep models available'}).getByRole('button',{name:'Turn on',exact:true}).click();
+ await page.getByText('Customize licences, limits & network',{exact:true}).click();
  const dht=page.getByRole('checkbox',{name:/Announce on the BitTorrent DHT/});
  const nostr=page.getByRole('checkbox',{name:/Publish to Nostr relays/});
  // On by default, which is why both are disclosed here, before the consent.
@@ -346,6 +349,7 @@ test('upload limits are opt-in and a custom licence id is checked before it is a
  await page.route('**/api/desktop-community-configure',r=>{configured=r.request().postDataJSON();return r.fulfill({json:view(true,{policy:{...policy,enabled:true,consent_expires:2000000000,daily_upload_bytes:5*1024**3,monthly_upload_bytes:300*1024**3}})});});
  await page.goto('/');await page.getByRole('button',{name:'Sharing',exact:true}).click();
  await page.getByRole('region',{name:'Help keep models available'}).getByRole('button',{name:'Turn on',exact:true}).click();
+ await page.getByText('Customize licences, limits & network',{exact:true}).click();
  const field=page.getByLabel('Custom licence id');
  await field.fill('Other');await page.getByRole('button',{name:'Add',exact:true}).click();
  await expect(page.getByText('That doesn’t name a licence',{exact:false})).toBeVisible();
@@ -502,26 +506,28 @@ test('the bucket lists what it serves and exports verification info for recipien
  expect(await sheet.textContent()).not.toMatch(/secret|keychain|\/Users\//i);
 });
 
-test('seeding on Pirate Face is off until chosen, disclosed, and reported plainly',async({page},info)=>{
- let on=false,seeding=false,configured:Record<string,unknown>|null=null;
- const pirate=()=>({pirate_face:{available:true,on:seeding,checked:seeding?3:0,listed:seeding?2:0,matched:seeding?2:0,seeding:seeding?1:0,differs:seeding?1:0}});
+test('sharing on Pirate Face is on by default inside consent, disclosed, and reported plainly',async({page},info)=>{
+ let on=false,seeding:boolean|null=null,configured:Record<string,unknown>|null=null;
+ const pirate=()=>({pirate_face:{available:true,on:Boolean(seeding),checked:seeding?3:0,listed:seeding?2:0,matched:seeding?2:0,seeding:seeding?1:0,partial:seeding?1:0,differs:seeding?1:0}});
  const current=()=>{const value=view(on,pirate());return {...value,policy:{...value.policy,seed_pirate_face:seeding}};};
  await page.route('**/api/desktop-community-read',r=>r.fulfill({json:current()}));
  await page.route('**/api/desktop-community-configure',r=>{configured=r.request().postDataJSON();on=configured?.enabled!==false;if(typeof configured?.seed_pirate_face==='boolean')seeding=configured.seed_pirate_face;return r.fulfill({json:current()});});
  await page.goto('/');await page.getByRole('button',{name:'Sharing',exact:true}).click();
  await page.getByRole('region',{name:'Help keep models available'}).getByRole('button',{name:'Turn on',exact:true}).click();
+ // Pirate Face sharing is already included by default on the one-screen summary and consent.
+ await expect(page.getByText('including Pirate Face',{exact:false})).toBeVisible();
+ await page.getByText('Customize licences, limits & network',{exact:true}).click();
  const seed=page.getByRole('checkbox',{name:/Also share on Pirate Face/});
- await expect(seed).not.toBeChecked();
+ await expect(seed).toBeChecked();
  await expect(page.getByText('straight from those files: no second copy',{exact:false})).toBeVisible();
  await expect(page.getByText('Peers in the public BitTorrent swarm see this computer’s address',{exact:false})).toBeVisible();
- await seed.check();
  await page.getByRole('checkbox',{name:/, and share matching Pirate Face torrents, and ask my router to open port 8743\.$/}).check();
  await seed.scrollIntoViewIfNeeded();
  await page.screenshot({path:info.outputPath('community-sheet-pirate-face.png')});
  await sent(page,page.getByRole('button',{name:'Start sharing',exact:true}),'desktop-community-configure');
  expect(configured).toMatchObject({enabled:true,consent:true,seed_pirate_face:true});
  const panel=page.getByRole('region',{name:'Help keep models available'});
- await expect(panel.getByText('Seeding 1 of 2 matching torrents · 2 of 3 looked-up models listed · 1 listed with different files, not seeded')).toBeVisible();
+ await expect(panel.getByText('Sharing 1 of 2 matching torrents (1 partial) · 2 of 3 looked-up models listed · 1 listed with different files, not shared')).toBeVisible();
  // Changing something else never resends the choice.
  await panel.getByRole('button',{name:'Change what’s shared'}).click();
  await expect(page.getByRole('checkbox',{name:/Also share on Pirate Face/})).toBeChecked();
@@ -530,10 +536,11 @@ test('seeding on Pirate Face is off until chosen, disclosed, and reported plainl
  expect(configured).not.toHaveProperty('seed_pirate_face');
 });
 
-test('a core without BitTorrent shows Pirate Face seeding but cannot turn it on',async({page})=>{
+test('a core without BitTorrent shows Pirate Face sharing but cannot turn it on',async({page})=>{
  await page.route('**/api/desktop-community-read',r=>r.fulfill({json:view(false,{pirate_face:{available:false,on:false,checked:0,listed:0,matched:0,seeding:0,differs:0}})}));
  await page.goto('/');await page.getByRole('button',{name:'Sharing',exact:true}).click();
  await page.getByRole('region',{name:'Help keep models available'}).getByRole('button',{name:'Turn on',exact:true}).click();
+ await page.getByText('Customize licences, limits & network',{exact:true}).click();
  await expect(page.getByRole('checkbox',{name:/Also share on Pirate Face/})).toBeDisabled();
  await expect(page.getByText('so this can’t be turned on',{exact:false})).toBeVisible();
 });

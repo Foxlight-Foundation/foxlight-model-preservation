@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Effortless sharing & Pirate Face interoperability:
+  - Desktop **Help keep models available** now enables **Also share on Pirate Face** by default inside the explicit sharing consent (matching server mirrors), with a streamlined single-screen setup summary and collapsible **Customize licences, limits & network** drawer.
+  - Pirate Face mirror sharing now supports **partial-repository sharing** in `upload_mode` (so single-quantization GGUF or pruned Safetensors saves share their verified pieces without requiring every file in the repository), pools held files across active copies from the same repository, and runs persistently inside the unified `FileSharer` session (sharing its router-mapped port and uncapped/policy-driven upload accounting).
+  - **Library → Share** now leads with one-switch **Help keep models available** alongside recovery kits and one-hour direct links.
+  - **Find** supports pasting a Hugging Face URL, Pirate Face URL, or `owner/model` directly (with one-click Pirate Face fallback on Hugging Face 404), one-step **Turn on swarm downloads & review** for rescued/swarm-only models, and clear low-share badges.
+  - **Library → Add from folder** adopts existing local model folders (GGUF, LM Studio / llama.cpp, or Hugging Face cache snapshots) into verified Library copies without re-downloading or modifying source files.
+  - Same-filesystem restores use isolated copy-on-write clones (`fclonefileat` on macOS APFS, `FICLONE` on Linux Btrfs/XFS) with full SHA-256 readback verification; Activity shows copyable restored paths, runner snippets (`llama.cpp`, LM Studio, Ollama), and swarm/local source attribution.
+  - The macOS shell adds a menu bar status item so closing the window keeps sharing running quietly until **Quit Sovereign**.
+
 - Install docs point at the public 0.38.1 cohort: core 0.38.1, Library 0.34.1,
   Mac build 23, Linux revision 18 (guided setup 0.1.16, graphical setup 0.1.18)
   and `sovereign-mirror:0.38.1`.

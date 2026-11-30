@@ -206,7 +206,7 @@ def test_mirror_looks_up_checks_and_lists_a_matching_torrent(
         while time.monotonic() < deadline:
             manager.tick()
             record = ledger.read().pirate_face.get(manifest)
-            if record is not None and record.verified and record.last_stopped:
+            if record is not None and record.verified:
                 break
             time.sleep(0.05)
     finally:
@@ -224,3 +224,132 @@ def test_mirror_looks_up_checks_and_lists_a_matching_torrent(
     ) == [swarm.infohash + ".torrent"]
     # The next lookup of the same listing keeps the check.
     assert refresh(ledger, manifest, "test/weights").verified
+
+
+def test_partial_pirate_face_torrent_shares_held_files_without_writing_missing(
+    tmp_path,
+) -> None:
+    """A single-quantization save shares its held files in a multi-file repo torrent."""
+    source = tmp_path / "source" / "repo"
+    source.mkdir(parents=True)
+    q4 = os.urandom(256 * 1024)
+    q8 = os.urandom(256 * 1024)
+    (source / "model-q4.gguf").write_bytes(q4)
+    (source / "model-q8.gguf").write_bytes(q8)
+    swarm = _torrent(source, ["model-q4.gguf", "model-q8.gguf"])
+    # Store holds ONLY model-q4.gguf (not model-q8.gguf).
+    store, mapping_q4 = _store(tmp_path, {"model-q4.gguf": q4})
+    partial_mapping: tuple[str | None, ...] = (mapping_q4[0], None)
+    home = tmp_path / "home"
+    home.mkdir()
+    before = {path: path.stat().st_mtime_ns for path in store.rglob("*")}
+    seeder = PirateFaceSeeder(
+        swarm,
+        store,
+        partial_mapping,
+        home,
+        verified=False,
+        upload_rate=10 * 1024**2,
+        max_seconds=60,
+        stop_after_bytes=len(q4),
+        settings=SETTINGS,
+    )
+    checked = threading.Event()
+    sent: list[int] = []
+    control = OperationControl()
+    runner = threading.Thread(
+        target=lambda: sent.append(seeder.run(control, verified=checked.set))
+    )
+    runner.start()
+    try:
+        assert checked.wait(20)
+        engine = torrent_engine()
+        dl_dir = tmp_path / "leech"
+        dl_dir.mkdir()
+        session = engine.session(SETTINGS)
+        handle = session.add_torrent(
+            {
+                "ti": engine.torrent_info(engine.bdecode(swarm.data)),
+                "save_path": str(dl_dir),
+                "flags": engine.torrent_flags.default_dont_download,
+            }
+        )
+        handle.file_priority(0, 4)
+        handle.resume()
+        handle.connect_peer(("127.0.0.1", seeder.port))
+        deadline = time.monotonic() + 30
+        while handle.file_progress()[0] < len(q4) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert handle.file_progress()[0] >= len(q4)
+        assert (dl_dir / "repo" / "model-q4.gguf").read_bytes() == q4
+        session.pause()
+        runner.join(30)
+        assert sent and sent[0] >= len(q4)
+    finally:
+        control.cancel()
+        runner.join(10)
+        seeder.close()
+    assert list(home.iterdir()) == []
+    assert {path: path.stat().st_mtime_ns for path in store.rglob("*")} == before
+
+
+def test_unified_session_shares_sovereign_files_and_pirate_face_together(
+    tmp_path, capture, monkeypatch
+) -> None:
+    """One persistent FileSharer shares Sovereign per-file and Pirate Face torrents."""
+    ledger, _ = mirror(tmp_path, capture)
+    cycle(ledger)
+    names = ["LICENSE", "model.bin"]
+    swarm = _torrent(capture.sources["weights"], names)
+    hashes = {
+        name: hashlib.sha256(
+            (capture.sources["weights"] / name).read_bytes()
+        ).hexdigest()
+        for name in names
+    }
+    entry = SwarmEntry(
+        repository="test/weights",
+        revision=None,
+        on_hub=True,
+        seeders=1,
+        leechers=0,
+        infohash=swarm.infohash,
+        torrent_path=f"/api/torrents/{swarm.infohash}.torrent",
+        hashes=tuple(sorted(hashes.items())),
+    )
+    monkeypatch.setattr(
+        "foxlight_model_preservation.pirateface_seed.lookup",
+        lambda _repository, **_kwargs: entry,
+    )
+    monkeypatch.setattr(
+        "foxlight_model_preservation.pirateface_seed.torrent",
+        lambda _entry, **_kwargs: swarm,
+    )
+    configure(ledger, file_torrents=True, pirate_face=True)
+    manager = NativeMirrors(
+        MirrorLedger(ledger.path),
+        lambda _state: True,
+        file_settings=SETTINGS,
+    )
+    manifest = capture.identity
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            manager.tick()
+            record = ledger.read().pirate_face.get(manifest)
+            status = manager.files.status() if manager.files else {}
+            if (
+                record is not None
+                and record.verified
+                and status.get("files", 0) >= 2
+                and status.get("pirate_face", 0) == 1
+            ):
+                break
+            time.sleep(0.05)
+        assert manager.files is not None
+        status = manager.files.status()
+        assert status["files"] >= 2
+        assert status["pirate_face"] == 1
+        assert manager.sessions == {}
+    finally:
+        manager.close()

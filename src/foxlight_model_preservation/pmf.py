@@ -29,13 +29,12 @@ from .signing import (
 from .storage import (
     CHUNK_SIZE,
     atomic_bytes,
-    copy_exact,
     copy_verified_object,
     directory,
     file_identity,
     manifest_path,
+    materialize_object,
     object_path,
-    open_file,
     read_metadata,
     verify_object,
 )
@@ -234,9 +233,14 @@ def restore_pmf(
                 ]
                 active.phase("copying")
                 for path, file in paths:
-                    with open_file(source, object_path(file.sha256)) as origin:
-                        with open_file(target, path, write=True) as output:
-                            copy_exact(origin, output, file.size, control=active)
+                    materialize_object(
+                        source,
+                        object_path(file.sha256),
+                        target,
+                        path,
+                        file.size,
+                        control=active,
+                    )
                     copied = file_identity(target, path, file.size, control=active)
                     if copied.sha256 != file.sha256:
                         raise PreservationError(

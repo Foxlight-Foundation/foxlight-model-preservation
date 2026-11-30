@@ -127,6 +127,7 @@ test('Getting started also covers public-copy reviews portaled outside the app',
   await page.route('**/api/desktop-sharing-read',r=>r.fulfill({json:{public_copies:[]}}));
   await page.route('**/api/desktop-sharing-review',r=>r.fulfill({json:{name:copy.name,already_public:true,members:[]}}));
   await page.goto('/');await page.getByRole('button',{name:'Share',exact:true}).click();
+  await page.getByText('More ways to share · one-hour direct link',{exact:true}).click();
   await page.getByRole('button',{name:'Review public mirror',exact:true}).click();
   await page.getByRole('button',{name:'Review exact public files',exact:true}).waitFor();
   await page.getByRole('button',{name:'Getting started',exact:true}).click();

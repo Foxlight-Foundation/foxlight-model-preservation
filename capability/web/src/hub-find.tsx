@@ -33,14 +33,14 @@ export function HubFind({query,enabled,busy,kept={},seeds={},pirateFace=false,ex
   </section>;
 }
 
-export function HubFiles({repository,revision,busy,pirateFace=false,explainError,onClose,onPlan}:{repository:string;revision?:string|null;busy:boolean;pirateFace?:boolean;explainError:(code:string)=>string;onClose:()=>void;onPlan:(body:Record<string,unknown>)=>Promise<void>}) {
+export function HubFiles({repository,revision,busy,pirateFace=false,explainError,onClose,onPlan,onCheckPirate}:{repository:string;revision?:string|null;busy:boolean;pirateFace?:boolean;explainError:(code:string)=>string;onClose:()=>void;onPlan:(body:Record<string,unknown>)=>Promise<void>;onCheckPirate?:()=>void}) {
   const [review,setReview]=useState<HubReview|null>(null),[selected,setSelected]=useState<Set<string>>(new Set()),[variant,setVariant]=useState<string|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
   const reads=useRef(0);
   useEffect(()=>{const sequence=++reads.current;setLoading(true);void api<HubReview>('desktop-hub-review',{repository,...(review?{revision:review.revision}:revision?{revision}:{}),...(variant?{variant}:{})}).then(value=>{if(sequence!==reads.current)return;setReview(value);setSelected(new Set(value.default_files));setError('');}).catch(err=>{if(sequence===reads.current)setError(err instanceof Error?err.message:'hub_unavailable');}).finally(()=>{if(sequence===reads.current)setLoading(false);});return()=>{reads.current++;};
     // The pinned revision is reused once known; a variant change re-derives the default files.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[repository,variant]);
-  if(error)return <><Callout tone="bad" role="alert">{explainError(error)}</Callout><div className="sk-actions"><button className="sk-btn sk-quiet" onClick={onClose}>Close</button></div></>;
+  if(error)return <><Callout tone="bad" role="alert">{explainError(error)}</Callout>{error==='hub_not_found'&&onCheckPirate&&<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={onCheckPirate}>Check Pirate Face for a rescued copy</button><button className="sk-btn sk-quiet" onClick={onClose}>Close</button></div>}{!(error==='hub_not_found'&&onCheckPirate)&&<div className="sk-actions"><button className="sk-btn sk-quiet" onClick={onClose}>Close</button></div>}</>;
   if(!review)return <p className="sk-hint" role="status">Reading this model’s files…</p>;
   const total=review.files.filter(file=>selected.has(file.path)).reduce((sum,file)=>sum+file.size_bytes,0);
   const toggle=(path:string)=>setSelected(current=>{const next=new Set(current);if(next.has(path))next.delete(path);else next.add(path);return next;});

@@ -682,11 +682,17 @@ class NativeMirrors:
             if not session.thread.is_alive():
                 session.thread.join()
                 del self.sessions[key]
-        if policy.file_torrents and self.files is None:
+        if (policy.file_torrents or policy.pirate_face) and self.files is None:
             from .sovereign_torrents import FileSharing
 
             self.files = FileSharing(
-                self.ledger, settings=self.file_settings, listing_key=self.listing_key
+                self.ledger,
+                settings=(
+                    self.file_settings
+                    if self.file_settings is not None
+                    else self.pirate_face_settings
+                ),
+                listing_key=self.listing_key,
             )
         if self.files is not None:
             self.files.tick(state, lambda manifest: self._allowed(state, manifest))
@@ -697,13 +703,6 @@ class NativeMirrors:
 
         def priority(pair: tuple[str, str]) -> tuple[int, int, str]:
             manifest, kind = pair
-            if kind == "pirateface":
-                seeded = state.pirate_face.get(manifest)
-                return (
-                    seeded.sessions if seeded else 0,
-                    (seeded.last_stopped or 0) if seeded else 0,
-                    digest((state.salt + manifest + kind).encode()),
-                )
             record = state.native_models.get(manifest)
             return (
                 record.session_counts.get("ipfs" if kind == "ipfs" else "torrent", 0)
@@ -719,7 +718,6 @@ class NativeMirrors:
             for kind, enabled in (
                 ("ipfs", bool(policy.ipfs_binary)),
                 ("torrent", policy.torrent),
-                ("pirateface", policy.pirate_face),
             )
             if enabled
         ]

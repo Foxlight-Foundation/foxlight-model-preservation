@@ -6,6 +6,12 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Effortless sharing, Pirate Face defaults, direct URL paste, local folder adoption, and runner helpers:
+  - Streamlined single-screen **Help keep models available** setup with **Also share on Pirate Face** on by default inside consent, collapsible **Customize licences, limits & network** drawer, per-model Pirate Face pills, and unified **Library → Share**.
+  - Direct Hugging Face / Pirate Face URL and `owner/model` paste in **Find**, HF-404 fallback to Pirate Face, and one-step **Turn on swarm downloads & review** on rescued and BitTorrent-only models.
+  - **Library → Add from folder** (`POST /api/desktop-adopt-review`) to adopt existing local model directories or Hugging Face cache snapshots with zero re-download.
+  - Copyable restored folder path and runner usage hints (`llama.cpp`, LM Studio, Ollama) plus swarm/local source attribution in **Activity**.
+
 - Install docs point at the public 0.38.1 cohort: core 0.38.1, Library 0.34.1,
   Mac build 23, Linux revision 18 (guided setup 0.1.16, graphical setup 0.1.18)
   and `sovereign-mirror:0.38.1`.
