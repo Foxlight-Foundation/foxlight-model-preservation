@@ -106,6 +106,7 @@ from .selection import (
 )
 from .sharing import Sharing
 from .sources import HandoffReference, SourceLibrary
+from .updates import check_for_updates, installed_software
 
 
 def recipe_task(plan: dict[str, JsonValue]) -> str | None:
@@ -808,6 +809,7 @@ class LocalOwner:
             )
             return {
                 "host_kind": "sovereign",
+                "software": installed_software(),
                 "hub_search": self.hub_search_enabled(),
                 "library": library,
                 "pirate_face_search": self.pirate_face_enabled(),
@@ -1358,6 +1360,14 @@ class LocalOwner:
                 if self._closing:
                     raise PreservationError("sovereign_owner_closing")
             return self.community.check_address()
+        if action == "update-check" and not body:
+            # Explicit operator check against GitHub Releases; never hold the
+            # owner lock across the network and never run automatically.
+            with self._lock:
+                self._check()
+                if self._closing:
+                    raise PreservationError("sovereign_owner_closing")
+            return check_for_updates()
         if action in {"community-bucket-connect", "community-bucket-disconnect"}:
             # Checking a bucket uploads and downloads over the network; do not
             # hold the owner lock meanwhile.

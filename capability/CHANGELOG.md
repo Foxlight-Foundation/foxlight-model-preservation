@@ -6,6 +6,8 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Settings adds an explicit, on-demand **Updates** section (**Check for updates** via `POST /api/desktop-update-check`) showing the installed release, release page link, installer SHA-256, and package-manager upgrade command without contacting the network automatically.
+
 - Settings adds an optional **Start Sovereign when I sign in** switch when running inside the native macOS, Windows, or Linux desktop apps (hidden in standalone browser mode).
 
 - Install docs point at the public 0.39.0 cohort: core 0.39.0, Library 0.35.0,

@@ -767,6 +767,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-pirate-face-rescue",
                         "api/desktop-hub-token-set",
                         "api/desktop-hub-token-remove",
+                        "api/desktop-update-check",
                         "api/desktop-copy-search",
                         "api/desktop-copy-recovery-info",
                         "api/desktop-job-read",

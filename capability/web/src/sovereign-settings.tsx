@@ -5,7 +5,14 @@ import {HubToken} from './hub-find';
 import {LibraryLocation,type LibraryState} from './library-location';
 import {Callout,Icon,Mono,Pill} from './ui';
 
-export interface SettingsPage {library?:LibraryState;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean}
+export interface SoftwareInfo {channel:string;label:string;tag?:string|null;core_version?:string;library_version?:string|null;update_command?:string|null}
+export interface SettingsPage {library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean}
+
+interface UpdateCheckResult {
+  installed:SoftwareInfo;
+  status:'up_to_date'|'update_available';
+  latest?:{tag:string;label:string;release_url:string;published_at?:string|null;asset?:{name:string;url:string;size_bytes?:number|null;sha256?:string|null}|null}|null;
+}
 
 interface StartAtSignInState {supported:boolean;enabled:boolean;requiresApproval?:boolean}
 interface StartAtSignInBridge {postMessage:(body:Record<string,unknown>)=>Promise<StartAtSignInState>}
@@ -49,6 +56,39 @@ function StartAtSignInSetting({busy,explainError}:{busy:boolean;explainError:(co
   </Choice>;
 }
 
+/** Explicit, on-demand release check; never contacts GitHub automatically on startup. */
+function UpdatesSetting({software,busy,explainError}:{software?:SoftwareInfo;busy:boolean;explainError:(code:string)=>string}) {
+  const [checking,setChecking]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<UpdateCheckResult|null>(null);
+  async function check(){
+    setChecking(true);setError('');
+    try{setResult(await api<UpdateCheckResult>('desktop-update-check',{}));}
+    catch(err){setError(err instanceof Error?err.message:'update_check_unavailable');}
+    finally{setChecking(false);}
+  }
+  const current=result?.installed??software;
+  return <article className="sk-card sk-setting" aria-label="Software updates">
+    <div className="sk-model-head">
+      <div className="sk-model-title">
+        <h3>{current?.label??'Sovereign'}</h3>
+        {current?.core_version&&<p className="sk-hint">Core {current.core_version}{current.library_version?` · Library ${current.library_version}`:''}</p>}
+      </div>
+      {result&&<Pill tone={result.status==='update_available'?'info':'ok'}>{result.status==='update_available'?'Update available':'Up to date'}</Pill>}
+    </div>
+    <p>Contacts GitHub Releases (api.github.com) only when you click Check for updates. Nothing is downloaded automatically.</p>
+    <div className="sk-actions">
+      <button className="sk-btn sk-outline" disabled={busy||checking} onClick={()=>void check()}>{checking?'Checking…':'Check for updates'}</button>
+      {result?.latest&&<a className="sk-btn sk-outline" href={result.latest.release_url} target="_blank" rel="noopener noreferrer">{result.status==='update_available'?`Open ${result.latest.label}`:'View release'}</a>}
+    </div>
+    {result?.status==='update_available'&&result.latest&&<div className="sk-pad">
+      <p><strong>{result.latest.label}</strong> ({result.latest.tag}) is published.</p>
+      {result.latest.asset?.sha256&&<Mono value={result.latest.asset.sha256} label={`${result.latest.asset.name} SHA-256`}/>}
+      {current?.update_command&&<Mono value={current.update_command} label="package manager update command"/>}
+    </div>}
+    {result?.status==='up_to_date'&&<p className="sk-hint">You have the latest published release for this channel.</p>}
+    {error&&<Callout tone="bad" role="alert">Could not check for updates. {explainError(error)}</Callout>}
+  </article>;
+}
+
 /** Every setting in one place: storage, search sources and privacy, sharing and appearance. */
 export function SovereignSettings({page,busy,theme,registryFingerprint,backups,explainError,onToggleTheme,onSharing,onChange}:{page:SettingsPage|undefined;busy:boolean;theme:string;registryFingerprint?:string|null;backups:ReactNode;explainError:(code:string)=>string;onToggleTheme:()=>void;onSharing:()=>void;onChange:()=>Promise<void>}) {
   async function set(action:string,enabled:boolean){await api(action,{enabled});if(action==='desktop-pirate-face-swarm'&&enabled)rediscoverHeld();await onChange();}
@@ -81,6 +121,9 @@ export function SovereignSettings({page,busy,theme,registryFingerprint,backups,e
       <article className="sk-card"><p><strong>Help keep models available</strong>, its licences, upload limits, public address and cloud storage live together under Sharing.</p><div className="sk-actions"><button className="sk-btn sk-outline" onClick={onSharing}><Icon name="share"/>Open sharing settings</button></div></article>
       <StartAtSignInSetting busy={busy} explainError={explainError}/>
     </div>
+
+    <h2 className="sk-section-title" id="settings-updates">Updates</h2>
+    <UpdatesSetting software={page?.software} busy={busy} explainError={explainError}/>
 
     <h2 className="sk-section-title" id="settings-appearance">Appearance</h2>
     <article className="sk-card sk-setting" aria-label="Theme"><div className="sk-model-head"><div className="sk-model-title"><h3>Theme</h3></div><Pill tone="muted">{theme==='night'?'Dark':'Light'}</Pill></div><div className="sk-actions"><button className="sk-btn sk-outline" onClick={onToggleTheme}><Icon name={theme==='night'?'sun':'moon'}/>{theme==='night'?'Use the light theme':'Use the dark theme'}</button></div></article>

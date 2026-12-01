@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Signed update parity for macOS and Windows:
+  - Settings adds an explicit, on-demand **Updates** section (**Check for updates**, never running automatically on startup) that identifies the installed Sovereign release from its bundled `build-receipt.json`, checks GitHub Releases over redirect-free HTTPS, displays the published SHA-256 checksum and release link, and shows the matching package-manager upgrade command (`brew upgrade`, `winget upgrade`, or `apt upgrade`).
+  - Added deterministic Homebrew Cask (`desktop/macos/homebrew/sovereign.rb`) and Windows `winget` (`desktop/windows/winget/Foxlight.Sovereign*.yaml`) manifest generation (`scripts/generate_package_manifests.py`) verified against the reviewed Mac and Windows release records.
+
 - Optional **Start Sovereign when I sign in** setting across all three native desktop shells (off by default, launching quietly into the menu bar or system tray without starting any download or sharing on its own):
   - macOS (`SMAppService.mainApp` Login Items + quiet `--background`/login-item start),
   - Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` + `--background`, cleaned up automatically on MSI uninstall),
