@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Pin Sovereign Mac build 25, Linux revision 20 and Windows build 3 to the
+  authenticated Library 0.36.0 installation archive (sha256 `890dbf4b…`,
+  source `1b1bc6b2`; its desktop lock carries core 0.40.0 and libtorrent
+  2.0.14). Native signing, notarization, apt publication and qualification
+  remain separate gates.
+
 ## 0.40.0
 
 - Backend error fidelity, timeouts, and shutdown/move hardening:

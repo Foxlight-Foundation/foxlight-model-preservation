@@ -12,12 +12,17 @@ published by the reviewed `linux-release.yml` workflow at
 checksums and detached GitHub build provenance. The signed APT repository is a
 separate publication step; CI artifacts alone are not that channel.
 
-The current published package and signed apt channel are **0.1.0-19**, pairing
-core 0.39.0 / Library 0.35.0, which turns **Also share on Pirate Face** on by
+The current recipe is **0.1.0 revision 20**, paired with the authenticated public
+core 0.40.0 / Library 0.36.0 cohort, adding system tray support, optional
+**Start Sovereign when I sign in**, explicit **Settings → Updates** checking,
+native GTK folder pickers, active-download quit protection, and backend/UI
+stability polish. Its packages, signed apt indexes and qualification are
+published separately; until then the channel and guided setup remain **0.1.0-19**
+(core 0.39.0 / Library 0.35.0), which turned **Also share on Pirate Face** on by
 default inside desktop sharing consent (with complete and partial-repository
-sharing in the unified BitTorrent session), streamlines sharing to a single
-setup screen, adds direct Hugging Face / Pirate Face URL paste in Find, adds
-**Library → Add from folder**, and uses isolated copy-on-write restores
+sharing in the unified BitTorrent session), streamlined sharing to a single
+setup screen, added direct Hugging Face / Pirate Face URL paste in Find, added
+**Library → Add from folder**, and used isolated copy-on-write restores
 (`FICLONE` on Linux Btrfs/XFS) with model-app runner hints. Revision 18 (core
 0.38.1 / Library 0.34.1) ran the Library on Windows, ready for the Windows app,
 and had mirrors answer a request for a file they are withdrawing with 404

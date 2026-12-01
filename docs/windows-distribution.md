@@ -10,7 +10,12 @@ Uninstalling removes the app and keeps the Library's saved models, keys and
 settings in `%LOCALAPPDATA%\Foxlight\Sovereign`. Windows on ARM and Windows 10
 are not supported.
 
-Build 2 pairs the authenticated public core 0.39.0 / Library 0.35.0 cohort
+The build3 recipe pairs the authenticated public core 0.40.0 / Library 0.36.0
+cohort with a native Windows system tray icon, optional **Start Sovereign when I
+sign in**, explicit **Settings → Updates** checking, working **Open
+backup/restored folder** (`desktop-reveal`), clean MSI/`winget` upgrade exits on
+`WM_ENDSESSION`, native **Add from folder** picking, and backend/UI stability
+polish; native signing and publication remain separate gates. Build 2 pairs the authenticated public core 0.39.0 / Library 0.35.0 cohort
 (Pirate Face sharing on by default inside desktop sharing consent with
 partial-repository sharing, streamlined 1-screen sharing setup, direct URL paste
 in Find, **Library → Add from folder**, and runner hints on restore), the same
