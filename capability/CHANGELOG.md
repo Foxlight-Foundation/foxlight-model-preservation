@@ -6,6 +6,10 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Desktop bridge & local HTTP server hardening (`desktop.py`, `server.py`):
+  - Expand `DesktopClient.allowed` with missing user-facing refusal codes (`adopt_*`, `held_copy_needs_swarm`, `terms_acceptance_required`, `reveal_unavailable`, `community_upload_limit_invalid`, etc.), wrap `PreservationError` in `library()` and `metadata()`, and add `POST /api/desktop-adopt-folder-choose` for raw local folder selection.
+  - Add per-action `CONTROL_TIMEOUTS` for slow controls (`desktop-adopt-folder-choose`, `desktop-update-check`, `desktop-backup-review/setup`, `desktop-copy-remove`, `desktop-activity-remove`, `desktop-library-move`), raise response ceiling to 512 KiB for large model-review endpoints, increase concurrent slots from 8 to 24, surface `CoreRefused` on `PUT /api/upload/<id>`, and silence benign disconnect errors on local downloads.
+
 - Desktop bridge (`desktop.py`): fix `desktop-reveal` ("Open backup/restored folder") on Windows via `os.startfile` with safe error handling, and prevent folder pickers from doubling `Sovereign Library` / `Sovereign Backups` when re-attaching an existing folder.
 
 - Settings adds an explicit, on-demand **Updates** section (**Check for updates** via `POST /api/desktop-update-check`) showing the installed release, release page link, installer SHA-256, and package-manager upgrade command without contacting the network automatically.

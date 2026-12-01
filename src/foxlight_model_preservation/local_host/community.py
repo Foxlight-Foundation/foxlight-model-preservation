@@ -662,6 +662,7 @@ class CommunityMirror:
             # The saved opt-out already stops new serving; the owner cancels the
             # running controller regardless. A grant that cannot be cleared now
             # (for example during an upload reservation) is cleared after drain.
+            self.last_error = None
             self.revoke_grant()
         return updated
 
