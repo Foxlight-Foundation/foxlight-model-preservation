@@ -692,6 +692,33 @@ def test_transfer_slots_can_be_released_without_deleting_saved_data(tmp_path):
         owner.close()
 
 
+def test_upload_status_lets_a_page_continue_after_a_lost_reply(tmp_path):
+    """A chunk can land although its reply never reaches the page."""
+    owner = LocalOwner(tmp_path / "owner")
+    content = bytes(range(256)) * 3
+    try:
+        upload = owner.control("upload-create", {"size_bytes": len(content)})
+        identifier = upload["upload_id"]
+        assert owner.control("upload-status", {"upload_id": identifier}) == upload
+        # The first chunk is written; the page never sees the reply.
+        owner.upload(identifier, 0, content[:300])
+        status = owner.control("upload-status", {"upload_id": identifier})
+        assert status["offset"] == 300 and not status["complete"]
+        # Re-sending from the page's last known offset is refused, so the page
+        # must continue from the reported offset.
+        with pytest.raises(PreservationError, match="kit_transfer_refused"):
+            owner.upload(identifier, 0, content[:300])
+        done = owner.upload(identifier, status["offset"], content[300:])
+        assert done["complete"]
+        assert owner.control("upload-status", {"upload_id": identifier}) == done
+        with pytest.raises(PreservationError):
+            owner.control("upload-status", {"upload_id": "0" * 31})
+        with pytest.raises(PreservationError):
+            owner.control("upload-status", {"upload_id": identifier, "extra": 1})
+    finally:
+        owner.close()
+
+
 def test_retained_history_does_not_exhaust_queue_and_preserves_idempotency(
     tmp_path, monkeypatch
 ):

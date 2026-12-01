@@ -1897,6 +1897,9 @@ class LocalOwner:
                 if control:
                     control.cancel()
                 return {"stop_requested": control is not None}
+            if action == "upload-status" and set(body) == {"upload_id"}:
+                # A page that lost a chunk's reply asks how far the transfer got.
+                return self._upload(str(body["upload_id"]))
             if action == "upload-remove" and set(body) == {"upload_id"}:
                 identifier = str(body["upload_id"])
                 self._upload(identifier)
