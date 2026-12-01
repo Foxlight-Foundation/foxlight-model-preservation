@@ -6,6 +6,10 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+## 0.36.0
+
+- Requires core 0.40.0.
+
 - Web UI polish & stability:
   - Add a native **Choose folder** button to **Library → Add from folder**, keep the sheet open on plan errors, and handle non-JSON error responses and non-finite byte counts safely (`client.ts`).
   - Fix multi-character typeahead in custom `Select`, visible `"Copied"` feedback in `CopyButton`, `Help` tooltip focus retention, decimal/Backspace editing in `UploadLimits`, danger styling on irreversible **Remove from Library**, and Horizon `Progress` bars for downloads and library moves.
