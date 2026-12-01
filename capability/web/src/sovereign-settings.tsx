@@ -15,11 +15,11 @@ function startAtSignInBridge():StartAtSignInBridge|undefined {
 }
 
 /** One choice with its plain explanation, current state and a single switch. */
-function Choice({title,on,busy,children,explainError,onChange}:{title:string;on:boolean;busy:boolean;children:ReactNode;explainError:(code:string)=>string;onChange:(next:boolean)=>Promise<void>}) {
+function Choice({title,on,label,busy,children,explainError,onChange}:{title:string;on:boolean;label?:string;busy:boolean;children:ReactNode;explainError:(code:string)=>string;onChange:(next:boolean)=>Promise<void>}) {
   const [working,setWorking]=useState(false),[error,setError]=useState('');
   async function change(next:boolean){setWorking(true);setError('');try{await onChange(next);}catch(err){setError(err instanceof Error?err.message:'host_unavailable');}finally{setWorking(false);}}
   return <article className="sk-card sk-setting" aria-label={title}>
-    <div className="sk-model-head"><div className="sk-model-title"><h3>{title}</h3></div><label className="sk-switch"><input type="checkbox" role="switch" aria-label={title} aria-checked={on} checked={on} disabled={busy||working} onChange={event=>void change(event.target.checked)}/><span>{on?'On':'Off'}</span></label></div>
+    <div className="sk-model-head"><div className="sk-model-title"><h3>{title}</h3></div><label className="sk-switch"><input type="checkbox" role="switch" aria-label={title} aria-checked={on} checked={on} disabled={busy||working} onChange={event=>void change(event.target.checked)}/><span>{label??(on?'On':'Off')}</span></label></div>
     {children}
     {error&&<Callout tone="bad" role="alert">Your choice wasn’t saved. {explainError(error)}</Callout>}
   </article>;
@@ -42,9 +42,10 @@ function StartAtSignInSetting({busy,explainError}:{busy:boolean;explainError:(co
     const updated=await bridge.postMessage({enabled:next});
     setState(updated);
   }
-  return <Choice title="Start Sovereign when I sign in" on={state.enabled} busy={busy} explainError={explainError} onChange={toggle}>
+  const pending=Boolean(state.requiresApproval&&!state.enabled);
+  return <Choice title="Start Sovereign when I sign in" on={Boolean(state.enabled||state.requiresApproval)} label={pending?'Pending approval':undefined} busy={busy} explainError={explainError} onChange={toggle}>
     <p>Opens Sovereign quietly in your menu bar or system tray when you sign in, so any sharing you turned on resumes without reopening the window. Turning this on starts no download or sharing by itself.</p>
-    {state.requiresApproval&&<Callout tone="info">Allow Sovereign under System Settings → General → Login Items to finish turning this on.</Callout>}
+    {state.requiresApproval&&<Callout tone="info">Allow Sovereign under System Settings → General → Login Items to finish turning this on, or turn this off to cancel.</Callout>}
   </Choice>;
 }
 

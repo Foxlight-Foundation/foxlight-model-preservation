@@ -75,3 +75,35 @@ test('native desktop shells expose optional start at sign-in in settings',async(
   const calls=await page.evaluate(()=>(window as unknown as {__autostartCalls:unknown[]}).__autostartCalls);
   expect(calls).toEqual([{},{enabled:true},{enabled:false}]);
 });
+
+test('pending macOS login-item approval can be cancelled from settings',async({page})=>{
+  await page.addInitScript(()=>{
+    let pending=false;
+    (window as unknown as {__autostartCalls?:unknown[]}).__autostartCalls=[];
+    Object.defineProperty(window,'webkit',{value:{messageHandlers:{startAtSignIn:{
+      postMessage:async(body:{enabled?:boolean})=>{
+        (window as unknown as {__autostartCalls:unknown[]}).__autostartCalls.push(body);
+        if(body?.enabled===true)pending=true;
+        if(body?.enabled===false)pending=false;
+        return {supported:true,enabled:false,requiresApproval:pending};
+      },
+    }}}});
+  });
+  await page.route('**/api/library*',r=>r.fulfill({json:{host_kind:'sovereign',hub_search:false,copies:[],jobs:[],next_offset:null}}));
+  await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:null,results:[],total:0,next_offset:null}}));
+  await page.route('**/api/desktop-source-read',r=>r.fulfill({json:{sources:[]}}));
+  await page.route('**/api/desktop-backup-read',r=>r.fulfill({json:{destinations:[],next_offset:null}}));
+  await page.goto('/');
+  await page.getByRole('button',{name:'Settings',exact:true}).first().click();
+  const card=page.getByRole('article',{name:'Start Sovereign when I sign in'});
+  const toggle=card.getByRole('switch',{name:'Start Sovereign when I sign in'});
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(card.getByText('Pending approval',{exact:true})).toBeVisible();
+  await expect(card.getByText('Login Items',{exact:false})).toBeVisible();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(card.getByText('Off',{exact:true})).toBeVisible();
+  const calls=await page.evaluate(()=>(window as unknown as {__autostartCalls:unknown[]}).__autostartCalls);
+  expect(calls).toEqual([{},{enabled:true},{enabled:false}]);
+});
