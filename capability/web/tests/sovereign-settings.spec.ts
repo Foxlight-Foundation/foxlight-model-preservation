@@ -42,4 +42,36 @@ test('a setting that fails to save says so',async({page})=>{
   const hub=page.getByRole('article',{name:'Search Hugging Face'});
   await hub.getByRole('switch',{name:'Search Hugging Face'}).click();
   await expect(hub.getByRole('alert')).toContainText('wasn’t saved');
+  await expect(page.getByRole('article',{name:'Start Sovereign when I sign in'})).toHaveCount(0);
+});
+
+test('native desktop shells expose optional start at sign-in in settings',async({page})=>{
+  await page.addInitScript(()=>{
+    let enabled=false;
+    (window as unknown as {__autostartCalls?:unknown[]}).__autostartCalls=[];
+    Object.defineProperty(window,'webkit',{value:{messageHandlers:{startAtSignIn:{
+      postMessage:async(body:{enabled?:boolean})=>{
+        (window as unknown as {__autostartCalls:unknown[]}).__autostartCalls.push(body);
+        if(typeof body?.enabled==='boolean')enabled=body.enabled;
+        return {supported:true,enabled,requiresApproval:false};
+      },
+    }}}});
+  });
+  await page.route('**/api/library*',r=>r.fulfill({json:{host_kind:'sovereign',hub_search:false,copies:[],jobs:[],next_offset:null}}));
+  await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:null,results:[],total:0,next_offset:null}}));
+  await page.route('**/api/desktop-source-read',r=>r.fulfill({json:{sources:[]}}));
+  await page.route('**/api/desktop-backup-read',r=>r.fulfill({json:{destinations:[],next_offset:null}}));
+  await page.goto('/');
+  await page.getByRole('button',{name:'Settings',exact:true}).first().click();
+  const card=page.getByRole('article',{name:'Start Sovereign when I sign in'});
+  const toggle=card.getByRole('switch',{name:'Start Sovereign when I sign in'});
+  await expect(toggle).toBeVisible();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(card.getByText('On',{exact:true})).toBeVisible();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  const calls=await page.evaluate(()=>(window as unknown as {__autostartCalls:unknown[]}).__autostartCalls);
+  expect(calls).toEqual([{},{enabled:true},{enabled:false}]);
 });

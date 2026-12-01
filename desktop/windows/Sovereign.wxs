@@ -70,6 +70,11 @@
             Type="integer"
             Value="1"
             KeyPath="yes" />
+        <RemoveRegistryValue
+            Root="HKCU"
+            Key="Software\Microsoft\Windows\CurrentVersion\Run"
+            Name="Sovereign"
+            Action="removeOnUninstall" />
       </Component>
     </StandardDirectory>
 

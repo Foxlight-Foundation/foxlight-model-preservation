@@ -6,6 +6,8 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Settings adds an optional **Start Sovereign when I sign in** switch when running inside the native macOS, Windows, or Linux desktop apps (hidden in standalone browser mode).
+
 - Install docs point at the public 0.39.0 cohort: core 0.39.0, Library 0.35.0,
   Mac build 24, Windows build 2, Linux revision 19 (guided setup 0.1.17,
   graphical setup 0.1.19) and `sovereign-mirror:0.39.0`.
