@@ -6,6 +6,11 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Guided Linux setup 0.1.18 and graphical setup 0.1.20 install revision 20
+  (core 0.40.0 / Library 0.36.0), now served by the signed apt channel; package
+  pins amd64 `7078d1ec…` and arm64 `793073c4…`, documented bootstrap hash
+  `eff8c6bd…`.
+
 - Pin Sovereign Mac build 25, Linux revision 20 and Windows build 3 to the
   authenticated Library 0.36.0 installation archive (sha256 `890dbf4b…`,
   source `1b1bc6b2`; its desktop lock carries core 0.40.0 and libtorrent
