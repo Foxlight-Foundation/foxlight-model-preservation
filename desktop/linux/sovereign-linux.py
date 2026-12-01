@@ -35,18 +35,27 @@ LINUX_BRIDGE = """\
       if (!waiting) return;
       pending.delete(reply.id);
       if (reply.error) waiting.reject(new Error(reply.error));
-      else waiting.resolve(reply.result);
+      else waiting.resolve('result' in reply ? reply.result : reply.path);
     },
   });
-  Object.defineProperty(window.webkit.messageHandlers, 'startAtSignIn', {
-    value: Object.freeze({
-      postMessage: (body) => new Promise((resolve, reject) => {
-        const id = ++next;
-        pending.set(id, { resolve, reject });
-        raw.postMessage(JSON.stringify({ id, name: 'startAtSignIn', body }));
-      }),
+  const handler = (name) => Object.freeze({
+    postMessage: (body) => new Promise((resolve, reject) => {
+      const id = ++next;
+      pending.set(id, { resolve, reject });
+      raw.postMessage(JSON.stringify({ id, name, body }));
     }),
   });
+  const names = [
+    'chooseAdoptFolder',
+    'chooseBackupFolder',
+    'chooseLibraryFolder',
+    'startAtSignIn',
+  ];
+  for (const name of names) {
+    Object.defineProperty(window.webkit.messageHandlers, name, {
+      value: handler(name),
+    });
+  }
 })();
 """
 
@@ -397,6 +406,65 @@ def permitted(base: str, address: str) -> bool:
         return False
 
 
+FOLDER_ACTIONS: dict[str, tuple[str, str | None, str | None]] = {
+    "chooseLibraryFolder": (
+        "Choose a connected drive, network share or folder for model copies",
+        "Sovereign Library",
+        ".sovereign-library.json",
+    ),
+    "chooseBackupFolder": (
+        "Choose a connected drive or folder for backups",
+        "Sovereign Backups",
+        ".sovereign-backup.json",
+    ),
+    "chooseAdoptFolder": (
+        "Choose a local model folder to review",
+        None,
+        None,
+    ),
+}
+
+
+def resolve_folder_path(chosen: Path, action: str) -> str:
+    """Resolve the target directory for a folder choice without doubling suffixes."""
+    _, subfolder, marker = FOLDER_ACTIONS[action]
+    if subfolder is None:
+        return str(chosen)
+    if chosen.name == subfolder or (marker is not None and (chosen / marker).is_file()):
+        return str(chosen)
+    return str(chosen / subfolder)
+
+
+def parse_folder_request(
+    raw: str, *, uri: str, base: str
+) -> tuple[int, str] | dict[str, object] | None:
+    """Return ``(msg_id, action)`` for a valid folder request, or an error/None."""
+    try:
+        message = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(message, dict):
+        return None
+    msg_id = message.get("id")
+    if type(msg_id) is not int:
+        return None
+    name = message.get("name")
+    if name not in FOLDER_ACTIONS:
+        return None
+    if not permitted(base, uri):
+        return {
+            "id": msg_id,
+            "error": "Folder selection is available only from Sovereign.",
+        }
+    body = message.get("body")
+    if not isinstance(body, dict) or body:
+        return {
+            "id": msg_id,
+            "error": "Folder selection is available only from Sovereign.",
+        }
+    return (msg_id, str(name))
+
+
 def owner_environment() -> dict[str, str]:
     """Omit ambient Python, proxies and loaders from the owned child runtime."""
     environment = {
@@ -404,11 +472,16 @@ def owner_environment() -> dict[str, str]:
         "PATH": "/usr/bin:/bin",
         "LANG": "C.UTF-8",
     }
-    # Preserve explicit per-user storage choices and desktop folder reveal.
+    # Preserve explicit per-user storage choices and desktop folder/dialog support.
     for name in (
         "XDG_DATA_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_DIRS",
         "XDG_RUNTIME_DIR",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_TYPE",
         "DISPLAY",
+        "XAUTHORITY",
         "WAYLAND_DISPLAY",
         "DBUS_SESSION_BUS_ADDRESS",
     ):
@@ -435,7 +508,7 @@ def main() -> None:
     gi.require_version("WebKit2", "4.1")
     from gi.repository import Gio, GLib, Gtk, WebKit2
 
-    GLib.set_prgname("Sovereign")
+    GLib.set_prgname("ai.foxlight.Sovereign")
     GLib.set_application_name("Sovereign")
 
     def to_variant_props(props: dict[str, str | bool]) -> dict[str, GLib.Variant]:
@@ -703,6 +776,9 @@ def main() -> None:
             self.quitting = False
             self.fatal_error = False
             self.process = None
+            self.active_downloads: dict[int, tuple[object, str]] = {}
+            self.quit_after_saves = False
+            self._quit_prompt_open = False
             self.window = Gtk.ApplicationWindow(
                 application=application, title="Sovereign"
             )
@@ -732,6 +808,7 @@ def main() -> None:
                 str(resources / "native-cli.py"),
                 "foxlight-sovereign",
                 "--no-browser",
+                "--stop-on-input-close",
             ]
             if args.data_directory is not None:
                 command.extend(["--home", str(args.data_directory)])
@@ -740,7 +817,7 @@ def main() -> None:
                     command,
                     cwd=resources,
                     env=owner_environment(),
-                    stdin=subprocess.DEVNULL,
+                    stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                 )
@@ -750,6 +827,7 @@ def main() -> None:
                     "Sovereign could not start. Reinstall the application. "
                     "Your saved copies are kept."
                 )
+                self.present_window()
                 return
             threading.Thread(target=self.observe, daemon=True).start()
             GLib.timeout_add_seconds(30, self.startup_timeout)
@@ -764,22 +842,54 @@ def main() -> None:
                 self.present_window()
             return False
 
+        def update_title(self) -> None:
+            if not self.active_downloads:
+                self.window.set_title("Sovereign")
+            elif len(self.active_downloads) == 1:
+                _, label = next(iter(self.active_downloads.values()))
+                self.window.set_title(f"Sovereign — Saving {label}…")
+            else:
+                self.window.set_title(
+                    f"Sovereign — Saving {len(self.active_downloads)} files…"
+                )
+
         def observe(self) -> None:
-            # Drain the pipe without logging the private ticket or unbounded data.
-            line = self.process.stdout.readline(4097)
-            match = STARTUP.fullmatch(line.decode("utf-8", errors="replace"))
-            if match and 0 < urlsplit(match[1]).port <= 65535:
-                GLib.idle_add(self.ready, match[1])
+            # Read bounded startup lines, then drain stdout to EOF so child
+            # prints never block or trigger SIGPIPE.
+            if self.process is None or self.process.stdout is None:
+                return
+            resolved = False
+            while not resolved:
+                line = self.process.stdout.readline(4097)
+                if not line:
+                    break
+                match = STARTUP.fullmatch(line.decode("utf-8", errors="replace"))
+                if match:
+                    try:
+                        port = urlsplit(match[1]).port
+                    except ValueError:
+                        port = None
+                    if port is not None and 0 < port <= 65535:
+                        resolved = True
+                        GLib.idle_add(self.ready, match[1])
+            while self.process.stdout.read(4096):
+                pass
             self.process.stdout.close()
             self.process.wait()
             GLib.idle_add(self.stopped)
 
         def startup_timeout(self) -> bool:
-            if not self.base and self.process.poll() is None:
+            if (
+                not self.base
+                and self.process is not None
+                and self.process.poll() is None
+            ):
+                self.fatal_error = True
                 self.status.set_text(
                     "Opening is taking longer than expected. You can close this "
                     "window safely; your saved copies are kept."
                 )
+                self.present_window()
             return False
 
         def ready(self, address: str) -> bool:
@@ -796,6 +906,7 @@ def main() -> None:
                     "Sovereign could not enable its browser sandbox. "
                     "Your saved copies are kept. Close this window to stop."
                 )
+                self.present_window()
                 return False
             # Never persist the session ticket or relax TLS.
             context.connect("download-started", self.download)
@@ -833,12 +944,52 @@ def main() -> None:
             self.view.load_uri(address)
             return False
 
+        def send_native_reply(self, reply: dict[str, object]) -> None:
+            script = f"window.__sovereignNativeReply({json.dumps(reply)})"
+            if hasattr(self.view, "evaluate_javascript"):
+                self.view.evaluate_javascript(script, -1, None, None, None, None, None)
+            else:
+                self.view.run_javascript(script, None, None, None)
+
         def native_message(self, _manager, result) -> None:
             try:
                 raw = result.get_js_value().to_string()
             except AttributeError:
                 return
             uri = self.view.get_uri() or ""
+            folder_req = parse_folder_request(raw, uri=uri, base=self.base)
+            if isinstance(folder_req, dict):
+                self.send_native_reply(folder_req)
+                return
+            if isinstance(folder_req, tuple):
+                msg_id, action = folder_req
+                title, _, _ = FOLDER_ACTIONS[action]
+                dialog = Gtk.FileChooserDialog(
+                    title=title,
+                    transient_for=self.window,
+                    modal=True,
+                    action=Gtk.FileChooserAction.SELECT_FOLDER,
+                )
+                dialog.set_local_only(True)
+                dialog.add_buttons(
+                    "Cancel",
+                    Gtk.ResponseType.CANCEL,
+                    "Choose",
+                    Gtk.ResponseType.ACCEPT,
+                )
+
+                def on_folder_response(chooser, response_id) -> None:
+                    chosen_path: str | None = None
+                    if response_id == Gtk.ResponseType.ACCEPT:
+                        filename = chooser.get_filename()
+                        if filename is not None:
+                            chosen_path = resolve_folder_path(Path(filename), action)
+                    chooser.destroy()
+                    self.send_native_reply({"id": msg_id, "path": chosen_path})
+
+                dialog.connect("response", on_folder_response)
+                dialog.show()
+                return
             reply = handle_native_message(
                 raw,
                 uri=uri,
@@ -847,11 +998,7 @@ def main() -> None:
             )
             if reply is None:
                 return
-            script = f"window.__sovereignNativeReply({json.dumps(reply)})"
-            if hasattr(self.view, "evaluate_javascript"):
-                self.view.evaluate_javascript(script, -1, None, None, None, None, None)
-            else:
-                self.view.run_javascript(script, None, None, None)
+            self.send_native_reply(reply)
 
         def policy(self, view, decision, kind) -> bool:
             if kind in (
@@ -860,15 +1007,23 @@ def main() -> None:
             ):
                 action = decision.get_navigation_action()
                 address = action.get_request().get_uri()
-                if (
-                    permitted(self.base, address)
-                    and kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION
-                ):
-                    decision.use()
+                if permitted(self.base, address):
+                    if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+                        decision.use()
+                    else:
+                        decision.ignore()
+                        view.load_uri(address)
                 else:
                     decision.ignore()
-                    if action.is_user_gesture() and urlsplit(address).scheme == "https":
-                        Gio.AppInfo.launch_default_for_uri(address, None)
+                    try:
+                        scheme = urlsplit(address).scheme.lower()
+                    except ValueError:
+                        scheme = ""
+                    if action.is_user_gesture() and scheme == "https":
+                        try:
+                            Gio.AppInfo.launch_default_for_uri(address, None)
+                        except GLib.Error:
+                            pass
             elif kind == WebKit2.PolicyDecisionType.RESPONSE:
                 if not permitted(self.base, decision.get_response().get_uri()):
                     decision.ignore()
@@ -880,6 +1035,27 @@ def main() -> None:
                 decision.ignore()
             return True
 
+        def _finish_download(self, item, failed: bool = False) -> None:
+            entry = self.active_downloads.pop(id(item), None)
+            self.update_title()
+            if failed and entry is not None and not self.quitting:
+                notice = Gtk.MessageDialog(
+                    transient_for=self.window,
+                    modal=True,
+                    message_type=Gtk.MessageType.WARNING,
+                    buttons=Gtk.ButtonsType.OK,
+                    text="Could not finish saving the file",
+                )
+                notice.format_secondary_text(
+                    "Check free disk space and folder permissions, "
+                    "then try saving again."
+                )
+                notice.connect("response", lambda d, _r: d.destroy())
+                notice.show()
+            if self.quit_after_saves and not self.active_downloads:
+                self.quit_after_saves = False
+                self._begin_quit()
+
         def download(self, context, download) -> None:
             # Only exact authenticated local artifacts can reach a native Save.
             if not permitted(self.base, download.get_request().get_uri()):
@@ -890,26 +1066,58 @@ def main() -> None:
                 if not permitted(self.base, item.get_response().get_uri()):
                     item.cancel()
                     return True
+                is_handoff = suggested.endswith(".foxhandoff")
+                label = "sharing file" if is_handoff else "recovery kit"
                 dialog = Gtk.FileChooserDialog(
-                    title="Save recovery kit",
+                    title="Save sharing file" if is_handoff else "Save recovery kit",
                     transient_for=self.window,
+                    modal=True,
                     action=Gtk.FileChooserAction.SAVE,
                 )
+                dialog.set_local_only(True)
                 dialog.add_buttons(
                     "Cancel", Gtk.ResponseType.CANCEL, "Save", Gtk.ResponseType.ACCEPT
                 )
+                file_filter = Gtk.FileFilter()
+                if is_handoff:
+                    file_filter.set_name("Sovereign sharing handoff (*.foxhandoff)")
+                    file_filter.add_pattern("*.foxhandoff")
+                else:
+                    file_filter.set_name("Sovereign recovery kit (*.foxkit)")
+                    file_filter.add_pattern("*.foxkit")
+                dialog.add_filter(file_filter)
                 dialog.set_do_overwrite_confirmation(True)
                 dialog.set_current_name(
                     "Sovereign-sharing.foxhandoff"
-                    if suggested.endswith(".foxhandoff")
+                    if is_handoff
                     else "Sovereign-recovery.foxkit"
                 )
-                if dialog.run() == Gtk.ResponseType.ACCEPT:
-                    item.set_allow_overwrite(True)
-                    item.set_destination(Path(dialog.get_filename()).as_uri())
-                else:
-                    item.cancel()
-                dialog.destroy()
+
+                def on_save_response(chooser, response_id) -> None:
+                    filename = (
+                        chooser.get_filename()
+                        if response_id == Gtk.ResponseType.ACCEPT
+                        else None
+                    )
+                    chooser.destroy()
+                    if filename is not None:
+                        item.set_allow_overwrite(True)
+                        item.set_destination(Path(filename).as_uri())
+                        self.active_downloads[id(item)] = (item, label)
+                        self.update_title()
+                        item.connect(
+                            "finished",
+                            lambda d: self._finish_download(d, failed=False),
+                        )
+                        item.connect(
+                            "failed",
+                            lambda d, _err: self._finish_download(d, failed=True),
+                        )
+                    else:
+                        item.cancel()
+
+                dialog.connect("response", on_save_response)
+                dialog.show()
                 return True
 
             download.connect("decide-destination", destination)
@@ -918,7 +1126,7 @@ def main() -> None:
             running = self.process is not None and self.process.poll() is None
             if should_hide_on_close(
                 tray_active=self.tray.active,
-                quitting=self.quitting,
+                quitting=self.quitting or self.quit_after_saves,
                 running=running,
                 fatal_error=self.fatal_error,
             ):
@@ -926,16 +1134,73 @@ def main() -> None:
                 return True
             return self.quit()
 
+        def force_kill(self) -> bool:
+            if self.process is not None and self.process.poll() is None:
+                self.process.kill()
+            return False
+
+        def _begin_quit(self) -> None:
+            if self.quitting:
+                return
+            self.quitting = True
+            self.tray.close()
+            self.window.set_sensitive(False)
+            if self.process is not None and self.process.poll() is None:
+                if self.process.stdin is not None:
+                    try:
+                        self.process.stdin.close()
+                    except OSError:
+                        pass
+                self.process.terminate()
+                GLib.timeout_add_seconds(30, self.force_kill)
+            else:
+                self.application.release()
+                self.application.quit()
+
         def quit(self, *_args) -> bool:
-            if not self.quitting:
-                self.quitting = True
-                self.tray.close()
-                self.window.set_sensitive(False)
-                if self.process is not None and self.process.poll() is None:
-                    self.process.terminate()
-                else:
-                    self.application.release()
-                    self.application.quit()
+            if self.quitting:
+                return True
+            if self.active_downloads and not self._quit_prompt_open:
+                self._quit_prompt_open = True
+                self.present_window()
+                prompt = Gtk.MessageDialog(
+                    transient_for=self.window,
+                    modal=True,
+                    message_type=Gtk.MessageType.WARNING,
+                    buttons=Gtk.ButtonsType.NONE,
+                    text="A save is still finishing",
+                )
+                prompt.format_secondary_text(
+                    "Sovereign is still writing a recovery kit or sharing file. "
+                    "Quitting now will cancel it."
+                )
+                prompt.add_button("Wait for it", 1)
+                prompt.add_button("Quit now", 2)
+                prompt.add_button("Cancel", Gtk.ResponseType.CANCEL)
+
+                def on_quit_choice(dialog, response_id) -> None:
+                    self._quit_prompt_open = False
+                    dialog.destroy()
+                    if response_id == 1:
+                        self.quit_after_saves = True
+                        if not self.active_downloads:
+                            self.quit_after_saves = False
+                            self._begin_quit()
+                    elif response_id == 2:
+                        for item, _ in list(self.active_downloads.values()):
+                            item.cancel()
+                        self.active_downloads.clear()
+                        self.quit_after_saves = False
+                        self._begin_quit()
+                    else:
+                        self.quit_after_saves = False
+
+                prompt.connect("response", on_quit_choice)
+                prompt.show()
+                return True
+            if self._quit_prompt_open:
+                return True
+            self._begin_quit()
             return True
 
         def stopped(self) -> bool:
@@ -960,6 +1225,12 @@ def main() -> None:
         else Gio.ApplicationFlags.FLAGS_NONE
     )
     application = Gtk.Application(application_id="ai.foxlight.Sovereign", flags=flags)
+    try:
+        application.register(None)
+        if args.background and application.get_is_remote():
+            return
+    except GLib.Error:
+        pass
     state: dict[str, Window] = {}
 
     def on_activate(app: Gtk.Application) -> None:

@@ -444,3 +444,37 @@ def test_without_a_system_dialog_the_path_is_typed(monkeypatch):
 
     monkeypatch.setattr(desktop.sys, "platform", "win32")
     assert desktop._folder_picker("Choose") is None
+
+
+def test_reveal_directory_uses_startfile_on_windows(tmp_path, monkeypatch):
+    import foxlight_preservation_library.desktop as desktop
+
+    opened: list[str] = []
+    monkeypatch.setattr(desktop.sys, "platform", "win32")
+    monkeypatch.setattr(desktop.os, "startfile", opened.append, raising=False)
+    desktop._reveal_directory(tmp_path)
+    assert opened == [str(tmp_path)]
+
+
+async def test_desktop_reveal_turns_launcher_errors_into_core_refused(
+    tmp_path, monkeypatch
+):
+    import subprocess
+
+    import foxlight_preservation_library.desktop as desktop
+    from foxlight_preservation_library.client import CoreRefused
+
+    client = DesktopClient(tmp_path / "owner")
+    folder = tmp_path / "restored"
+    folder.mkdir()
+    monkeypatch.setattr(client.owner, "artifact_directory", lambda _job: folder)
+
+    def boom(_path):
+        raise subprocess.CalledProcessError(1, "xdg-open")
+
+    monkeypatch.setattr(desktop, "_reveal_directory", boom)
+    try:
+        with pytest.raises(CoreRefused, match="reveal_unavailable"):
+            await client.request("POST", "desktop-reveal", {"job_id": "abc"})
+    finally:
+        await client.close()
