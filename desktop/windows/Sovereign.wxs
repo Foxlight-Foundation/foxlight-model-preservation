@@ -31,6 +31,14 @@
     <Property Id="ARPNOMODIFY" Value="1" />
     <Property Id="ARPNOREPAIR" Value="1" />
 
+    <Property Id="PREVIOUS_START_AT_SIGN_IN" Secure="yes">
+      <RegistrySearch
+          Root="HKCU"
+          Key="Software\Microsoft\Windows\CurrentVersion\Run"
+          Name="Sovereign"
+          Type="raw" />
+    </Property>
+
     <!-- Windows 11 or later, 64-bit (storage decision 4). Windows Installer
          reports a compatibility build number (9600) on Windows 10 and 11, so
          the real one comes from the registry. -->
@@ -76,11 +84,26 @@
             Name="Sovereign"
             Action="removeOnUninstall" />
       </Component>
+      <!-- MajorUpgrade uninstalls the previous package before installing the
+           new one, so restore start-at-sign-in when it was enabled before an
+           upgrade while keeping true uninstalls clean. -->
+      <Component
+          Id="PreserveStartAtSignIn"
+          Condition="WIX_UPGRADE_DETECTED AND PREVIOUS_START_AT_SIGN_IN">
+        <RegistryValue
+            Root="HKCU"
+            Key="Software\Microsoft\Windows\CurrentVersion\Run"
+            Name="Sovereign"
+            Type="string"
+            Value='"[INSTALLFOLDER]Sovereign.exe" --background'
+            KeyPath="yes" />
+      </Component>
     </StandardDirectory>
 
     <Feature Id="Sovereign">
       <ComponentGroupRef Id="Application" />
       <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="PreserveStartAtSignIn" />
     </Feature>
   </Package>
 </Wix>

@@ -1134,7 +1134,7 @@ fn read_start_at_sign_in() -> bool {
     }
 }
 
-fn set_start_at_sign_in(enabled: bool) -> Result<bool, &'static str> {
+fn set_start_at_sign_in(enabled: bool) -> std::result::Result<bool, &'static str> {
     let exe = std::env::current_exe().map_err(|_| "Could not locate Sovereign.exe.")?;
     unsafe {
         let mut key = HKEY::default();
