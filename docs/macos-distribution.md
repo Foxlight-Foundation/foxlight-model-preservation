@@ -17,12 +17,11 @@ rebuilding or signing them. Developer ID signing, Apple notarization and an
 installed-app journey remain separate checks. A locally passing Gatekeeper
 check does not establish clean-host acceptance, model compatibility or anonymity.
 
-The build25 recipe pairs the authenticated public core 0.40.0 / Library 0.36.0
+Build 25 pairs the authenticated public core 0.40.0 / Library 0.36.0
 cohort with optional **Start Sovereign when I sign in** (macOS Login Items),
 explicit **Settings → Updates** checking, external link opening, overwrite-safe
 kit saves with active-download quit prompts, native **Add from folder** picking,
-and desktop/backend/UI stability polish; signing and notarization remain
-separate gates. Build 24 paired the authenticated public core 0.39.0 / Library 0.35.0 cohort
+and desktop/backend/UI stability polish. Build 24 paired the authenticated public core 0.39.0 / Library 0.35.0 cohort
 with the macOS menu bar status item (closing the window keeps sharing running
 quietly until **Quit Sovereign**), Pirate Face sharing on by default inside
 desktop sharing consent with partial-repository sharing, streamlined 1-screen
@@ -69,8 +68,8 @@ sharing and recipient recovery instructions. The shared
 preservation foundation includes complete companions, verified backup folders,
 explicit finite sharing, independent source following and offline search. The
 Horizon interface explains model inputs/outputs, purpose, file variants and trust
-without requiring Skulk. The [build24 publication record](../desktop/macos/releases/0.1.0-build24.json)
-binds final signed/stapled containers to the exact accepted app. Build 23 and all
+without requiring Skulk. The [build25 publication record](../desktop/macos/releases/0.1.0-build25.json)
+binds final signed/stapled containers to the exact accepted app. Build 24 and all
 older records/releases remain unchanged for historical verification. Publication
 still requires the separate workflow below; a reviewed record is not publication.
 
@@ -84,7 +83,7 @@ been published. Download the DMG or ZIP and the neighboring `SHA256SUMS`,
 download against its checksum, then authenticate it with GitHub CLI:
 
 ```sh
-PUBLISHER_TAG=sovereign-macos-publisher-v0.1.0-build24
+PUBLISHER_TAG=sovereign-macos-publisher-v0.1.0-build25
 FILE=Sovereign-0.1.0-macos-arm64.dmg
 shasum -a 256 "$FILE"  # compare the corresponding line in SHA256SUMS
 gh attestation verify "$FILE" \
@@ -103,7 +102,7 @@ asserts **verification of existing files**, not native build provenance. It
 records the exact host, performed checks and qualification limits; inspect those
 claims along with the [software trust limits](releases.md#what-a-pass-establishes).
 Retain the bundle and trusted roots for [offline verification](releases.md#keep-offline-evidence).
-The release uses `sovereign-macos-v0.1.0-build24` at the exact binary recipe
+The release uses `sovereign-macos-v0.1.0-build25` at the exact binary recipe
 revision. Its separate immutable publisher tag identifies the reviewed verification
 workflow. Neither tag asserts a native rebuild in the public workflow.
 
@@ -116,11 +115,11 @@ button keeps the journey available later. Existing saved copies reopen in Librar
 A retained kit can be restored without Skulk or the original registry. A new capture
 key still requires explicit trust acceptance; software signing grants no model authority.
 
-The build24 manifest pins both final containers, Developer ID team `ZP9J3449GF`
+The build25 manifest pins both final containers, Developer ID team `ZP9J3449GF`
 and certificate fingerprint `A148825F0E5B1F0F29C7A314129AB6D090EF9FF5`.
-The exact accepted build 24 app was stapled, Gatekeeper-validated and checked on
-the operator Mac (macOS 26.7.3) through its own bundled runtime (core 0.39.0,
-Library 0.35.0, libtorrent 2.0.14). The installed-app **Help keep models
+The exact accepted build 25 app was stapled, Gatekeeper-validated and checked on
+the operator Mac (macOS 26.7.3) through its own bundled runtime (core 0.40.0,
+Library 0.36.0, libtorrent 2.0.14). The installed-app **Help keep models
 available** sharing lifecycle check was last run on build 23 on macOS 26.7.3;
 public DHT and Nostr announcement, cloud bucket mirrors, receiving through
 discovered mirrors and reachability from other networks are covered by the core

@@ -6,6 +6,10 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Install docs point at the public 0.40.0 cohort: core 0.40.0, Library 0.36.0,
+  Mac build 25, Windows build 3, Linux revision 20 (guided setup 0.1.18,
+  graphical setup 0.1.20) and `sovereign-mirror:0.40.0`.
+
 - Guided Linux setup 0.1.18 and graphical setup 0.1.20 install revision 20
   (core 0.40.0 / Library 0.36.0), now served by the signed apt channel; package
   pins amd64 `7078d1ec…` and arm64 `793073c4…`, documented bootstrap hash
