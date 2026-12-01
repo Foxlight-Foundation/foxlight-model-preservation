@@ -548,12 +548,12 @@ class CommunityMirror:
             and review.consent_expires == selected.consent_expires
         )
 
-    def announcing(self) -> tuple[bool, bool]:
+    def announcing(self, policy: CommunityPolicy | None = None) -> tuple[bool, bool]:
         """The DHT and Nostr choices in force: both off until reviewed."""
-        policy = self.policy()
-        if not self.announce_reviewed(policy):
+        current = self.policy() if policy is None else policy
+        if not self.announce_reviewed(current):
             return False, False
-        return policy.announce_dht, policy.publish_nostr
+        return current.announce_dht, current.publish_nostr
 
     def configure(self, body: dict[str, JsonValue]) -> CommunityPolicy:
         """Apply a bounded change to the standing choice.
@@ -1632,7 +1632,9 @@ class CommunityMirror:
                 seeds = node.lookup(seconds=20, control=control)
         else:
             self._close_rendezvous()
-        relays = current.nostr_relays if self.announcing()[1] else ()
+        control.checkpoint()
+        current = self.policy()
+        relays = current.nostr_relays if self.announcing(current)[1] else ()
         if relays:
             # Cards found on relays are verified like any other; relays only
             # see this mirror's address, which its card publishes anyway.
@@ -1644,6 +1646,9 @@ class CommunityMirror:
         self.directory.crawl(seeds, policy, control=control)
         self.directory.spot_check(self.held(), policy, control=control)
         self.sync_bucket(control)
+        control.checkpoint()
+        current = self.policy()
+        relays = current.nostr_relays if self.announcing(current)[1] else ()
         card = self.announce()
         if card is not None and relays:
             publish_card(card, self._nostr_key(), relays, relay_policy, control=control)
