@@ -76,15 +76,12 @@ class DesktopClient(CoreClient):
                 output = await asyncio.to_thread(
                     self.owner.artifact_directory, str(body["job_id"])
                 )
-                await asyncio.to_thread(
-                    subprocess.run,
-                    [
-                        "/usr/bin/open" if sys.platform == "darwin" else "xdg-open",
-                        str(output),
-                    ],
-                    check=True,
-                    timeout=10,
-                )
+                if not output.is_dir():
+                    raise CoreRefused("reveal_unavailable")
+                try:
+                    await asyncio.to_thread(_reveal_directory, output)
+                except (OSError, subprocess.SubprocessError) as error:
+                    raise CoreRefused("reveal_unavailable") from error
                 return {"opened": True}
             if method == "POST" and path.startswith("desktop-"):
                 return await asyncio.to_thread(self.owner.control, path[8:], body or {})
@@ -290,12 +287,16 @@ class DesktopClient(CoreClient):
                     return {"path": None}
                 if process.returncode != 0 or not output.strip() or len(output) > 4096:
                     raise CoreRefused("folder_picker_unavailable")
-                return {
-                    "path": str(
-                        Path(output.decode().removesuffix("\n"))
-                        / ("Sovereign Library" if library else "Sovereign Backups")
-                    )
-                }
+                chosen = Path(output.decode().removesuffix("\n"))
+                subfolder = "Sovereign Library" if library else "Sovereign Backups"
+                marker = (
+                    ".sovereign-library.json" if library else ".sovereign-backup.json"
+                )
+                if chosen.name == subfolder or (chosen / marker).is_file():
+                    resolved = chosen
+                else:
+                    resolved = chosen / subfolder
+                return {"path": str(resolved)}
             except TimeoutError as error:
                 raise CoreRefused("folder_picker_timed_out") from error
             finally:
@@ -317,6 +318,18 @@ class DesktopClient(CoreClient):
 
 
 OSASCRIPT = Path("/usr/bin/osascript")
+
+
+def _reveal_directory(directory: Path) -> None:
+    """Open an existing local folder in the platform's file manager."""
+    if sys.platform == "win32":
+        os.startfile(str(directory))  # noqa: S606 - validated local directory
+        return
+    subprocess.run(  # noqa: S603 - fixed platform launcher and validated directory
+        ["/usr/bin/open" if sys.platform == "darwin" else "xdg-open", str(directory)],
+        check=True,
+        timeout=10,
+    )
 
 
 def _folder_picker(title: str) -> list[str] | None:

@@ -266,3 +266,55 @@ def test_native_bridge_disables_autostart_for_isolated_data_directory(
     )
     assert refused and "error" in refused
     assert not shell.autostart_path(env).exists()
+
+
+def test_folder_picker_request_validation_and_deduplication(tmp_path: Path) -> None:
+    import json
+
+    req = shell.parse_folder_request(
+        json.dumps({"id": 20, "name": "chooseLibraryFolder", "body": {}}),
+        uri=BASE,
+        base=BASE,
+    )
+    assert req == (20, "chooseLibraryFolder")
+    adopt_req = shell.parse_folder_request(
+        json.dumps({"id": 21, "name": "chooseAdoptFolder", "body": {}}),
+        uri=BASE,
+        base=BASE,
+    )
+    assert adopt_req == (21, "chooseAdoptFolder")
+    refused = shell.parse_folder_request(
+        json.dumps({"id": 22, "name": "chooseBackupFolder", "body": {}}),
+        uri="https://example.invalid/",
+        base=BASE,
+    )
+    assert isinstance(refused, dict) and "error" in refused
+
+    # Fresh directory appends dedicated Sovereign subfolder; Adopt keeps raw path.
+    assert shell.resolve_folder_path(tmp_path, "chooseLibraryFolder") == str(
+        tmp_path / "Sovereign Library"
+    )
+    assert shell.resolve_folder_path(tmp_path, "chooseBackupFolder") == str(
+        tmp_path / "Sovereign Backups"
+    )
+    assert shell.resolve_folder_path(tmp_path, "chooseAdoptFolder") == str(tmp_path)
+
+    # Re-attaching an existing Library or Backup folder never doubles the suffix.
+    named_lib = tmp_path / "Sovereign Library"
+    assert shell.resolve_folder_path(named_lib, "chooseLibraryFolder") == str(named_lib)
+    marked_lib = tmp_path / "custom-lib"
+    marked_lib.mkdir()
+    (marked_lib / ".sovereign-library.json").write_text("{}", encoding="utf-8")
+    assert shell.resolve_folder_path(marked_lib, "chooseLibraryFolder") == str(
+        marked_lib
+    )
+
+
+def test_owner_environment_preserves_desktop_dialog_vars(monkeypatch) -> None:
+    monkeypatch.setenv("XAUTHORITY", "/run/user/1000/xauth")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME")
+    monkeypatch.setenv("PYTHONPATH", "/evil")
+    env = shell.owner_environment()
+    assert env["XAUTHORITY"] == "/run/user/1000/xauth"
+    assert env["XDG_CURRENT_DESKTOP"] == "GNOME"
+    assert "PYTHONPATH" not in env
