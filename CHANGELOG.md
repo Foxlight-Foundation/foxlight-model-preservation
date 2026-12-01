@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Desktop shell tray parity across Windows, Linux, and macOS:
+  - Windows (`desktop/windows/shell`) adds a native system tray icon (`Shell_NotifyIconW`) with **Open Sovereign**, **Closing the window keeps sharing running**, and **Quit Sovereign**, hides to the tray on window close (with safe quit fallback if no tray exists), recovers the icon on Explorer restarts, restores hidden windows on relaunch, and stops cleanly on Windows sign-out (`WM_ENDSESSION`).
+  - Linux (`desktop/linux/sovereign-linux.py`) adds a dependency-free `StatusNotifierItem` + `com.canonical.dbusmenu` tray icon over `Gio.DBus` with single-instance `Gtk.Application` reactivation and safe quit fallback when no tray host is registered.
+  - macOS (`desktop/macos/Sources/Sovereign/main.swift`) intercepts window close to hide rather than destroy the live SwiftUI `WKWebView` window so **Open Sovereign** in the menu bar and the Dock icon always reopen cleanly without reloading, and surfaces the window if the bundled runtime stops unexpectedly.
+
 - Install docs point at the public 0.39.0 cohort: core 0.39.0, Library 0.35.0,
   Mac build 24, Windows build 2, Linux revision 19 (guided setup 0.1.17,
   graphical setup 0.1.19) and `sovereign-mirror:0.39.0`.
