@@ -36,6 +36,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: PCWSTR = w!("Foxlight.Sovereign.Window");
+const ISOLATED_CLASS: PCWSTR = w!("Foxlight.Sovereign.IsolatedWindow");
 const WM_LIBRARY_READY: u32 = WM_APP + 1;
 const WM_LIBRARY_EXITED: u32 = WM_APP + 2;
 /// A dialog the page asked for, shown from the window's own message loop.
@@ -296,7 +297,7 @@ fn run(arguments: &[String]) -> windows::core::Result<()> {
     }
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     TASKBAR_CREATED.store(taskbar_created, Ordering::Relaxed);
-    let window = create_window()?;
+    let window = create_window(isolated)?;
     let tray_installed = install_tray_icon(window);
     let allow_autostart = !has_data_directory_flag(arguments);
     let font = message_font();
@@ -512,7 +513,8 @@ fn permitted(base: &str, uri: &str) -> bool {
     path_part == base || path_part == base.trim_end_matches('/') || path_part.starts_with(base)
 }
 
-fn create_window() -> windows::core::Result<HWND> {
+fn create_window(isolated: bool) -> windows::core::Result<HWND> {
+    let class_name = if isolated { ISOLATED_CLASS } else { CLASS };
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {
@@ -522,7 +524,7 @@ fn create_window() -> windows::core::Result<HWND> {
             hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             hbrBackground: GetSysColorBrush(COLOR_WINDOW),
-            lpszClassName: CLASS,
+            lpszClassName: class_name,
             ..Default::default()
         };
         if RegisterClassW(&class) == 0 {
@@ -530,7 +532,7 @@ fn create_window() -> windows::core::Result<HWND> {
         }
         let window = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
-            CLASS,
+            class_name,
             w!("Sovereign"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
