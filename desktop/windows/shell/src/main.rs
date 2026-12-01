@@ -107,6 +107,7 @@ struct App {
     message: Option<&'static str>,
     quitting: bool,
     tray_installed: bool,
+    allow_autostart: bool,
     font: HFONT,
     /// Saves the person chose a place for that WebView2 has not finished.
     saves: Vec<Save>,
@@ -271,6 +272,7 @@ fn run(arguments: &[String]) -> windows::core::Result<()> {
     TASKBAR_CREATED.store(taskbar_created, Ordering::Relaxed);
     let window = create_window()?;
     let tray_installed = install_tray_icon(window);
+    let allow_autostart = !has_data_directory_flag(arguments);
     let font = message_font();
     APP.with(|cell| {
         *cell.borrow_mut() = Some(App {
@@ -283,6 +285,7 @@ fn run(arguments: &[String]) -> windows::core::Result<()> {
             message: Some(OPENING),
             quitting: false,
             tray_installed,
+            allow_autostart,
             font,
             saves: Vec::new(),
             quit_after_saves: false,
@@ -660,10 +663,11 @@ fn watch_messages(webview: &ICoreWebView2, window: HWND) -> windows::core::Resul
         let body = message.get("body").and_then(serde_json::Value::as_object);
         let allowed = current_base().is_some_and(|base| permitted(&base, &source));
         if name == "startAtSignIn" {
+            let allow_autostart = with_app(|app| app.allow_autostart).unwrap_or(false);
             let reply = if !allowed {
                 serde_json::json!({ "id": id, "error": "Native actions are available only from Sovereign." })
             } else {
-                handle_start_at_sign_in(id, body)
+                handle_start_at_sign_in(id, body, allow_autostart)
             };
             unsafe { sender.PostWebMessageAsJson(&HSTRING::from(reply.to_string()))? };
             return Ok(());
@@ -1077,6 +1081,14 @@ fn has_background_flag(arguments: &[String]) -> bool {
     arguments.iter().any(|arg| arg == "--background")
 }
 
+fn has_data_directory_flag(arguments: &[String]) -> bool {
+    arguments
+        .iter()
+        .position(|arg| arg == "--data-directory")
+        .and_then(|index| arguments.get(index + 1))
+        .is_some_and(|path| Path::new(path).is_absolute())
+}
+
 fn format_autostart_command(exe: &Path) -> String {
     format!("\"{}\" --background", exe.display())
 }
@@ -1183,10 +1195,23 @@ fn set_start_at_sign_in(enabled: bool) -> std::result::Result<bool, &'static str
 fn handle_start_at_sign_in(
     id: u64,
     body: Option<&serde_json::Map<String, serde_json::Value>>,
+    allow_autostart: bool,
 ) -> serde_json::Value {
     let Some(body) = body else {
         return serde_json::json!({ "id": id, "error": "Invalid start-at-sign-in request." });
     };
+    if !allow_autostart {
+        if body.is_empty() {
+            return serde_json::json!({
+                "id": id,
+                "result": { "supported": false, "enabled": false, "requiresApproval": false }
+            });
+        }
+        return serde_json::json!({
+            "id": id,
+            "error": "Start at sign-in is only available for your default Library."
+        });
+    }
     if body.is_empty() {
         return serde_json::json!({
             "id": id,
@@ -1716,5 +1741,24 @@ mod tests {
             "--background".to_owned()
         ]));
         assert!(!has_background_flag(&["Sovereign.exe".to_owned()]));
+        assert!(has_data_directory_flag(&[
+            "Sovereign.exe".to_owned(),
+            "--data-directory".to_owned(),
+            r"C:\Isolated\Library".to_owned()
+        ]));
+        assert!(!has_data_directory_flag(&["Sovereign.exe".to_owned()]));
+        let empty = serde_json::Map::new();
+        assert_eq!(
+            handle_start_at_sign_in(7, Some(&empty), false),
+            serde_json::json!({
+                "id": 7,
+                "result": { "supported": false, "enabled": false, "requiresApproval": false }
+            })
+        );
+        let mut enable = serde_json::Map::new();
+        enable.insert("enabled".to_owned(), serde_json::Value::Bool(true));
+        assert!(handle_start_at_sign_in(8, Some(&enable), false)
+            .get("error")
+            .is_some());
     }
 }

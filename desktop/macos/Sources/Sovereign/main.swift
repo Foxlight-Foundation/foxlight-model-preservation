@@ -252,7 +252,16 @@ struct LibraryWebView: NSViewRepresentable {
                 replyHandler(result == .OK ? panel.url?.appendingPathComponent(library ? "Sovereign Library" : "Sovereign Backups").path : nil, nil)
             }
         }
+        private func hasDataDirectoryFlag() -> Bool {
+            if let index = CommandLine.arguments.firstIndex(of: "--data-directory"), index + 1 < CommandLine.arguments.count {
+                return CommandLine.arguments[index + 1].hasPrefix("/")
+            }
+            return false
+        }
         private func startAtSignInState() -> [String: Any] {
+            if hasDataDirectoryFlag() {
+                return ["supported": false, "enabled": false, "requiresApproval": false]
+            }
             switch SMAppService.mainApp.status {
             case .enabled:
                 return ["supported": true, "enabled": true, "requiresApproval": false]
@@ -266,6 +275,9 @@ struct LibraryWebView: NSViewRepresentable {
             if body.isEmpty {
                 replyHandler(startAtSignInState(), nil)
                 return
+            }
+            if hasDataDirectoryFlag() {
+                replyHandler(nil, "Start at sign-in is only available for your default Library."); return
             }
             guard body.count == 1, let enabled = body["enabled"] as? Bool else {
                 replyHandler(nil, "Invalid start-at-sign-in request."); return

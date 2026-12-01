@@ -86,7 +86,7 @@
       <Custom
           Action="RemoveStartAtSignIn"
           Before="RemoveFiles"
-          Condition="Installed AND NOT UPGRADINGPRODUCTCODE" />
+          Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
     </InstallExecuteSequence>
 
     <Feature Id="Sovereign">
