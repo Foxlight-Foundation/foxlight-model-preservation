@@ -17,7 +17,12 @@ rebuilding or signing them. Developer ID signing, Apple notarization and an
 installed-app journey remain separate checks. A locally passing Gatekeeper
 check does not establish clean-host acceptance, model compatibility or anonymity.
 
-The build24 recipe pairs the authenticated public core 0.39.0 / Library 0.35.0 cohort
+The build25 recipe pairs the authenticated public core 0.40.0 / Library 0.36.0
+cohort with optional **Start Sovereign when I sign in** (macOS Login Items),
+explicit **Settings → Updates** checking, external link opening, overwrite-safe
+kit saves with active-download quit prompts, native **Add from folder** picking,
+and desktop/backend/UI stability polish; signing and notarization remain
+separate gates. Build 24 paired the authenticated public core 0.39.0 / Library 0.35.0 cohort
 with the macOS menu bar status item (closing the window keeps sharing running
 quietly until **Quit Sovereign**), Pirate Face sharing on by default inside
 desktop sharing consent with partial-repository sharing, streamlined 1-screen
