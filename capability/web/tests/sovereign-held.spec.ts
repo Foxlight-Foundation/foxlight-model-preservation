@@ -85,6 +85,7 @@ test('copies kept by computers sharing over BitTorrent say so, and need swarm do
   await page.route('**/api/desktop-held-refresh',r=>r.fulfill({json:{mirrors:1,listings:2}}));
   await page.route('**/api/desktop-held-search',r=>r.fulfill({json:{source:'mirrors',results:[both,homeOnly]}}));
   let swarm=false;
+  await page.route('**/api/desktop-pirate-face-swarm',r=>r.fulfill({json:{}}));
   await page.route('**/api/desktop-plan',r=>swarm?r.fulfill({json:{plan_id:'p'.repeat(64),kind:'receive',origin:'mirror',name:homeOnly.name,size_bytes:5_000_000,file_count:3,details:{license:'apache-2.0',origin_check:'unconfirmed',mirrors:[],computers:2},members:['gone-org/rare-model'],required_free_bytes:1,free_bytes:10**12,expires_at:2000000000}}):r.fulfill({status:409,json:{error:'held_copy_needs_swarm'}}));
   await page.goto('/');
   await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('model');

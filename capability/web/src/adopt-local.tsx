@@ -1,23 +1,44 @@
 import {useState} from 'react';
-import {api,bytes} from './client';
-import {Callout,Details,Row,Sheet,Step} from './ui';
+import {api,bytes,errorText} from './client';
+import {Callout,Details,Icon,Row,Sheet,Step} from './ui';
 
+let noAdoptFolderDialog=false;
+interface AdoptBridge {postMessage:(body:Record<string,never>)=>Promise<string|null>}
 interface LocalFile {path:string;size_bytes:number;weight:boolean}
 interface AdoptReview {path:string;name:string;detected_repository:string|null;detected_revision:string|null;format:string;licence:string|null;files:LocalFile[];default_files:string[];total_bytes:number}
 
-const adoptError=(code:string)=>({
+const adoptError=(code:string,explainError?:(code:string)=>string)=>({
   adopt_folder_invalid:'Enter the full path to a folder on this computer.',
   adopt_folder_unavailable:'That folder could not be opened. Check the path and try again.',
   adopt_folder_empty:'That folder has no regular model files to add.',
   adopt_too_many_files:'That folder has more than 1,000 files. Choose a single model folder instead.',
   adopt_file_missing:'One of the selected files disappeared before adding started. Inspect the folder again.',
-} as Record<string,string>)[code]??code;
+  folder_picker_busy:'A folder chooser is already open. Complete or cancel it before opening another.',
+  folder_picker_timed_out:'Folder selection timed out after ten minutes. Choose the folder again when you are ready.',
+} as Record<string,string>)[code]??(explainError?explainError(code):errorText(code));
 
 /** Add an existing model folder (GGUF, LM Studio, llama.cpp, Hugging Face cache) without re-downloading. */
-export function AdoptLocalSheet({busy,onClose,onPlan}:{busy:boolean;onClose:()=>void;onPlan:(body:Record<string,unknown>)=>Promise<void>}) {
+export function AdoptLocalSheet({busy,explainError,onClose,onPlan}:{busy:boolean;explainError?:(code:string)=>string;onClose:()=>void;onPlan:(body:Record<string,unknown>)=>Promise<boolean>}) {
   const [folder,setFolder]=useState(''),[review,setReview]=useState<AdoptReview|null>(null),[selected,setSelected]=useState<Set<string>>(new Set());
   const [name,setName]=useState(''),[repo,setRepo]=useState(''),[licence,setLicence]=useState('');
+  const [pickerMissing,setPickerMissing]=useState(noAdoptFolderDialog);
   const [working,setWorking]=useState(false),[error,setError]=useState('');
+
+  async function choose(){
+    setWorking(true);setError('');
+    try{
+      const bridge=(window as unknown as {webkit?:{messageHandlers?:{chooseAdoptFolder?:AdoptBridge}}}).webkit?.messageHandlers?.chooseAdoptFolder;
+      const result=bridge?await bridge.postMessage({}):(await api<{path:string|null}>('desktop-adopt-folder-choose',{})).path;
+      if(result){setFolder(result);setReview(null);setError('');}
+    }catch(err){
+      if(err instanceof Error&&err.message==='folder_picker_unavailable'){
+        noAdoptFolderDialog=true;setPickerMissing(true);
+        setTimeout(()=>document.querySelector<HTMLInputElement>('#adopt-folder-path')?.focus(),0);
+        return;
+      }
+      setError(err instanceof Error?err.message:'adopt_folder_unavailable');
+    }finally{setWorking(false);}
+  }
 
   async function inspect(){
     setWorking(true);setError('');
@@ -35,7 +56,7 @@ export function AdoptLocalSheet({busy,onClose,onPlan}:{busy:boolean;onClose:()=>
     if(!review||selected.size===0)return;
     setWorking(true);setError('');
     try{
-      await onPlan({
+      const ok=await onPlan({
         kind:'receive',
         origin:'local',
         path:review.path,
@@ -46,16 +67,17 @@ export function AdoptLocalSheet({busy,onClose,onPlan}:{busy:boolean;onClose:()=>
         ...(licence.trim()?{licence:licence.trim()}:{}),
         format:review.format,
       });
-      onClose();
+      if(ok)onClose();
     }catch(err){setError(err instanceof Error?err.message:'host_unavailable');}
     finally{setWorking(false);}
   }
 
   return <Sheet kicker="No re-download needed" title="Add models you already have" back="Close local folder import" onClose={onClose} footer={review?<button className="sk-btn sk-solid" disabled={busy||working||selected.size===0||!name.trim()} onClick={()=>void continueToPlan()}>{working?'Preparing…':`Review before adding · ${bytes(total)}`}</button>:<button className="sk-btn sk-solid" disabled={busy||working||!folder.trim()} onClick={()=>void inspect()}>{working?'Reading folder…':'Inspect folder'}</button>}>
-    {error&&<Callout tone="bad" role="alert">{adoptError(error)}</Callout>}
+    {error&&<Callout tone="bad" role="alert">{adoptError(error,explainError)}</Callout>}
     <Step n={1} title="Choose a model folder on this computer">
       <p>Point Sovereign at a folder you already downloaded — for example a GGUF folder, an LM Studio or llama.cpp model directory, or a Hugging Face cache snapshot (<code>~/.cache/huggingface/hub/models--…/snapshots/…</code>). Your original files are never modified or deleted.</p>
-      <label className="sk-field">Folder path<input className="sk-input" value={folder} onChange={event=>{setFolder(event.target.value);setReview(null);setError('');}} placeholder="/path/to/model-folder" autoComplete="off" spellCheck={false}/></label>
+      {!pickerMissing&&<div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy||working} onClick={()=>void choose()}><Icon name="folder"/>Choose folder</button></div>}
+      <label className="sk-field">Folder path<input id="adopt-folder-path" className="sk-input" value={folder} onChange={event=>{setFolder(event.target.value);setReview(null);setError('');}} placeholder="/path/to/model-folder" autoComplete="off" spellCheck={false}/></label>
     </Step>
     {review&&<Step n={2} title="Confirm model details">
       <Row k="Detected format">{review.format.toUpperCase()}</Row>

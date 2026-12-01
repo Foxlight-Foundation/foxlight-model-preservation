@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {bytes} from './client';
+import {Progress} from './ui';
 
 export const minutes=(seconds:number)=>seconds<90?'about a minute left':seconds<3600?`about ${Math.round(seconds/60)} min left`:`about ${(seconds/3600).toFixed(1)} h left`;
 const WINDOW=60_000;
@@ -44,7 +45,7 @@ export function DownloadProgress({received,reused=0,kept,total}:{received:number
   const percent=Math.floor(shown/total*100);
   const left=rate?minutes((total-shown)/rate):null;
   return <div className="sk-download-progress">
-    <progress max={total} value={shown} aria-label="Download progress"/>
+    <Progress max={total} value={shown} label="Download progress"/>
     <p className="sk-meta">{bytes(shown)} of {bytes(total)} · {percent}%{left&&` · ${left}`}{rate&&` · ${bytes(rate)}/s`}</p>
   </div>;
 }

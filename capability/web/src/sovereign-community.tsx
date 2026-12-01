@@ -2,7 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {api,bytes,errorText} from './client';
 import {CloudStorage,type BucketProvider,type BucketSummary} from './sovereign-bucket';
-import {Callout,Consent,Details,Pill,Row,Sheet,Step,type Tone} from './ui';
+import {Callout,Consent,CopyButton,Details,Pill,Row,Sheet,Step,type Tone} from './ui';
 import type {KeepAsk} from './keep-available-ask';
 import {Announce,LicenceFamilies,LicenceList,ShareChoice,UploadLimits,describeLicences,limitsValid,listed,type LicenceDefinition} from './community-parts';
 
@@ -44,7 +44,7 @@ function checkResult(result:AddressCheck,port:number):[string,'ok'|'warn'|'bad']
   private_address:[`${at} leads to a private network address, so people outside your network can’t use it. The check only follows public routes, as anyone else would.`,'warn'],
   too_slow:[`${at} answered too slowly, so the check stopped. People downloading from it would likely find it slow too.`,'warn'],
   unreachable:[`This computer couldn’t reach ${at}. Many routers can’t loop back to their own public address, so this doesn’t prove other people can’t reach it either.`,'bad'],
- } as Record<CheckOutcome,[string,'ok'|'warn'|'bad']>)[result.outcome];
+ } as Partial<Record<CheckOutcome,[string,'ok'|'warn'|'bad']>>)[result.outcome]??['Could not verify this address.','warn'];
 }
 
 /** One switch that turns this computer into a long-lived mirror of its backups. */
@@ -116,16 +116,17 @@ export function HelpKeepAvailable({version,ask,onAsked,onDialogChange}:{version:
   </Step>;
  const asked=reachability.router?.asked??false;
  const routerNote=policy.public_url?'':asked?(reachability.router?.error?` Your router didn’t agree to open port ${reachability.port} (${reachability.router.error}).`:` Asking your router to open port ${reachability.port}…`):policy.open_router_port===false?' You chose not to let Sovereign ask your router to open a port.':` Sovereign can ask your router to open port ${reachability.port} so people outside can download: choose it in Change what’s shared.`;
+ const mirrorAddr=reachability.mirror_url&&<><code>{reachability.mirror_url}</code> <CopyButton value={reachability.mirror_url} label="mirror address"/></>;
  const reach=reachability.status==='router_opened'
-  ?<Callout tone="ok">Your router opened port {reachability.router?.external_port} for this computer. People anywhere can download from <code>{reachability.mirror_url}</code>.</Callout>
+  ?<Callout tone="ok">Your router opened port {reachability.router?.external_port} for this computer. People anywhere can download from {mirrorAddr}.</Callout>
   :reachability.status==='carrier_nat'
   ?<Callout tone="warn">Your router opened a port, but your internet provider shares one public address among many customers, so people outside still can’t reach this computer directly. People on your network can, and cloud storage below lets people anywhere download.</Callout>
   :reachability.status==='public_address'
-  ?<Callout tone="ok">This computer has a public address. People can download from <code>{reachability.mirror_url}</code> if your firewall allows connections on port {reachability.port}.</Callout>
+  ?<Callout tone="ok">This computer has a public address. People can download from {mirrorAddr} if your firewall allows connections on port {reachability.port}.</Callout>
   :reachability.status==='private_network'&&policy.public_url
-  ?<Callout tone="info">This computer is behind a router. People outside your network can reach it only through the public address below, if your router or proxy forwards it here. People on your network can use <code>{reachability.mirror_url}</code>.</Callout>
+  ?<Callout tone="info">This computer is behind a router. People outside your network can reach it only through the public address below, if your router or proxy forwards it here. People on your network can use {mirrorAddr}.</Callout>
   :reachability.status==='private_network'
-  ?<Callout tone="warn">This computer is behind a router, so people outside your network can’t reach it directly yet.{routerNote} People on your network can use <code>{reachability.mirror_url}</code>. Cloud storage below lets people anywhere download.</Callout>
+  ?<Callout tone="warn">This computer is behind a router, so people outside your network can’t reach it directly yet.{routerNote} People on your network can use {mirrorAddr}. Cloud storage below lets people anywhere download.</Callout>
   :<Callout tone="warn">This computer isn’t connected to a network right now. Sharing resumes when it is.</Callout>;
  return <section className="sk-card sk-community" aria-label="Help keep models available">
   <div className="sk-page-head"><div><h2>Help keep models available</h2><p>Let this computer serve verified copies of your backups to anyone who needs them. Every copy is checked byte for byte by whoever downloads it, so nobody has to trust this computer.</p></div>
@@ -138,7 +139,7 @@ export function HelpKeepAvailable({version,ask,onAsked,onDialogChange}:{version:
    {state.last_error&&state.last_error!=='community_nothing_to_share'&&<Callout tone="bad">{communityError(state.last_error)}</Callout>}
    {state.last_error==='community_nothing_to_share'&&<Callout>{communityError(state.last_error)}</Callout>}
    {policy.public_url&&<>
-    <Row k="Public address"><code>{policy.public_url}</code></Row>
+    <Row k="Public address"><span className="sk-actions"><code>{policy.public_url}</code><CopyButton value={policy.public_url} label="public address"/></span></Row>
     {/^http:/i.test(policy.public_url)&&<Callout tone="warn">This address uses plain http://, so downloads aren’t encrypted and anyone along the way can see which models are fetched. https:// is better if you can set it up.</Callout>}
     <div className="sk-actions"><button className="sk-btn sk-outline" disabled={checking} onClick={()=>void checkAddress()}>{checking?'Checking…':'Check address'}</button></div>
     {check&&(()=>{const [text,tone]=checkResult(check,policy.port);return <Callout tone={tone} role="status">{text} This is a best-effort check from this computer, inside your own network. It can’t prove that people elsewhere can reach it.</Callout>;})()}
@@ -152,7 +153,7 @@ export function HelpKeepAvailable({version,ask,onAsked,onDialogChange}:{version:
    <Row k="Uploaded this month">{bytes(state.uploaded_this_month_bytes??0)}{policy.monthly_upload_bytes===null?' · no limit':<> of {bytes(policy.monthly_upload_bytes)}</>}</Row>
    {policy.consent_expires&&<Row k="Keeps sharing until">{new Date(policy.consent_expires*1000).toLocaleDateString()}, then asks again</Row>}
    <Details summary={`Your backups · ${eligible} of ${state.copies.length} can be shared`}>
-    <ul className="sk-community-list">{state.copies.map(item=>{const [text,tone]=label[item.status];const included=policy.share==='chosen'&&policy.chosen.includes(item.copy_id);const pfPill=item.pirate_face==='sharing'?<Pill tone="ok">On Pirate Face</Pill>:item.pirate_face==='partial'?<Pill tone="ok">Partial on Pirate Face</Pill>:item.pirate_face==='checking'?<Pill tone="info">Checking Pirate Face…</Pill>:null;return <li key={item.copy_id}>
+    <ul className="sk-community-list">{state.copies.map(item=>{const [text,tone]=(label as Partial<Record<Status,[string,Tone]>>)[item.status]??[item.status,'muted'];const included=policy.share==='chosen'&&policy.chosen.includes(item.copy_id);const pfPill=item.pirate_face==='sharing'?<Pill tone="ok">On Pirate Face</Pill>:item.pirate_face==='partial'?<Pill tone="ok">Partial on Pirate Face</Pill>:item.pirate_face==='checking'?<Pill tone="info">Checking Pirate Face…</Pill>:null;return <li key={item.copy_id}>
      <span><strong>{item.name}</strong> · {bytes(item.size_bytes)}{item.licenses.length>0&&<> · {Array.from(new Set(item.licenses)).join(', ')}</>}</span> <Pill tone={tone}>{text}</Pill> {pfPill}
      {policy.share==='chosen'&&!['no_license','license_not_selected','unsupported'].includes(item.status)&&<button className="sk-btn sk-outline" disabled={busy} onClick={()=>void act('desktop-community-choose',{copy_id:item.copy_id,chosen:!included,withheld:false})}>{included?'Stop sharing':'Share this one'}</button>}
      {policy.share==='eligible'&&(item.status==='withheld'||['sharing','eligible','failed'].includes(item.status))&&<button className="sk-btn sk-outline" disabled={busy} onClick={()=>void act('desktop-community-choose',{copy_id:item.copy_id,chosen:false,withheld:item.status!=='withheld'})}>{item.status==='withheld'?'Share again':'Keep this one back'}</button>}
