@@ -118,6 +118,7 @@ class DesktopClient(CoreClient):
                 "hub_token_invalid",
                 "held_copy_unavailable",
                 "held_origin_acknowledgement_required",
+                "update_check_unavailable",
                 "held_copy_origin_unknown",
                 "held_manifest_mismatch",
                 "held_manifest_unsupported",

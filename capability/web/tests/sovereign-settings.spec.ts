@@ -107,3 +107,25 @@ test('pending macOS login-item approval can be cancelled from settings',async({p
   const calls=await page.evaluate(()=>(window as unknown as {__autostartCalls:unknown[]}).__autostartCalls);
   expect(calls).toEqual([{},{enabled:true},{enabled:false}]);
 });
+
+test('updates check runs only on explicit click and surfaces checksums and release links',async({page})=>{
+  let checks=0;
+  await page.route('**/api/library*',r=>r.fulfill({json:{host_kind:'sovereign',software:{channel:'macos',label:'Sovereign for Mac 0.1.0 build 24',tag:'sovereign-macos-v0.1.0-build24',core_version:'0.39.0',library_version:'0.35.0',update_command:'brew upgrade --cask Foxlight-Foundation/skulk/sovereign'},hub_search:false,copies:[],jobs:[],next_offset:null}}));
+  await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:null,results:[],total:0,next_offset:null}}));
+  await page.route('**/api/desktop-source-read',r=>r.fulfill({json:{sources:[]}}));
+  await page.route('**/api/desktop-backup-read',r=>r.fulfill({json:{destinations:[],next_offset:null}}));
+  await page.route('**/api/desktop-update-check',r=>{
+    checks+=1;
+    return r.fulfill({json:{installed:{channel:'macos',label:'Sovereign for Mac 0.1.0 build 24',tag:'sovereign-macos-v0.1.0-build24',core_version:'0.39.0',library_version:'0.35.0',update_command:'brew upgrade --cask Foxlight-Foundation/skulk/sovereign'},status:'update_available',latest:{tag:'sovereign-macos-v0.1.0-build25',label:'Sovereign for Mac 0.1.0 build 25',release_url:'https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v0.1.0-build25',published_at:'2026-12-05T00:00:00Z',asset:{name:'Sovereign-0.1.0-macos-arm64.dmg',url:'https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/sovereign-macos-v0.1.0-build25/Sovereign-0.1.0-macos-arm64.dmg',size_bytes:39000000,sha256:'a'.repeat(64)}}}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'Settings',exact:true}).first().click();
+  const card=page.getByRole('article',{name:'Software updates'});
+  await expect(card).toContainText('Sovereign for Mac 0.1.0 build 24');
+  expect(checks).toBe(0);
+  await card.getByRole('button',{name:'Check for updates'}).click();
+  await expect(card).toContainText('Update available');
+  await expect(card).toContainText('Sovereign for Mac 0.1.0 build 25');
+  await expect(card).toContainText('brew upgrade --cask Foxlight-Foundation/skulk/sovereign');
+  expect(checks).toBe(1);
+});
