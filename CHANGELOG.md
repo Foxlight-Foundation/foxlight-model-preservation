@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Backend error fidelity, timeouts, and shutdown/move hardening:
-  - Preserve bespoke user-facing error codes across `LocalOwner` (`_move_library`, `_run`, `_save_file`, `_community_loop`), `CommunityMirror.sync()`, `hub.py`, `pirateface_find.py`, and `adopt.py`; guard `update-check`, `community-check-address`, and `community-bucket-connect/disconnect` with `_backup_call()` / closing checks; wake gossip in `_move_library`'s `finally:` block; clear `community.last_error` on opt-out; strip internal `file_swarms` from `_plan()` responses.
+  - Preserve bespoke user-facing error codes across `LocalOwner` (`_move_library`, `_run`, `_save_file`, `_community_loop`), `CommunityMirror.sync()`, `hub.py`, `pirateface_find.py`, and `adopt.py`; guard `update-check`, `community-check-address`, and `community-bucket-connect/disconnect` with `_backup_call()` / closing checks; wake gossip in `_move_library`'s `finally:` block; clear `community.last_error` on opt-out.
   - Cache default `installed_software()`, enforce a 20-second deadline across paginated GitHub Releases fetches in `updates.py`, and return `"status": "unknown"` when an untagged build compares against published releases.
 
 - Desktop shell stability and parity hardening across macOS, Windows, and Linux:

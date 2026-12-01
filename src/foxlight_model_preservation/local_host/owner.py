@@ -1341,7 +1341,6 @@ class LocalOwner:
                     "publication_request",
                     "decisions",
                     "additional_locations",
-                    "file_swarms",
                 }
             },
             "plan_id": plan_id,
