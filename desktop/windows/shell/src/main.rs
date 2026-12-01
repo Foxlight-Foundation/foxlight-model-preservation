@@ -224,6 +224,11 @@ fn main() {
         // For build checks: report the runtime without opening any window.
         std::process::exit(if webview_available() { 0 } else { 3 });
     }
+    if arguments.iter().any(|a| a == "--remove-start-at-sign-in") {
+        // Called by the MSI only on true uninstall, never during an upgrade.
+        let _ = set_start_at_sign_in(false);
+        return;
+    }
     if let Err(error) = run(&arguments) {
         fatal(&format!("Sovereign could not open its window ({error})."));
     }
