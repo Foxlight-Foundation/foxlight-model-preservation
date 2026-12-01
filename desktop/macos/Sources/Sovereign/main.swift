@@ -150,13 +150,16 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             alert.addButton(withTitle: "Cancel")
             let response = alert.runModal()
             if response == .alertFirstButtonReturn {
-                downloads.quitAfterSaves = true
+                if !downloads.isEmpty {
+                    downloads.quitAfterSaves = true
+                    return .terminateCancel
+                }
+            } else if response == .alertThirdButtonReturn {
+                downloads.quitAfterSaves = false
                 return .terminateCancel
+            } else {
+                downloads.cancelAll()
             }
-            if response == .alertThirdButtonReturn {
-                return .terminateCancel
-            }
-            downloads.cancelAll()
         }
         guard owner.process?.isRunning == true else { return .terminateNow }
         owner.beginShutdown()

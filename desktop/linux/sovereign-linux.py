@@ -1192,6 +1192,8 @@ def main() -> None:
                         self.active_downloads.clear()
                         self.quit_after_saves = False
                         self._begin_quit()
+                    else:
+                        self.quit_after_saves = False
 
                 prompt.connect("response", on_quit_choice)
                 prompt.show()

@@ -59,6 +59,9 @@ const TITLE_WAIT_MS: u32 = 15_000;
 /// Shows guidance if the bundled Library takes longer than expected to open.
 const STARTUP_TIMER: usize = 3;
 const STARTUP_WAIT_MS: u32 = 30_000;
+/// Polls child exit briefly if stdout closes before the process handle signals.
+const REAP_TIMER: usize = 4;
+const REAP_WAIT_MS: u32 = 100;
 const TITLE: &str = "Sovereign";
 const STARTUP_LIMIT: usize = 4096;
 const OPENING: &str = "Opening your Library\u{2026}";
@@ -1630,12 +1633,32 @@ extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM, l: LP
             if quitting {
                 if !still_running {
                     unsafe {
+                        let _ = KillTimer(Some(window), REAP_TIMER);
                         let _ = DestroyWindow(window);
+                    }
+                } else {
+                    unsafe {
+                        let _ = SetTimer(Some(window), REAP_TIMER, REAP_WAIT_MS, None);
                     }
                 }
             } else {
                 show_message(STOPPED);
                 restore_window(window);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if w.0 == REAP_TIMER => {
+            let exited = with_app(|app| {
+                app.child
+                    .as_mut()
+                    .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
+            })
+            .unwrap_or(true);
+            if exited {
+                unsafe {
+                    let _ = KillTimer(Some(window), REAP_TIMER);
+                    let _ = DestroyWindow(window);
+                }
             }
             LRESULT(0)
         }
@@ -1832,7 +1855,7 @@ mod tests {
         assert!(!permitted(&base, &format!("{base}..\\other")));
         assert!(!permitted(
             &base,
-            &format!("http://user@127.0.0.1:43123/s/{ticket}/")
+            &base.replacen("http://", "http://user@", 1)
         ));
     }
 
