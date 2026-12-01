@@ -170,6 +170,8 @@ def test_workflow_publishes_only_from_the_publisher_tag_with_the_phrase():
     )
     assert "NATIVE_TAG: sovereign-windows-v0.1.0-build2" in WORKFLOW
     assert "VERIFIER_TAG: sovereign-windows-publisher-v0.1.0-build2" in WORKFLOW
+    assert f"desktop/windows/releases/{verify.RECORD.name}" in WORKFLOW
+    assert next(iter(RECORD["artifacts"])) in WORKFLOW
     assert f"= {RECORD['source_revision']}" in WORKFLOW
     assert "runs-on: windows-2025" in WORKFLOW
     assert "--deny-self-hosted-runners" in WORKFLOW

@@ -63,14 +63,14 @@ jobs:
           python - <<'PY'
           import json, os
           release = json.load(open('draft.json'))
-          manifest = json.load(open('desktop/windows/releases/0.1.0-build1.json'))
+          manifest = json.load(open('desktop/windows/releases/0.1.0-build2.json'))
           assert release['isDraft'] is True and release['tagName'] == manifest['tag']
           assert {a['name'] for a in release['assets']} == set(manifest['artifacts'])
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f"release-id={release['databaseId']}\n")
           PY
           gh release download "$NATIVE_TAG" --repo "$GITHUB_REPOSITORY" --dir incoming \
-            --pattern 'Sovereign-0.1.0-build1-windows-x64.msi'
+            --pattern 'Sovereign-0.1.0-build2-windows-x64.msi'
           python3 scripts/verify_windows_release.py --directory incoming --hash-only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
