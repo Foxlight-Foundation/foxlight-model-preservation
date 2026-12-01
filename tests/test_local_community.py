@@ -416,11 +416,10 @@ def test_interrupted_intake_is_retried_before_the_copy_counts_as_joined(
     from foxlight_model_preservation import mirror_intake
 
     real = mirror_intake.copy_verified_object
-    failures = {"left": 1}
+    allow_retry = threading.Event()
 
     def interrupted(*args: object, **kwargs: object) -> None:
-        if failures["left"]:
-            failures["left"] -= 1
+        if not allow_retry.is_set():
             raise OSError("interrupted intake")
         real(*args, **kwargs)  # type: ignore[arg-type]
 
@@ -435,6 +434,7 @@ def test_interrupted_intake_is_retried_before_the_copy_counts_as_joined(
         (held,) = ledger.read().models.values()
         assert held.error and held.state != "retained"
         # The next sync retries the interrupted intake and only then joins.
+        allow_retry.set()
         owner.control(
             "community-choose",
             {"copy_id": copy["copy_id"], "chosen": False, "withheld": False},
@@ -681,8 +681,9 @@ def test_reachable_mirror_publishes_its_card_to_the_chosen_relays(
             },
         )
         published.clear()
+        queried.clear()
         owner.community.gossip(OperationControl())
-        assert queried[-1] == tuple(relays)
+        assert queried and all(used == tuple(relays) for used in queried)
         # With the optional BitTorrent binding, this round also publishes a
         # listing envelope. Select signed mirror-card types rather than assume
         # that the last announcement is the HTTP mirror card.
@@ -699,6 +700,64 @@ def test_reachable_mirror_publishes_its_card_to_the_chosen_relays(
             owner.control(
                 "community-configure", {"nostr_relays": ["https://x.example"]}
             )
+    finally:
+        owner.close()
+
+
+def test_gossip_rereads_nostr_relays_from_the_same_policy_snapshot(
+    tmp_path: Path, capture: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Changing nostr_relays while a gossip round is in flight never leaks defaults."""
+    from foxlight_model_preservation.local_host import community as module
+    from foxlight_model_preservation.operations import OperationControl
+
+    queried: list[tuple[str, ...]] = []
+    published: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        module,
+        "find_cards",
+        lambda relays, policy, control=None, topic=None: (
+            queried.append(tuple(relays)) or []
+        ),
+    )
+    monkeypatch.setattr(
+        module,
+        "publish_card",
+        lambda card, secret, relays, policy, control=None: (
+            published.append(tuple(relays)) or len(relays)
+        ),
+    )
+    port = free_port()
+    relays = ["wss://relay.one.example", "wss://relay.two.example"]
+    owner = LocalOwner(tmp_path / "owner")
+    try:
+        saved(owner, tmp_path, capture)
+        enable(owner, port)
+        wait_for(lambda: owner.control("community-read", {})["sharing_count"] == 1)
+
+        # Simulate community-configure updating publish_nostr and nostr_relays
+        # after _gossip() read the initial policy snapshot at the start of the round.
+        reconfigured = False
+        real_close = owner.community._close_rendezvous
+
+        def configure_mid_round() -> None:
+            nonlocal reconfigured
+            real_close()
+            if not reconfigured:
+                reconfigured = True
+                owner.community.configure(
+                    {
+                        "public_url": f"http://127.0.0.1:{port}",
+                        "publish_nostr": True,
+                        "nostr_relays": relays,
+                        "announce_disclosure": 1,
+                    }
+                )
+
+        monkeypatch.setattr(owner.community, "_close_rendezvous", configure_mid_round)
+        owner.community.gossip(OperationControl())
+        assert queried and all(used == tuple(relays) for used in queried)
+        assert published and all(used == tuple(relays) for used in published)
     finally:
         owner.close()
 
