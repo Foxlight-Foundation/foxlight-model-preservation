@@ -6,6 +6,10 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Install docs point at the public 0.39.0 cohort: core 0.39.0, Library 0.35.0,
+  Mac build 24, Windows build 2, Linux revision 19 (guided setup 0.1.17,
+  graphical setup 0.1.19) and `sovereign-mirror:0.39.0`.
+
 - Guided Linux setup 0.1.17 and graphical setup 0.1.19 install revision 19
   (core 0.39.0 / Library 0.35.0), now served by the signed apt channel; package
   pins amd64 `49e5cdd8…` and arm64 `46aa7315…`, documented bootstrap hash
