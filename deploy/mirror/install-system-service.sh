@@ -16,7 +16,7 @@
 #
 # Usage:
 #   sudo ./install-system-service.sh \
-#     --archive foxlight-model-preservation-0.39.0-install.zip \
+#     --archive foxlight-model-preservation-0.40.0-install.zip \
 #     --bundle release.sigstore.json \
 #     --collection collection.json --instance example \
 #     -- --public-url https://mirror.example.org --disk-bytes 500G

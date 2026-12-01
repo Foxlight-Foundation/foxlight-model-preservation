@@ -12,7 +12,7 @@ The managed runtime targets CPython3.13 on macOS ARM64 and glibc Linux x86_64/AR
 (glibc2.34 or newer), with Skulk `>=2.0.3,<3`. Windows standalone desktop support
 does not imply Windows managed capability hosting.
 
-The standalone core is 0.39.0 and Library is 0.35.0. Its base and desktop
+The standalone core is 0.40.0 and Library is 0.36.0. Its base and desktop
 wheel dependencies do not include the SDK, owner, kernel or publisher. SDK and
 publisher acquisition are opt-in groups using exact public asset URLs and
 hash-locked dependencies. The separate `managed/uv.lock` is the managed runtime
