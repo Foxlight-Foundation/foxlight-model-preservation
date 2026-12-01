@@ -118,7 +118,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if owner.quitting || owner.error != nil {
+        if owner.quitting || owner.error != nil || owner.startupTimedOut {
             return true
         }
         // Hide rather than destroy the SwiftUI window so Open Sovereign and
@@ -129,8 +129,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // Closing the window keeps sharing and active jobs running quietly from
-        // the menu bar, unless the app already stopped in an error state.
-        owner.error != nil
+        // the menu bar, unless the app already stopped in an error state or
+        // startup timed out.
+        owner.error != nil || owner.startupTimedOut
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -216,6 +217,7 @@ final class LocalProcess: ObservableObject {
     private var startupTimer: Timer?
     private var quitTimer: Timer?
     var quitting = false
+    var startupTimedOut = false
     var onUnexpectedStop: (() -> Void)?
 
     func start() {
@@ -273,6 +275,7 @@ final class LocalProcess: ObservableObject {
                 DispatchQueue.main.async {
                     self?.startupTimer?.invalidate()
                     self?.startupTimer = nil
+                    self?.startupTimedOut = false
                     self?.url = url
                 }
                 break
@@ -299,6 +302,7 @@ final class LocalProcess: ObservableObject {
         startupTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.url == nil, self.error == nil, !self.quitting else { return }
+                self.startupTimedOut = true
                 self.openingMessage = "Opening is taking longer than expected. You can close this window safely; your saved copies are kept."
                 self.onUnexpectedStop?()
             }
