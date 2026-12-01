@@ -83,3 +83,81 @@ def test_installer_cache_paths_and_stale_stub_records_are_not_packaged(
     assert (metadata / "RECORD").read_text() == (
         "example.py,sha256=preserve,12\nexample-1.dist-info/RECORD,,\n"
     )
+
+
+def test_tray_introspection_xml_is_valid():
+    import xml.etree.ElementTree as ET
+
+    sni = ET.fromstring(shell.SNI_INTROSPECTION_XML)  # noqa: S314 - constant XML
+    assert sni.find("./interface[@name='org.kde.StatusNotifierItem']") is not None
+    menu = ET.fromstring(shell.DBUSMENU_INTROSPECTION_XML)  # noqa: S314 - constant XML
+    assert menu.find("./interface[@name='com.canonical.dbusmenu']") is not None
+
+
+def test_tray_menu_layout_and_event_dispatch():
+    revision, (root_id, root_props, children) = shell.menu_layout(0, -1, [])
+    assert revision == 1
+    assert root_id == 0
+    assert root_props == {"children-display": "submenu"}
+    assert [child[0] for child in children] == [
+        shell.MENU_OPEN_ID,
+        shell.MENU_NOTE_ID,
+        shell.MENU_SEPARATOR_ID,
+        shell.MENU_QUIT_ID,
+    ]
+    assert children[0][1]["label"] == "Open Sovereign"
+    assert children[1][1]["enabled"] is False
+    assert children[2][1]["type"] == "separator"
+    assert children[3][1]["label"] == "Quit Sovereign"
+
+    # Filtered properties and depth=0 obey com.canonical.dbusmenu rules.
+    assert shell.menu_item_properties(shell.MENU_OPEN_ID, ["label"]) == {
+        "label": "Open Sovereign"
+    }
+    _, (_, _, shallow_children) = shell.menu_layout(0, 0, [])
+    assert shallow_children == []
+
+    events: list[str] = []
+    assert shell.dispatch_menu_event(
+        shell.MENU_OPEN_ID,
+        "clicked",
+        on_open=lambda: events.append("open"),
+        on_quit=lambda: events.append("quit"),
+    )
+    assert shell.dispatch_menu_event(
+        shell.MENU_QUIT_ID,
+        "clicked",
+        on_open=lambda: events.append("open"),
+        on_quit=lambda: events.append("quit"),
+    )
+    assert not shell.dispatch_menu_event(
+        shell.MENU_NOTE_ID,
+        "clicked",
+        on_open=lambda: events.append("open"),
+        on_quit=lambda: events.append("quit"),
+    )
+    assert not shell.dispatch_menu_event(
+        shell.MENU_OPEN_ID,
+        "hovered",
+        on_open=lambda: events.append("open"),
+        on_quit=lambda: events.append("quit"),
+    )
+    assert events == ["open", "quit"]
+
+
+def test_close_hides_to_tray_only_when_tray_host_is_active():
+    assert shell.should_hide_on_close(
+        tray_active=True, quitting=False, running=True, fatal_error=False
+    )
+    assert not shell.should_hide_on_close(
+        tray_active=False, quitting=False, running=True, fatal_error=False
+    )
+    assert not shell.should_hide_on_close(
+        tray_active=True, quitting=True, running=True, fatal_error=False
+    )
+    assert not shell.should_hide_on_close(
+        tray_active=True, quitting=False, running=False, fatal_error=False
+    )
+    assert not shell.should_hide_on_close(
+        tray_active=True, quitting=False, running=True, fatal_error=True
+    )

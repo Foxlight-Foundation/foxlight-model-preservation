@@ -3,9 +3,10 @@
 //! It does what the Mac app does (desktop/macos/Sources/Sovereign/main.swift):
 //! start the bundled Python with the Library on 127.0.0.1, read the one-time
 //! address it prints, show only that address in a private WebView2, offer the
-//! system folder and save dialogs, and stop the Library when the window
-//! closes. The Library stops cleanly when its standard input closes; a job
-//! object ends it if this process dies first.
+//! system folder and save dialogs, keep sharing running quietly from the system
+//! tray when the window closes, and stop the Library cleanly on Quit Sovereign.
+//! The Library stops cleanly when its standard input closes; a job object ends
+//! it if this process dies first.
 
 #![windows_subsystem = "windows"]
 
@@ -15,6 +16,7 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
 
@@ -37,6 +39,15 @@ const WM_LIBRARY_READY: u32 = WM_APP + 1;
 const WM_LIBRARY_EXITED: u32 = WM_APP + 2;
 /// A dialog the page asked for, shown from the window's own message loop.
 const WM_DIALOG: u32 = WM_APP + 3;
+/// System tray icon notifications (left-click to reopen, right-click for menu).
+const WM_TRAY: u32 = WM_APP + 4;
+/// Posted by a second launch to restore the existing hidden or minimized window.
+const WM_SHOW_WINDOW: u32 = WM_APP + 5;
+const TRAY_ICON_ID: u32 = 1;
+const MENU_OPEN: usize = 1001;
+const MENU_NOTE: usize = 1002;
+const MENU_QUIT: usize = 1003;
+const TRAY_TOOLTIP: &str = "Sovereign \u{00b7} Model Library";
 const QUIT_TIMER: usize = 1;
 const QUIT_WAIT_MS: u32 = 30_000;
 const STARTUP_LIMIT: usize = 4096;
@@ -74,6 +85,8 @@ const BRIDGE: &str = r#"(() => {
 
 /// The one-time address from the Library's startup line, for the UI thread.
 static ADDRESS: Mutex<Option<String>> = Mutex::new(None);
+/// Broadcast message sent by Explorer if the taskbar restarts.
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 struct App {
     window: HWND,
@@ -84,6 +97,7 @@ struct App {
     base: Option<String>,
     message: Option<&'static str>,
     quitting: bool,
+    tray_installed: bool,
     font: HFONT,
 }
 
@@ -179,11 +193,14 @@ fn main() {
 
 fn run(arguments: &[String]) -> windows::core::Result<()> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    // One window per signed-in person: a second launch brings the first forward.
+    // One window per signed-in person: a second launch brings the first forward,
+    // even when hidden in the system tray.
     let _single = unsafe { CreateMutexW(None, true, w!("Local\\Foxlight.Sovereign.App"))? };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         if let Ok(existing) = unsafe { FindWindowW(CLASS, PCWSTR::null()) } {
             unsafe {
+                let _ = PostMessageW(Some(existing), WM_SHOW_WINDOW, WPARAM(0), LPARAM(0));
+                let _ = ShowWindow(existing, SW_SHOW);
                 let _ = ShowWindow(existing, SW_RESTORE);
                 let _ = SetForegroundWindow(existing);
             }
@@ -204,7 +221,10 @@ fn run(arguments: &[String]) -> windows::core::Result<()> {
         }
         return Ok(());
     }
+    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    TASKBAR_CREATED.store(taskbar_created, Ordering::Relaxed);
     let window = create_window()?;
+    let tray_installed = install_tray_icon(window);
     let font = message_font();
     APP.with(|cell| {
         *cell.borrow_mut() = Some(App {
@@ -216,6 +236,7 @@ fn run(arguments: &[String]) -> windows::core::Result<()> {
             base: None,
             message: Some(OPENING),
             quitting: false,
+            tray_installed,
             font,
         })
     });
@@ -784,9 +805,115 @@ fn paint(window: HWND) {
     }
 }
 
+/// Copy UTF-16 code units into a fixed NUL-terminated Win32 buffer.
+fn copy_utf16_fixed<const N: usize>(destination: &mut [u16; N], text: &str) {
+    destination.fill(0);
+    if N == 0 {
+        return;
+    }
+    for (slot, unit) in destination[..N - 1].iter_mut().zip(text.encode_utf16()) {
+        *slot = unit;
+    }
+}
+
+/// Hide the window to the tray on close unless quitting, no tray exists, or
+/// the runtime is in an error/stopped state where closing must exit cleanly.
+fn should_hide_on_close(
+    tray_installed: bool,
+    quitting: bool,
+    message: Option<&'static str>,
+) -> bool {
+    tray_installed && !quitting && !matches!(message, Some(STOPPED | NO_RUNTIME | NO_START))
+}
+
+fn is_tray_activate_event(event: u32) -> bool {
+    matches!(event, WM_LBUTTONUP | WM_LBUTTONDBLCLK)
+}
+
+fn is_tray_menu_event(event: u32) -> bool {
+    matches!(event, WM_RBUTTONUP | WM_CONTEXTMENU)
+}
+
+fn tray_icon_data(window: HWND) -> NOTIFYICONDATAW {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: window,
+        uID: TRAY_ICON_ID,
+        ..Default::default()
+    };
+    copy_utf16_fixed(&mut data.szTip, TRAY_TOOLTIP);
+    data
+}
+
+fn install_tray_icon(window: HWND) -> bool {
+    unsafe {
+        let Ok(module) = GetModuleHandleW(None) else {
+            return false;
+        };
+        let instance: HINSTANCE = module.into();
+        let mut data = tray_icon_data(window);
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        data.uCallbackMessage = WM_TRAY;
+        data.hIcon = LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default();
+        Shell_NotifyIconW(NIM_ADD, &data).as_bool()
+    }
+}
+
+fn remove_tray_icon(window: HWND) {
+    let data = tray_icon_data(window);
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+    }
+}
+
+fn restore_window(window: HWND) {
+    unsafe {
+        let _ = ShowWindow(window, SW_SHOW);
+        let _ = ShowWindow(window, SW_RESTORE);
+        let _ = SetForegroundWindow(window);
+    }
+}
+
+fn show_tray_menu(window: HWND) {
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("Open Sovereign"));
+        let _ = SetMenuDefaultItem(menu, MENU_OPEN as u32, 0);
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING | MF_DISABLED | MF_GRAYED,
+            MENU_NOTE,
+            w!("Closing the window keeps sharing running"),
+        );
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit Sovereign"));
+        let mut point = POINT::default();
+        if GetCursorPos(&mut point).is_ok() {
+            // Win32 requires setting the owner window foreground before
+            // TrackPopupMenu so clicking outside dismisses the menu reliably.
+            let _ = SetForegroundWindow(window);
+            let _ = TrackPopupMenu(
+                menu,
+                TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_LEFTALIGN,
+                point.x,
+                point.y,
+                None,
+                window,
+                None,
+            );
+            let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
+        }
+        let _ = DestroyMenu(menu);
+    }
+}
+
 /// Ask the Library to stop by closing its input, then wait for it to exit.
-fn request_close(window: HWND) {
+fn request_quit(window: HWND) {
+    remove_tray_icon(window);
     let running = with_app(|app| {
+        app.tray_installed = false;
         app.quitting = true;
         drop(app.stdin.take());
         app.child
@@ -807,6 +934,12 @@ fn request_close(window: HWND) {
 }
 
 extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let taskbar_created = TASKBAR_CREATED.load(Ordering::Relaxed);
+    if taskbar_created != 0 && message == taskbar_created {
+        let installed = install_tray_icon(window);
+        with_app(|app| app.tray_installed = installed);
+        return LRESULT(0);
+    }
     match message {
         WM_SIZE => {
             resize(window);
@@ -852,6 +985,27 @@ extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM, l: LP
             let _ = show_dialog(window);
             LRESULT(0)
         }
+        WM_SHOW_WINDOW => {
+            restore_window(window);
+            LRESULT(0)
+        }
+        WM_TRAY => {
+            let event = (l.0 as u32) & 0xffff;
+            if is_tray_activate_event(event) {
+                restore_window(window);
+            } else if is_tray_menu_event(event) {
+                show_tray_menu(window);
+            }
+            LRESULT(0)
+        }
+        WM_COMMAND => {
+            match w.0 & 0xffff {
+                MENU_OPEN => restore_window(window),
+                MENU_QUIT => request_quit(window),
+                _ => {}
+            }
+            LRESULT(0)
+        }
         WM_LIBRARY_READY => {
             show_library();
             LRESULT(0)
@@ -870,6 +1024,7 @@ extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 }
             } else {
                 show_message(STOPPED);
+                restore_window(window);
             }
             LRESULT(0)
         }
@@ -888,12 +1043,47 @@ extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM, l: LP
             LRESULT(0)
         }
         WM_CLOSE => {
-            request_close(window);
+            let hide =
+                with_app(|app| should_hide_on_close(app.tray_installed, app.quitting, app.message))
+                    .unwrap_or(false);
+            if hide {
+                unsafe {
+                    let _ = ShowWindow(window, SW_HIDE);
+                }
+            } else {
+                request_quit(window);
+            }
+            LRESULT(0)
+        }
+        WM_QUERYENDSESSION => LRESULT(1),
+        WM_ENDSESSION => {
+            if w.0 != 0 {
+                // Windows may end the process as soon as WM_ENDSESSION returns,
+                // so signal the Library and wait briefly for a clean flush.
+                remove_tray_icon(window);
+                with_app(|app| {
+                    app.tray_installed = false;
+                    app.quitting = true;
+                    drop(app.stdin.take());
+                    if let Some(child) = app.child.as_mut() {
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_secs(4);
+                        while std::time::Instant::now() < deadline {
+                            if !matches!(child.try_wait(), Ok(None)) {
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                        }
+                    }
+                });
+            }
             LRESULT(0)
         }
         WM_DESTROY => {
+            remove_tray_icon(window);
             // Take the browser out first: closing it may call back into us.
             let controller = with_app(|app| {
+                app.tray_installed = false;
                 app.webview = None;
                 app.controller.take()
             })
@@ -971,5 +1161,40 @@ mod tests {
         ));
         assert!(!permitted(&base, "http://127.0.0.1:8123/"));
         assert!(!permitted(&base, "https://example.com/"));
+    }
+
+    #[test]
+    fn tray_tooltip_is_nul_terminated_and_bounded() {
+        let mut buffer = [0xffffu16; 8];
+        copy_utf16_fixed(&mut buffer, "Sovereign Model Library");
+        assert_eq!(buffer[7], 0);
+        let decoded = String::from_utf16(&buffer[..7]).unwrap();
+        assert_eq!(decoded, "Soverei");
+
+        let mut full = [0u16; 128];
+        copy_utf16_fixed(&mut full, TRAY_TOOLTIP);
+        let end = full.iter().position(|&unit| unit == 0).unwrap();
+        assert_eq!(String::from_utf16(&full[..end]).unwrap(), TRAY_TOOLTIP);
+    }
+
+    #[test]
+    fn close_hides_to_tray_only_while_tray_is_active_and_runtime_healthy() {
+        assert!(should_hide_on_close(true, false, None));
+        assert!(should_hide_on_close(true, false, Some(OPENING)));
+        assert!(!should_hide_on_close(false, false, None));
+        assert!(!should_hide_on_close(true, true, None));
+        assert!(!should_hide_on_close(true, false, Some(STOPPED)));
+        assert!(!should_hide_on_close(true, false, Some(NO_RUNTIME)));
+        assert!(!should_hide_on_close(true, false, Some(NO_START)));
+    }
+
+    #[test]
+    fn tray_mouse_events_separate_reopen_and_context_menu() {
+        assert!(is_tray_activate_event(WM_LBUTTONUP));
+        assert!(is_tray_activate_event(WM_LBUTTONDBLCLK));
+        assert!(!is_tray_activate_event(WM_RBUTTONUP));
+        assert!(is_tray_menu_event(WM_RBUTTONUP));
+        assert!(is_tray_menu_event(WM_CONTEXTMENU));
+        assert!(!is_tray_menu_event(WM_LBUTTONUP));
     }
 }
