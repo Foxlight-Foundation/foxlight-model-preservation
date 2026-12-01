@@ -95,7 +95,7 @@ def installed_software(cwd: Path | None = None) -> dict[str, JsonValue]:
             inputs = cast(dict[str, object], raw_inputs)
             version = str(inputs.get("version") or "0.1.0")
             build_number = inputs.get("build_number")
-            debian_revision = inputs.get("debian_revision")
+            revision = inputs.get("revision")
             try:
                 if schema == "sovereign.desktop-build.v2" and build_number:
                     build = int(str(build_number))
@@ -124,8 +124,8 @@ def installed_software(cwd: Path | None = None) -> dict[str, JsonValue]:
                             "library_version": library_version,
                             "update_command": "winget upgrade --id Foxlight.Sovereign",
                         }
-                if schema == "sovereign.linux-build.v1" and debian_revision:
-                    rev = int(str(debian_revision))
+                if schema == "sovereign.linux-build.v1" and revision:
+                    rev = int(str(revision))
                     tag = f"sovereign-linux-v{version}-{rev}"
                     if parse_release_tag("linux", tag) is not None:
                         return {

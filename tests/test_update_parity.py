@@ -40,41 +40,44 @@ def test_parse_release_tag_covers_all_channels() -> None:
 
 
 @pytest.mark.parametrize(
-    ("receipt", "channel", "tag"),
+    ("schema_version", "inputs_file", "channel", "tag_prefix"),
     [
         (
-            {
-                "schema_version": "sovereign.desktop-build.v2",
-                "inputs": {"version": "0.1.0", "build_number": "24"},
-            },
+            "sovereign.desktop-build.v2",
+            PROJECT / "desktop/macos/inputs.json",
             "macos",
-            "sovereign-macos-v0.1.0-build24",
+            "sovereign-macos-v",
         ),
         (
-            {
-                "schema_version": "sovereign.windows-build.v1",
-                "inputs": {"version": "0.1.0", "build_number": "2"},
-            },
+            "sovereign.windows-build.v1",
+            PROJECT / "desktop/windows/inputs.json",
             "windows",
-            "sovereign-windows-v0.1.0-build2",
+            "sovereign-windows-v",
         ),
         (
-            {
-                "schema_version": "sovereign.linux-build.v1",
-                "inputs": {"version": "0.1.0", "debian_revision": "19"},
-            },
+            "sovereign.linux-build.v1",
+            PROJECT / "desktop/linux/inputs.json",
             "linux",
-            "sovereign-linux-v0.1.0-19",
+            "sovereign-linux-v",
         ),
     ],
 )
 def test_installed_software_reads_native_build_receipts(
-    tmp_path: Path, receipt: dict[str, object], channel: str, tag: str
+    tmp_path: Path,
+    schema_version: str,
+    inputs_file: Path,
+    channel: str,
+    tag_prefix: str,
 ) -> None:
+    receipt = {
+        "schema_version": schema_version,
+        "inputs": json.loads(inputs_file.read_text(encoding="utf-8")),
+    }
     (tmp_path / "build-receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
     info = installed_software(tmp_path)
     assert info["channel"] == channel
-    assert info["tag"] == tag
+    assert isinstance(info["tag"], str) and info["tag"].startswith(tag_prefix)
+    assert parse_release_tag(channel, info["tag"]) is not None
     assert info["update_command"]
 
 
