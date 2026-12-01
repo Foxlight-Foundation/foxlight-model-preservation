@@ -662,6 +662,7 @@ class CommunityMirror:
             # The saved opt-out already stops new serving; the owner cancels the
             # running controller regardless. A grant that cannot be cleared now
             # (for example during an upload reservation) is cleared after drain.
+            self.last_error = None
             self.revoke_grant()
         return updated
 
@@ -846,7 +847,18 @@ class CommunityMirror:
                 except (ValueError, OSError) as error:
                     # One damaged or unreadable backup must not take healthy
                     # models offline: record it and keep reconciling the rest.
-                    self.failures[copy.copy_id] = failure_code(error)
+                    code = str(error)
+                    self.failures[copy.copy_id] = (
+                        code
+                        if isinstance(error, PreservationError)
+                        and code
+                        in {
+                            "insufficient_space",
+                            "library_storage_unavailable",
+                            "community_license_unidentified",
+                        }
+                        else failure_code(error)
+                    )
                     continue
                 self.failures.pop(copy.copy_id, None)
                 identity = self.joined().copies[copy.copy_id]

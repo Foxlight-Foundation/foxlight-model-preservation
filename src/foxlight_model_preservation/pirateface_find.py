@@ -66,7 +66,7 @@ def _read(
         if error.status_code == 429:
             raise PreservationError("pirate_face_rate_limited") from error
         raise PreservationError("pirate_face_unavailable") from error
-    except OSError as error:
+    except (OSError, PreservationError) as error:
         raise PreservationError("pirate_face_unavailable") from error
     if len(data) > bound:
         raise PreservationError("pirate_face_response_too_large")
@@ -441,7 +441,7 @@ def request_rescue(
         )
         answer = connection.getresponse()
         answer.read(64 * 1024)
-    except (OSError, http.client.HTTPException) as error:
+    except (OSError, http.client.HTTPException, PreservationError) as error:
         raise PreservationError("pirate_face_unavailable") from error
     finally:
         connection.close()

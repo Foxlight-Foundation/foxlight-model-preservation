@@ -478,3 +478,114 @@ async def test_desktop_reveal_turns_launcher_errors_into_core_refused(
             await client.request("POST", "desktop-reveal", {"job_id": "abc"})
     finally:
         await client.close()
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "adopt_folder_unavailable",
+        "adopt_too_many_files",
+        "adopt_file_missing",
+        "held_copy_needs_swarm",
+        "terms_acceptance_required",
+        "community_upload_limit_invalid",
+        "reveal_unavailable",
+        "invalid_upload",
+    ],
+)
+async def test_desktop_client_allows_user_facing_refusal_codes(
+    tmp_path, monkeypatch, code
+):
+    from foxlight_model_preservation.models import PreservationError
+
+    from foxlight_preservation_library.client import CoreRefused
+
+    client = DesktopClient(tmp_path / "owner")
+    monkeypatch.setattr(
+        client.owner,
+        "control",
+        lambda *_args: (_ for _ in ()).throw(PreservationError(code)),
+    )
+    try:
+        with pytest.raises(CoreRefused, match=code):
+            await client.request("POST", "desktop-plan", {"kind": "receive"})
+    finally:
+        await client.close()
+
+
+async def test_desktop_client_library_wraps_preservation_error(tmp_path, monkeypatch):
+    from foxlight_model_preservation.models import PreservationError
+
+    from foxlight_preservation_library.client import CoreRefused, LibraryCall
+
+    client = DesktopClient(tmp_path / "owner")
+    monkeypatch.setattr(
+        client.owner,
+        "read",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            PreservationError("sovereign_owner_closing")
+        ),
+    )
+    try:
+        with pytest.raises(CoreRefused, match="sovereign_owner_closing"):
+            await client.library(LibraryCall(offset=0))
+    finally:
+        await client.close()
+
+
+async def test_server_allows_large_review_responses_and_surfaces_put_refusals(
+    tmp_path, monkeypatch
+):
+    from foxlight_model_preservation.models import PreservationError
+
+    client = DesktopClient(tmp_path / "owner")
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        big_files = [
+            {"path": f"shard-{i:04d}.safetensors", "size": 1024} for i in range(4000)
+        ]
+        monkeypatch.setattr(
+            client.owner,
+            "control",
+            lambda action, _body: (
+                {"files": big_files}
+                if action == "hub-review"
+                else {"blob": "x" * 150_000}
+            ),
+        )
+        monkeypatch.setattr(
+            client.owner,
+            "upload",
+            lambda *_args: (_ for _ in ()).throw(PreservationError("invalid_upload")),
+        )
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            ok = await browser.post(
+                server.url + "api/desktop-hub-review",
+                json={"repository": "org/huge"},
+                headers={"X-Preservation-Action": "operator"},
+            )
+            assert ok.status_code == 200
+            assert len(ok.json()["files"]) == 4000
+
+            too_big = await browser.post(
+                server.url + "api/desktop-search",
+                json={"query": "x"},
+                headers={"X-Preservation-Action": "operator"},
+            )
+            assert too_big.status_code == 409
+            assert too_big.json()["error"] == "host_response_too_large"
+
+            bad_put = await browser.put(
+                server.url + "api/upload/" + "a" * 32 + "?offset=0",
+                content=b"abc",
+                headers={
+                    "X-Preservation-Action": "operator",
+                    "Content-Type": "application/octet-stream",
+                },
+            )
+            assert bad_put.status_code == 409
+            assert bad_put.json()["error"] == "invalid_upload"
+    finally:
+        server.close()
+        await client.close()

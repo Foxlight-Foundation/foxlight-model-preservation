@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Backend error fidelity, timeouts, and shutdown/move hardening:
+  - Preserve bespoke user-facing error codes across `LocalOwner` (`_move_library`, `_run`, `_save_file`, `_community_loop`), `CommunityMirror.sync()`, `hub.py`, `pirateface_find.py`, and `adopt.py`; guard `update-check`, `community-check-address`, and `community-bucket-connect/disconnect` with `_backup_call()` / closing checks; wake gossip in `_move_library`'s `finally:` block; clear `community.last_error` on opt-out.
+  - Cache default `installed_software()`, enforce a 20-second deadline across paginated GitHub Releases fetches in `updates.py`, and return `"status": "unknown"` when an untagged build compares against published releases.
+
 - Desktop shell stability and parity hardening across macOS, Windows, and Linux:
   - macOS (`desktop/macos/Sources/Sovereign/main.swift`): open external `target="_blank"` HTTPS links (`WKUIDelegate.createWebViewWith`), allow replacing existing `.foxkit`/`.foxhandoff` saves safely, track active downloads with failure alerts and quit confirmation, use single-window `Window` scene with clean exit on fatal errors, drain stdout to EOF with `--stop-on-input-close` + 30s startup/quit timeouts, enforce strict `permitted()` path checks, and avoid doubling `Sovereign Library`/`Sovereign Backups` in folder pickers.
   - Windows (`desktop/windows/shell/src/main.rs`, `capability/src/foxlight_preservation_library/desktop.py`): fix **Open backup/restored folder** (`desktop-reveal`) on Windows via `os.startfile`, exit cleanly on `WM_ENDSESSION` so MSI/`winget` upgrades don't stall while in the tray, skip the global single-instance mutex on `--data-directory`, preserve maximized window state on tray click, add 30s startup timeout + strict `permitted()`/download URI checks + `chooseAdoptFolder` + folder deduplication, and remove raw HRESULTs from fatal dialogs.

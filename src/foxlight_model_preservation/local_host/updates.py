@@ -10,11 +10,13 @@ downloaded or executed by this module.
 
 from __future__ import annotations
 
+import functools
 import importlib.metadata
 import json
 import platform
 import re
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -75,8 +77,19 @@ def _receipt_candidates(cwd: Path | None) -> list[Path]:
     return candidates
 
 
+@functools.lru_cache(maxsize=1)
+def _cached_default_software() -> dict[str, JsonValue]:
+    return _read_installed_software(None)
+
+
 def installed_software(cwd: Path | None = None) -> dict[str, JsonValue]:
     """Identify the installed Sovereign app or Library from local files only."""
+    if cwd is None:
+        return dict(_cached_default_software())
+    return _read_installed_software(cwd)
+
+
+def _read_installed_software(cwd: Path | None) -> dict[str, JsonValue]:
     library_version = _library_version()
     receipt: dict[str, object] | None = None
     for receipt_path in _receipt_candidates(cwd):
@@ -262,11 +275,21 @@ def select_latest_release(
 
 def _fetch_releases_json() -> bytes:
     policy = TransferPolicy(timeout=10, deadline_seconds=20)
+    deadline = time.monotonic() + policy.deadline_seconds
+    chunks: list[bytes] = []
+    total = 0
     with response(RELEASES_API_ORIGIN, RELEASES_API_PATH, policy) as received:
-        data = received.read(MAX_RELEASES_BYTES + 1)
-    if len(data) > MAX_RELEASES_BYTES:
-        raise PreservationError("update_check_unavailable")
-    return data
+        while True:
+            if time.monotonic() > deadline:
+                raise PreservationError("update_check_unavailable")
+            chunk = received.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_RELEASES_BYTES:
+                raise PreservationError("update_check_unavailable")
+            chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def check_for_updates(
@@ -304,11 +327,12 @@ def check_for_updates(
             "latest": None,
         }
     latest_key, latest_info = selected
-    status = (
-        "update_available"
-        if current_key is not None and latest_key > current_key
-        else "up_to_date"
-    )
+    if current_key is None:
+        status = "unknown"
+    elif latest_key > current_key:
+        status = "update_available"
+    else:
+        status = "up_to_date"
     return {
         "installed": installed,
         "status": status,

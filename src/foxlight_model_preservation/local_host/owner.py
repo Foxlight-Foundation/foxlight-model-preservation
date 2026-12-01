@@ -620,6 +620,7 @@ class LocalOwner:
                         with self._lock:
                             self._community_hold = False
                         self._community_wake.set()
+                        self._gossip_wake.set()
                 # The new copy is found first from now on; the old one goes.
                 safefs.remove_tree(source)
                 with self._lock:
@@ -650,7 +651,19 @@ class LocalOwner:
         except OperationCancelled:
             state = "stopped"
         except (OSError, ValueError) as caught:
-            state, error = "failed", failure_code(caught)
+            code = str(caught)
+            if isinstance(caught, PreservationError) and code in {
+                "insufficient_space",
+                "library_move_unsupported_file",
+                "library_move_verification_failed",
+                "library_busy_try_again",
+                "library_storage_unavailable",
+                "library_folder_inside_sovereign",
+                "safe_temporary_cleanup_unavailable",
+            }:
+                state, error = "failed", code
+            else:
+                state, error = "failed", failure_code(caught)
         finally:
             with self._lock:
                 if self._move is not None:
@@ -1355,40 +1368,34 @@ class LocalOwner:
         if action == "community-check-address" and not body:
             # A best-effort request to the owner's own address; never hold the
             # owner lock across the network.
-            with self._lock:
-                self._check()
-                if self._closing:
-                    raise PreservationError("sovereign_owner_closing")
-            return self.community.check_address()
+            with self._backup_call():
+                return self.community.check_address()
         if action == "update-check" and not body:
             # Explicit operator check against GitHub Releases; never hold the
             # owner lock across the network and never run automatically.
-            with self._lock:
-                self._check()
-                if self._closing:
-                    raise PreservationError("sovereign_owner_closing")
-            return check_for_updates()
+            with self._backup_call():
+                return check_for_updates()
         if action in {"community-bucket-connect", "community-bucket-disconnect"}:
             # Checking a bucket uploads and downloads over the network; do not
             # hold the owner lock meanwhile.
-            with self._lock:
-                self._check()
-                if self._closing:
-                    raise PreservationError("sovereign_owner_closing")
-            if action == "community-bucket-connect":
-                result = self.community.connect_bucket(body)
-            elif not body:
-                self.community.disconnect_bucket()
-                result = {"status": "disconnected"}
-            else:
-                raise PreservationError("invalid_control")
-            with self._lock:
-                # The next discovery round uploads to the new bucket and
-                # announces its address.
-                if self._gossip_control is not None:
-                    self._gossip_control.cancel()
-                self._gossip_wake.set()
-                return {**result, **self.community.read(self._journal.copies)}
+            with self._backup_call():
+                if action == "community-bucket-connect":
+                    result = self.community.connect_bucket(body)
+                elif not body:
+                    self.community.disconnect_bucket()
+                    result = {"status": "disconnected"}
+                else:
+                    raise PreservationError("invalid_control")
+                with self._lock:
+                    self._check()
+                    if self._closing:
+                        raise PreservationError("sovereign_owner_closing")
+                    # The next discovery round uploads to the new bucket and
+                    # announces its address.
+                    if self._gossip_control is not None:
+                        self._gossip_control.cancel()
+                    self._gossip_wake.set()
+                    return {**result, **self.community.read(self._journal.copies)}
         library_result = self._library_control(action, body)
         if library_result is not None:
             return library_result
@@ -2214,8 +2221,23 @@ class LocalOwner:
                 "source_update_failed",
                 "backup_destination_changed",
                 "public_copy_review_changed",
+                "public_copy_capacity",
                 "sharing_address_required",
                 "origin_unavailable",
+                "adopt_file_missing",
+                "adopt_folder_unavailable",
+                "adopt_folder_empty",
+                "library_storage_unavailable",
+                "pirate_face_unavailable",
+                "pirate_face_rate_limited",
+                "pirate_face_not_listed",
+                "pirate_face_torrent_invalid",
+                "pirate_face_torrent_differs",
+                "pirate_face_hashes_missing",
+                "swarm_unavailable",
+                "swarm_file_mismatch",
+                "swarm_deadline_exceeded",
+                "swarm_file_unknown",
             }:
                 code = str(error)
             self._finish(
@@ -2542,6 +2564,10 @@ class LocalOwner:
                 )
             except OperationError:
                 raise
+            except PreservationError as swarm_error:
+                if str(swarm_error).startswith("swarm_"):
+                    raise
+                raise PreservationError("origin_unavailable") from swarm_error
             except (OSError, ValueError) as swarm_error:
                 raise PreservationError("origin_unavailable") from swarm_error
             del error
@@ -3945,6 +3971,7 @@ class LocalOwner:
                     # it alive; keep serving instead of dropping that request.
                     if not self._closing and self.community.consented():
                         continue
+                    self.community.last_error = None
                     self._community_thread = None
                 return
             try:
@@ -3966,7 +3993,21 @@ class LocalOwner:
             except OperationCancelled:
                 continue
             except (ValueError, OSError) as error:
-                self.community.last_error = failure_code(error)
+                code = str(error)
+                self.community.last_error = (
+                    code
+                    if isinstance(error, PreservationError)
+                    and code
+                    in {
+                        "community_nothing_to_share",
+                        "insufficient_space",
+                        "library_storage_unavailable",
+                        "sharing_address_required",
+                        "community_address_invalid",
+                        "community_address_required",
+                    }
+                    else failure_code(error)
+                )
                 # Retry after a quiet interval, or as soon as anything changes.
                 self._community_wake.wait(300)
 
