@@ -17,7 +17,12 @@ rebuilding or signing them. Developer ID signing, Apple notarization and an
 installed-app journey remain separate checks. A locally passing Gatekeeper
 check does not establish clean-host acceptance, model compatibility or anonymity.
 
-The build23 recipe pairs the authenticated public core 0.38.1 / Library 0.34.1 cohort,
+The build24 recipe pairs the authenticated public core 0.39.0 / Library 0.35.0 cohort
+with the macOS menu bar status item (closing the window keeps sharing running
+quietly until **Quit Sovereign**), Pirate Face sharing on by default inside
+desktop sharing consent with partial-repository sharing, streamlined 1-screen
+sharing setup, direct URL paste in Find, **Library → Add from folder**, and APFS
+copy-on-write restores (`fclonefileat`) with runner hints. Build 23 paired core 0.38.1 / Library 0.34.1,
 whose Library also runs on Windows, ready for the Windows app,
 and whose mirrors answer a request for a file they are withdrawing with 404
 instead of closing the connection. Build 22 paired core 0.38.0 / Library 0.34.0, which let the core run on Windows (no Windows app yet), had server mirrors
@@ -59,8 +64,8 @@ sharing and recipient recovery instructions. The shared
 preservation foundation includes complete companions, verified backup folders,
 explicit finite sharing, independent source following and offline search. The
 Horizon interface explains model inputs/outputs, purpose, file variants and trust
-without requiring Skulk. The [build23 publication record](../desktop/macos/releases/0.1.0-build23.json)
-binds final signed/stapled containers to the exact accepted app. Build 22 and all
+without requiring Skulk. The [build24 publication record](../desktop/macos/releases/0.1.0-build24.json)
+binds final signed/stapled containers to the exact accepted app. Build 23 and all
 older records/releases remain unchanged for historical verification. Publication
 still requires the separate workflow below; a reviewed record is not publication.
 
@@ -74,7 +79,7 @@ been published. Download the DMG or ZIP and the neighboring `SHA256SUMS`,
 download against its checksum, then authenticate it with GitHub CLI:
 
 ```sh
-PUBLISHER_TAG=sovereign-macos-publisher-v0.1.0-build23
+PUBLISHER_TAG=sovereign-macos-publisher-v0.1.0-build24
 FILE=Sovereign-0.1.0-macos-arm64.dmg
 shasum -a 256 "$FILE"  # compare the corresponding line in SHA256SUMS
 gh attestation verify "$FILE" \
@@ -93,7 +98,7 @@ asserts **verification of existing files**, not native build provenance. It
 records the exact host, performed checks and qualification limits; inspect those
 claims along with the [software trust limits](releases.md#what-a-pass-establishes).
 Retain the bundle and trusted roots for [offline verification](releases.md#keep-offline-evidence).
-The release uses `sovereign-macos-v0.1.0-build23` at the exact binary recipe
+The release uses `sovereign-macos-v0.1.0-build24` at the exact binary recipe
 revision. Its separate immutable publisher tag identifies the reviewed verification
 workflow. Neither tag asserts a native rebuild in the public workflow.
 
@@ -106,20 +111,18 @@ button keeps the journey available later. Existing saved copies reopen in Librar
 A retained kit can be restored without Skulk or the original registry. A new capture
 key still requires explicit trust acceptance; software signing grants no model authority.
 
-The build23 manifest pins both final containers, Developer ID team `ZP9J3449GF`
+The build24 manifest pins both final containers, Developer ID team `ZP9J3449GF`
 and certificate fingerprint `A148825F0E5B1F0F29C7A314129AB6D090EF9FF5`.
-The exact accepted app was qualified on the operator Mac (macOS 26.7.3) through its
-own bundled runtime: the bundled BitTorrent DHT binding loads, and a signed
-two-member kit with an Apache-2.0 licence imports, is eligible under the default
-licence list, and **Help keep models available** serves it only after standing
-consent. Serving stops when the Library closes, resumes after restart, and stays
-off across restart once turned off. Public DHT and Nostr announcement, cloud
-bucket mirrors, receiving through discovered mirrors and reachability from other
-networks were not exercised on the installed app; the core and Library test
-suites cover them. On macOS 13 the DHT binding (built for macOS 14) does not load
-and the DHT is unavailable. Build 8's real Qwen3 0.6B offline recovery, restart
-and upgrade checks covered the same native shell with the earlier cohort. These are
-scoped technical checks, not unassisted participant research.
+The exact accepted build 24 app was stapled, Gatekeeper-validated and checked on
+the operator Mac (macOS 26.7.3) through its own bundled runtime (core 0.39.0,
+Library 0.35.0, libtorrent 2.0.14). The installed-app **Help keep models
+available** sharing lifecycle check was last run on build 23 on macOS 26.7.3;
+public DHT and Nostr announcement, cloud bucket mirrors, receiving through
+discovered mirrors and reachability from other networks are covered by the core
+and Library test suites. On macOS 13 the DHT binding (built for macOS 14) does
+not load and the DHT is unavailable. Build 8's real Qwen3 0.6B offline recovery,
+restart and upgrade checks covered the same native shell with the earlier cohort.
+These are scoped technical checks, not unassisted participant research.
 
 The declared minimum is macOS 13; bundled synthetic offline CLI recovery is checked
 separately by the publication lane. Full OS-range, clean-host native GUI, power-loss,

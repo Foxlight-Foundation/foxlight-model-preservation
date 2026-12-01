@@ -1,0 +1,39 @@
+{
+  "source_revision": "05afe7e210842acd00f69f7eeb74980ebe65ec03",
+  "team": "ZP9J3449GF",
+  "certificate_sha1": "A148825F0E5B1F0F29C7A314129AB6D090EF9FF5",
+  "app_codedirectory_sha256": "f50f7bd81911a60d898b3734188e5bf6ac912b665c47ff0985eb824a1d118713",
+  "inputs": {
+    "schema_version": "sovereign.macos-inputs.v1",
+    "version": "0.1.0",
+    "build_number": "24",
+    "architecture": "arm64",
+    "minimum_macos": "13.0",
+    "library": {
+      "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.35.0/foxlight-preservation-library-0.35.0-install.zip",
+      "sha256": "59fd840393af6c88e977934721bf079a79082cad3f71a829370b0b719953bb6c",
+      "source_revision": "6d9b0bf220cf6fcd3acd6e41f0b4a6f62abbaf80"
+    },
+    "python": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260408/cpython-3.13.13%2B20260408-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "0a1956c23fcc2a800fc5ffe61632dbade3d8e1b4ab94aeb0cc47e028892cac97"
+    }
+  },
+  "artifacts": {
+    "Sovereign-0.1.0-macos-arm64.dmg": "4a03890db939ba2acba5a8eac851163463e827b1759a8fa5dda69ee78499e971",
+    "Sovereign-0.1.0-macos-arm64.zip": "1256515971e678fa7c235d4114b49be1ee7309f35ab55df949ce016c0bd2e635"
+  },
+  "app_notarization": "76b1e0a7-d5e9-4a87-9cab-32eef621fb1b",
+  "dmg_notarization": "69c416b9-1788-461d-8101-88c1d5e03489",
+  "schema_version": "sovereign.macos-publication.v1",
+  "tag": "sovereign-macos-v0.1.0-build24",
+  "predicate_type": "https://foxlight.ai/attestations/macos-verification/v1",
+  "qualification_limits": [
+    "Apple silicon; exact accepted build 24 app stapled, Gatekeeper-validated, and checked on macOS 26.7.3 through its own bundled runtime (core 0.39.0, Library 0.35.0, libtorrent 2.0.14).",
+    "Build 24 adds a menu bar status item to the macOS shell so closing the window keeps sharing running quietly until Quit Sovereign; full interactive GUI sign-in and multi-window menu-bar testing remain separate from automated container verification.",
+    "The bundled BitTorrent DHT binding (libtorrent 2.0.14, built for macOS 14.0) loads cleanly on macOS 26.7.3; on the declared macOS 13 minimum it is expected not to load, and DHT announcement and lookup on the public DHT were not exercised.",
+    "Real-model offline recovery, restart and upgrade retention were last qualified on Mac build 8 (core 0.26 / Library 0.22); Linux revision 19 (core 0.39.0 / Library 0.35.0) is published and verified separately.",
+    "Declared minimum macOS 13 is not full OS-range or clean-host GUI qualification.",
+    "Public container verification separately checks bundled offline CLI recovery/tamper refusal; no real-model inference, broad hardware or public-network privacy qualification."
+  ]
+}

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Install docs point at the public 0.39.0 cohort: core 0.39.0, Library 0.35.0,
+  Mac build 24, Windows build 2, Linux revision 19 (guided setup 0.1.17,
+  graphical setup 0.1.19) and `sovereign-mirror:0.39.0`.
+
+- Guided Linux setup 0.1.17 and graphical setup 0.1.19 install revision 19
+  (core 0.39.0 / Library 0.35.0), now served by the signed apt channel; package
+  pins amd64 `49e5cdd8…` and arm64 `46aa7315…`, documented bootstrap hash
+  `1754192e…`.
+
+- Pin Sovereign Mac build 24, Linux revision 19 and Windows build 2 to the
+  authenticated Library 0.35.0 installation archive (sha256 `59fd8403…`,
+  source `6d9b0bf2`; its desktop lock carries core 0.39.0 and libtorrent
+  2.0.14). Native signing, notarization, apt publication and qualification
+  remain separate gates.
+
 ## 0.39.0
 
 - Effortless sharing & Pirate Face interoperability:
