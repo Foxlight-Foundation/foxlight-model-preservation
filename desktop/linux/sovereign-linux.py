@@ -312,6 +312,7 @@ def handle_native_message(
     base: str,
     env: Mapping[str, str] | None = None,
     exec_path: str = AUTOSTART_EXEC,
+    allow_autostart: bool = True,
 ) -> dict[str, object] | None:
     """Validate and answer one JSON bridge message from the Sovereign page."""
     try:
@@ -333,6 +334,20 @@ def handle_native_message(
     body = message.get("body")
     if not isinstance(body, dict):
         return {"id": msg_id, "error": "Invalid start-at-sign-in request."}
+    if not allow_autostart:
+        if not body:
+            return {
+                "id": msg_id,
+                "result": {
+                    "supported": False,
+                    "enabled": False,
+                    "requiresApproval": False,
+                },
+            }
+        return {
+            "id": msg_id,
+            "error": "Start at sign-in is only available for your default Library.",
+        }
     if not body:
         return {
             "id": msg_id,
@@ -824,7 +839,12 @@ def main() -> None:
             except AttributeError:
                 return
             uri = self.view.get_uri() or ""
-            reply = handle_native_message(raw, uri=uri, base=self.base)
+            reply = handle_native_message(
+                raw,
+                uri=uri,
+                base=self.base,
+                allow_autostart=args.data_directory is None,
+            )
             if reply is None:
                 return
             script = f"window.__sovereignNativeReply({json.dumps(reply)})"

@@ -238,3 +238,31 @@ def test_xdg_autostart_roundtrip_and_bridge_confinement(tmp_path):
     )
     assert bad_payload and "error" in bad_payload
     assert not desktop.exists()
+
+
+def test_native_bridge_disables_autostart_for_isolated_data_directory(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    env = {"XDG_CONFIG_HOME": str(tmp_path)}
+    status = shell.handle_native_message(
+        json.dumps({"id": 10, "name": "startAtSignIn", "body": {}}),
+        uri=BASE,
+        base=BASE,
+        env=env,
+        allow_autostart=False,
+    )
+    assert status == {
+        "id": 10,
+        "result": {"supported": False, "enabled": False, "requiresApproval": False},
+    }
+    refused = shell.handle_native_message(
+        json.dumps({"id": 11, "name": "startAtSignIn", "body": {"enabled": True}}),
+        uri=BASE,
+        base=BASE,
+        env=env,
+        allow_autostart=False,
+    )
+    assert refused and "error" in refused
+    assert not shell.autostart_path(env).exists()
