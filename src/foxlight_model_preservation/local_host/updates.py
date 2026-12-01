@@ -228,7 +228,9 @@ def select_latest_release(
         if not isinstance(raw_entry, dict):
             continue
         entry = cast(dict[str, object], raw_entry)
-        if entry.get("draft") is True or entry.get("prerelease") is True:
+        # Sovereign 0.x desktop and Library builds are published on GitHub
+        # Releases as prereleases; only unpublished drafts are excluded.
+        if entry.get("draft") is True:
             continue
         tag = entry.get("tag_name")
         if not isinstance(tag, str):

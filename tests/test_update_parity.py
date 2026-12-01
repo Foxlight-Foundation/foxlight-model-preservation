@@ -174,13 +174,12 @@ def test_check_for_updates_reports_up_to_date_and_rejects_untrusted_asset_urls(
     )
     assert latest["asset"] is None
     assert select_latest_release("linux", []) is None
-    assert (
-        select_latest_release(
-            "macos",
-            [{"tag_name": "sovereign-macos-v0.1.0-build26", "prerelease": True}],
-        )
-        is None
+    preview = select_latest_release(
+        "macos",
+        [{"tag_name": "sovereign-macos-v0.1.0-build26", "prerelease": True}],
     )
+    assert preview is not None
+    assert preview[1]["tag"] == "sovereign-macos-v0.1.0-build26"
 
 
 def test_malformed_build_receipt_falls_back_cleanly(tmp_path: Path) -> None:
