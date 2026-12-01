@@ -1,0 +1,47 @@
+{
+  "schema_version": "sovereign.windows-publication.v1",
+  "tag": "sovereign-windows-v0.1.0-build2",
+  "predicate_type": "https://foxlight.ai/attestations/windows-verification/v1",
+  "source_revision": "05afe7e210842acd00f69f7eeb74980ebe65ec03",
+  "inputs": {
+    "schema_version": "sovereign.windows-inputs.v1",
+    "version": "0.1.0",
+    "build_number": "2",
+    "architecture": "x64",
+    "minimum_windows": "10.0.22000",
+    "library": {
+      "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.35.0/foxlight-preservation-library-0.35.0-install.zip",
+      "sha256": "59fd840393af6c88e977934721bf079a79082cad3f71a829370b0b719953bb6c",
+      "source_revision": "6d9b0bf220cf6fcd3acd6e41f0b4a6f62abbaf80"
+    },
+    "python": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260408/cpython-3.13.13%2B20260408-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "sha256": "d8dad87f274a6e50423ad7d5d01807c87ac6fec6eaff133eff76dabf135eb101"
+    },
+    "notices": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260408/cpython-3.13.13%2B20260408-x86_64-pc-windows-msvc-pgo-full.tar.zst",
+      "sha256": "c5646fc4788e29bee55cd99f7e3638b118b7d3ab0bc2cbcb0a52868d272fbd84"
+    }
+  },
+  "publisher": {
+    "subject": "CN=FoxlightAI Inc, O=FoxlightAI Inc, L=Frisco, S=Texas, C=US",
+    "identity_validation_eku": "1.3.6.1.4.1.311.97.950717818.626346878.529684511.90151146",
+    "root": "CN=Microsoft Identity Verification Root Certificate Authority 2020, O=Microsoft Corporation, C=US"
+  },
+  "signing": {
+    "repository": "Foxlight-Foundation/skulk-desktop",
+    "workflow": ".github/workflows/sovereign-signed-windows.yml",
+    "run_id": 46546796489,
+    "record_sha256": "e123e43b7eb7507a3f172cbef1c73c5a81b120e5631064e8b2e7ce8dafa34a4e"
+  },
+  "artifacts": {
+    "Sovereign-0.1.0-build2-windows-x64.msi": "0b4f35d8ddeb10ef28c7d3fb80b793583971350df1bcb226317e337c60b19bd8"
+  },
+  "qualification_limits": [
+    "Windows 11 x64 (build 22000 or later), installed per user without administrator rights; Windows on ARM and Windows 10 are not supported.",
+    "Every PE file in the app (60 signed by FoxlightAI Inc through Azure Artifact Signing, 2 Microsoft runtime files left with Microsoft's signatures) and the MSI are validly signed and RFC 3161 timestamped; the two bundled Tcl/Tk DLLs had a stale signature-directory entry from the upstream runtime cleared before signing, recorded in the signing record.",
+    "The publication lane installs the MSI on a fresh hosted Windows runner, checks the window's WebView2 self-check, the bundled native modules and the Library page, runs offline PMF verification, restore and tamper refusal through the bundled runtime, then uninstalls it keeping Library data; the window itself is not opened there.",
+    "Smart App Control and Windows Defender decisions vary by machine and over time; build 1 installed with Smart App Control enforcing on kite-dev-2 on 2026-11-28, which does not establish acceptance on every machine.",
+    "No real-model recovery, inference, public-network privacy, sign-in start or non-administrator-account qualification on Windows."
+  ]
+}

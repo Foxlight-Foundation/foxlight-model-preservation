@@ -12,16 +12,16 @@ on:
         default: rehearse
         required: true
       confirmation:
-        description: Type "verify Sovereign for Windows 0.1.0 build 1"
+        description: Type "verify Sovereign for Windows 0.1.0 build 2"
         type: string
         required: true
 permissions: {}
 concurrency:
-  group: sovereign-windows-v0.1.0-build1
+  group: sovereign-windows-v0.1.0-build2
   cancel-in-progress: false
 env:
-  NATIVE_TAG: sovereign-windows-v0.1.0-build1
-  VERIFIER_TAG: sovereign-windows-publisher-v0.1.0-build1
+  NATIVE_TAG: sovereign-windows-v0.1.0-build2
+  VERIFIER_TAG: sovereign-windows-publisher-v0.1.0-build2
   PREDICATE_TYPE: https://foxlight.ai/attestations/windows-verification/v1
 jobs:
   intake:
@@ -46,10 +46,10 @@ jobs:
         run: |
           test "$GITHUB_REPOSITORY" = Foxlight-Foundation/foxlight-model-preservation
           test "$GITHUB_REF" = "refs/tags/$VERIFIER_TAG"
-          test "$CONFIRMATION" = 'verify Sovereign for Windows 0.1.0 build 1'
+          test "$CONFIRMATION" = 'verify Sovereign for Windows 0.1.0 build 2'
           test "$MODE" = rehearse -o "$MODE" = publish
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          test "$(git rev-parse "refs/tags/$NATIVE_TAG^{commit}")" = 83493c858d9ef771056d0fbb953a0c5553321663
+          test "$(git rev-parse "refs/tags/$NATIVE_TAG^{commit}")" = 05afe7e210842acd00f69f7eeb74980ebe65ec03
           git merge-base --is-ancestor "refs/tags/$NATIVE_TAG" "$GITHUB_SHA"
       - name: Download the fixed draft without replacing assets
         id: intake
