@@ -39,7 +39,7 @@ export function NoticesLink() {
   return <>
     <a href={NOTICES} onClick={event=>{if(event.metaKey||event.ctrlKey||event.shiftKey||event.button!==0)return;event.preventDefault();setOpen(true);}}>Third-party notices</a>
     {open&&createPortal(<Sheet kicker="About" title="Third-party notices" subtitle="The open-source software in this interface, and the licences it is used under." back="Close third-party notices" onClose={()=>setOpen(false)} wide>
-      {failed?<Callout tone="bad" role="alert">The notices couldn’t be loaded. <a href={NOTICES} target="_blank" rel="noreferrer">Open them as a text file</a>.</Callout>
+      {failed?<Callout tone="bad" role="alert">The notices couldn’t be loaded. <a href={NOTICES}>Open them as a text file</a>.</Callout>
         :text===null?<Loading size="page" label="Loading the notices…"/>
         :<div className="sk-notices" tabIndex={0} role="document" aria-label="Third-party notices text">{noticeBlocks(text).map((block,index)=>block.kind==='heading'?<h3 key={index}>{block.text}</h3>:block.kind==='rule'?<hr key={index}/>:<p key={index}>{block.text}</p>)}</div>}
     </Sheet>,document.body)}

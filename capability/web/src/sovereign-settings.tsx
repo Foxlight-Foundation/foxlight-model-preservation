@@ -1,16 +1,16 @@
 import {useEffect,useState,type ReactNode} from 'react';
-import {api} from './client';
+import {api,bytes} from './client';
 import {rediscoverHeld} from './held-find';
 import {HubToken} from './hub-find';
 import {LibraryLocation,type LibraryState} from './library-location';
-import {Callout,Icon,Mono,Pill} from './ui';
+import {Callout,Icon,Mono,Pill,Row} from './ui';
 
 export interface SoftwareInfo {channel:string;label:string;tag?:string|null;core_version?:string;library_version?:string|null;update_command?:string|null}
 export interface SettingsPage {library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean}
 
 interface UpdateCheckResult {
   installed:SoftwareInfo;
-  status:'up_to_date'|'update_available';
+  status:'up_to_date'|'update_available'|'unknown';
   latest?:{tag:string;label:string;release_url:string;published_at?:string|null;asset?:{name:string;url:string;size_bytes?:number|null;sha256?:string|null}|null}|null;
 }
 
@@ -39,18 +39,23 @@ function StartAtSignInSetting({busy,explainError}:{busy:boolean;explainError:(co
     const bridge=startAtSignInBridge();
     if(!bridge)return;
     let active=true;
-    bridge.postMessage({}).then(result=>{if(active&&result&&result.supported)setState(result);}).catch(()=>{});
-    return()=>{active=false;};
+    const refresh=()=>bridge.postMessage({}).then(result=>{if(active&&result&&result.supported)setState(result);}).catch(()=>{});
+    void refresh();
+    const onFocus=()=>{if(document.visibilityState!=='hidden')void refresh();};
+    window.addEventListener('focus',onFocus);
+    document.addEventListener('visibilitychange',onFocus);
+    return()=>{active=false;window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);};
   },[]);
   if(!state?.supported)return null;
   async function toggle(next:boolean){
     const bridge=startAtSignInBridge();
     if(!bridge)throw new Error('host_unavailable');
     const updated=await bridge.postMessage({enabled:next});
-    setState(updated);
+    if(updated&&updated.supported)setState(updated);
   }
+  const explainNative=(code:string)=>/^[a-z0-9_]+$/.test(code)?explainError(code):code;
   const pending=Boolean(state.requiresApproval&&!state.enabled);
-  return <Choice title="Start Sovereign when I sign in" on={Boolean(state.enabled||state.requiresApproval)} label={pending?'Pending approval':undefined} busy={busy} explainError={explainError} onChange={toggle}>
+  return <Choice title="Start Sovereign when I sign in" on={Boolean(state.enabled||state.requiresApproval)} label={pending?'Pending approval':undefined} busy={busy} explainError={explainNative} onChange={toggle}>
     <p>Opens Sovereign quietly in your menu bar or system tray when you sign in, so any sharing you turned on resumes without reopening the window. Turning this on starts no download or sharing by itself.</p>
     {state.requiresApproval&&<Callout tone="info">Allow Sovereign under System Settings → General → Login Items to finish turning this on, or turn this off to cancel.</Callout>}
   </Choice>;
@@ -66,24 +71,30 @@ function UpdatesSetting({software,busy,explainError}:{software?:SoftwareInfo;bus
     finally{setChecking(false);}
   }
   const current=result?.installed??software;
+  const latest=result?.latest;
+  const published=latest?.published_at?new Date(latest.published_at).toLocaleDateString():null;
+  const pillTone=result?.status==='update_available'?'info':result?.status==='unknown'?'muted':'ok';
+  const pillText=result?.status==='update_available'?'Update available':result?.status==='unknown'?'Latest published':'Up to date';
   return <article className="sk-card sk-setting" aria-label="Software updates">
     <div className="sk-model-head">
       <div className="sk-model-title">
         <h3>{current?.label??'Sovereign'}</h3>
         {current?.core_version&&<p className="sk-hint">Core {current.core_version}{current.library_version?` · Library ${current.library_version}`:''}</p>}
       </div>
-      {result&&<Pill tone={result.status==='update_available'?'info':'ok'}>{result.status==='update_available'?'Update available':'Up to date'}</Pill>}
+      {result&&<Pill tone={pillTone}>{pillText}</Pill>}
     </div>
     <p>Contacts GitHub Releases (api.github.com) only when you click Check for updates. Nothing is downloaded automatically.</p>
     <div className="sk-actions">
       <button className="sk-btn sk-outline" disabled={busy||checking} onClick={()=>void check()}>{checking?'Checking…':'Check for updates'}</button>
-      {result?.latest&&<a className="sk-btn sk-outline" href={result.latest.release_url} target="_blank" rel="noopener noreferrer">{result.status==='update_available'?`Open ${result.latest.label}`:'View release'}</a>}
+      {latest&&<a className="sk-btn sk-outline" href={latest.release_url} target="_blank" rel="noopener noreferrer">{result?.status==='update_available'?`Open ${latest.label}`:'View release'}</a>}
+      {result?.status==='update_available'&&latest?.asset?.url&&<a className="sk-btn sk-solid" href={latest.asset.url} target="_blank" rel="noopener noreferrer">Download {latest.asset.name}{latest.asset.size_bytes?` · ${bytes(latest.asset.size_bytes)}`:''}</a>}
     </div>
-    {result?.status==='update_available'&&result.latest&&<div className="sk-pad">
-      <p><strong>{result.latest.label}</strong> ({result.latest.tag}) is published.</p>
-      {result.latest.asset?.sha256&&<Mono value={result.latest.asset.sha256} label={`${result.latest.asset.name} SHA-256`}/>}
-      {current?.update_command&&<Mono value={current.update_command} label="package manager update command"/>}
+    {result?.status==='update_available'&&latest&&<div className="sk-pad">
+      <p><strong>{latest.label}</strong> ({latest.tag}){published?` · published ${published}`:''}.</p>
+      {latest.asset?.sha256&&<Row k={`${latest.asset.name} SHA-256`}><Mono value={latest.asset.sha256} label={`${latest.asset.name} SHA-256`}/></Row>}
+      {current?.update_command&&<Row k="Update via terminal"><Mono value={current.update_command} label="package manager update command"/></Row>}
     </div>}
+    {result?.status==='unknown'&&latest&&<p className="sk-hint">Latest published release is {latest.label} ({latest.tag}). This copy isn’t from a tagged desktop build, so compare versions on the release page.</p>}
     {result?.status==='up_to_date'&&<p className="sk-hint">You have the latest published release for this channel.</p>}
     {error&&<Callout tone="bad" role="alert">Could not check for updates. {explainError(error)}</Callout>}
   </article>;
@@ -114,7 +125,7 @@ export function SovereignSettings({page,busy,theme,registryFingerprint,backups,e
       </Choice>
     </div>
     <p className="sk-hint sk-pad">Saving or restoring a model never runs it or grants permission to execute repository code, and receiving never starts sharing.</p>
-    {registryFingerprint&&<Mono value={registryFingerprint} label="registry root fingerprint"/>}
+    {registryFingerprint&&<Row k="Foxlight registry root fingerprint"><Mono value={registryFingerprint} label="registry root fingerprint"/></Row>}
 
     <h2 className="sk-section-title" id="settings-sharing">Sharing</h2>
     <div className="sk-cards">

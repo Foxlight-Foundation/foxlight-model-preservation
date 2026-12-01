@@ -149,15 +149,17 @@ h1:focus,h2:focus {outline:none;}
 .sk-btn {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:9px 16px;border-radius:var(--radius-control);border:1px solid transparent;background:transparent;color:var(--text-2);font-size:14px;font-weight:600;line-height:1.25;text-align:center;text-decoration:none;cursor:pointer;transition:color var(--fast) var(--ease),background-color var(--fast) var(--ease),border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease);}
 .sk-btn .sk-icon {width:16px;height:16px;}
 .sk-btn:disabled {cursor:not-allowed;}
-.sk-btn:disabled:not(.sk-solid) {opacity:.5;}
+.sk-btn:disabled:not(.sk-solid):not(.sk-danger),.sk-btn:has(input:disabled) {opacity:.5;cursor:not-allowed;}
 .sk-outline {color:var(--text-1);border-color:var(--line-strong);background:var(--fill-hover);}
 .sk-outline:hover:enabled,a.sk-outline:hover {background:var(--fill-press);border-color:rgba(255,255,255,.3);color:var(--text-1);}
 .sk-quiet {color:var(--text-3);}
 .sk-quiet:hover:enabled {background:var(--fill-hover);color:var(--text-1);}
 .sk-solid {background:var(--solid-star);color:var(--on-solid);border-color:transparent;text-shadow:none;}
 .sk-solid:hover:enabled,a.sk-solid:hover {background:var(--solid-star-hot);color:var(--on-solid);box-shadow:0 6px 20px rgba(255,162,74,.25);}
+.sk-danger {background:var(--fill-bad);color:var(--ink-bad);border-color:var(--line-bad);text-shadow:none;}
+.sk-danger:hover:enabled {background:rgba(255,107,107,.24);border-color:var(--ink-bad);color:var(--text-1);}
 /* A disabled commit stays readable but clearly unavailable (Horizon 3g). */
-.sk-solid:disabled {background:var(--fill-press);border-color:var(--line-hair);color:var(--text-4);}
+.sk-solid:disabled,.sk-danger:disabled {background:var(--fill-press);border-color:var(--line-hair);color:var(--text-4);}
 .sk-sm {min-height:30px;padding:4px 10px;font-size:13px;}
 .sk-icon-btn {display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex:none;border-radius:50%;border:1px solid transparent;background:transparent;color:var(--text-3);cursor:pointer;transition:color var(--fast) var(--ease),background-color var(--fast) var(--ease),border-color var(--fast) var(--ease);}
 .sk-icon-btn:hover {color:var(--text-1);background:var(--fill-hover);}
@@ -322,8 +324,11 @@ h1:focus,h2:focus {outline:none;}
 .sk-key {display:block;margin-top:4px;}
 .sk-keys {display:grid;gap:6px;margin:8px 0;}
 .sk-keys > .sk-value {padding:8px 10px;border-radius:var(--radius-control);background:var(--ridge-2);border:1px solid var(--line-hair);}
-.sk-copy {display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;flex:none;border:0;border-radius:6px;background:transparent;color:var(--text-3);cursor:pointer;transition:color var(--fast) var(--ease),background-color var(--fast) var(--ease);}
+.sk-copy {display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;height:28px;padding:0 6px;flex:none;border:0;border-radius:6px;background:transparent;color:var(--text-3);cursor:pointer;transition:color var(--fast) var(--ease),background-color var(--fast) var(--ease);}
 .sk-copy:hover {color:var(--text-1);background:var(--fill-hover);}
+.sk-copy[data-copied="true"] {color:var(--ink-ok);background:var(--fill-ok);}
+.sk-copy-label {font-size:12px;font-weight:600;line-height:1;}
+.sk-mono {font:400 13px/1.6 var(--mono);overflow-wrap:anywhere;}
 .sk-list {list-style:none;margin:0;padding:0;display:grid;gap:12px;}
 .sk-list-row {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line-hair);font-size:14px;}
 .sk-list-row:first-child {border-top:0;}
@@ -537,12 +542,16 @@ main[inert] .sk-scrim {opacity:0;}
 @media (max-width:1100px) {
   .sk-results {grid-template-columns:minmax(0,1fr);}
   .sk-selected {display:none;}
+  .sk-search:has(.sk-search-meta) .sk-input {padding-right:18px;}
+  .sk-search-meta {position:static;transform:none;display:block;margin-top:8px;white-space:normal;}
 }
 @media (max-width:980px) {
   :root {--gutter:24px;}
-  .sk-header-inner {gap:12px;}
+  .sk-header-inner {grid-template-columns:auto 1fr auto;gap:12px;}
   .sk-nav-item {padding:7px 12px;}
   .sk-product {display:none;}
+  .sk-wide-only {display:none;}
+  .sk-narrow-only {display:inline;}
 }
 
 /* Phones (Horizon 3h): slim header, bottom tab bar, full-screen sheets */

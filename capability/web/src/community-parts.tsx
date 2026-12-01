@@ -93,15 +93,24 @@ const gib=1024**3;
 /** Suggested limits when the owner turns limits on. */
 export const SUGGESTED_LIMITS:[number,number]=[20*gib,300*gib];
 
+const parseGib=(raw:string)=>{const trimmed=raw.trim();if(!trimmed)return 0;const n=Number(trimmed);return Number.isFinite(n)&&n>0?Math.round(n*gib):0;};
+const formatGib=(value:number|null)=>value===null?'':String(Number((value/gib).toFixed(6)));
+
 /** Opt-in upload limits: off means no daily or monthly cap; uploads are still counted. */
 export function UploadLimits({daily,monthly,onChange,required,disabled}:{daily:number|null;monthly:number|null;onChange:(daily:number|null,monthly:number|null)=>void;required?:ReactNode;disabled?:boolean}){
  const on=daily!==null||monthly!==null;
- const field=(text:string,value:number|null,update:(next:number)=>void)=><label className="sk-field"><span>{text}</span><input className="sk-input" type="number" min={0.001} step="any" disabled={disabled} value={value===null?'':value/gib} onChange={event=>update(Math.round(Number(event.target.value)*gib))}/></label>;
+ const [prevDaily,setPrevDaily]=useState(daily);
+ const [prevMonthly,setPrevMonthly]=useState(monthly);
+ const [dailyText,setDailyText]=useState(()=>formatGib(daily));
+ const [monthlyText,setMonthlyText]=useState(()=>formatGib(monthly));
+ if(daily!==prevDaily){setPrevDaily(daily);if(daily===null)setDailyText('');else if(parseGib(dailyText)!==daily)setDailyText(formatGib(daily));}
+ if(monthly!==prevMonthly){setPrevMonthly(monthly);if(monthly===null)setMonthlyText('');else if(parseGib(monthlyText)!==monthly)setMonthlyText(formatGib(monthly));}
+ const field=(text:string,draft:string,setDraft:(raw:string)=>void,update:(next:number)=>void)=><label className="sk-field"><span>{text}</span><input className="sk-input" type="text" inputMode="decimal" disabled={disabled} value={draft} onChange={event=>{const raw=event.target.value;setDraft(raw);update(parseGib(raw));}}/></label>;
  const invalid=on&&!limitsValid(daily,monthly);
  return <div className="sk-upload-limits">
   <label className="sk-consent"><input type="checkbox" role="switch" aria-checked={on} checked={on} disabled={disabled||Boolean(required)} onChange={event=>event.target.checked?onChange(...SUGGESTED_LIMITS):onChange(null,null)}/><span><strong>Limit uploads</strong><small>{on?'Sharing pauses for the day or the month once a limit is reached, and resumes when it renews.':'No upload limit. Uploads are counted and shown here, but never stopped. Serving popular models can use a lot of bandwidth, and on a metered connection or paid hosting that can cost money.'}</small></span></label>
   {required&&<p className="sk-hint">{required}</p>}
-  {on&&<div className="sk-upload-fields">{field('Upload limit per day (GB)',daily,next=>onChange(next,monthly))}{field('Upload limit per month (GB)',monthly,next=>onChange(daily,next))}</div>}
+  {on&&<div className="sk-upload-fields">{field('Upload limit per day (GB)',dailyText,setDailyText,next=>onChange(next,monthly))}{field('Upload limit per month (GB)',monthlyText,setMonthlyText,next=>onChange(daily,next))}</div>}
   {invalid&&<Callout tone="bad">Each limit needs a positive value, and the daily limit can’t be larger than the monthly one.</Callout>}
  </div>;
 }

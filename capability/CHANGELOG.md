@@ -6,6 +6,12 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Web UI polish & stability:
+  - Add a native **Choose folder** button to **Library → Add from folder**, keep the sheet open on plan errors, and handle non-JSON error responses and non-finite byte counts safely (`client.ts`).
+  - Fix multi-character typeahead in custom `Select`, visible `"Copied"` feedback in `CopyButton`, `Help` tooltip focus retention, decimal/Backspace editing in `UploadLimits`, danger styling on irreversible **Remove from Library**, and Horizon `Progress` bars for downloads and library moves.
+  - Exclude reserved Hugging Face paths (`/datasets`, `/spaces`, `/collections`, etc.) from direct repository paste, guard chained async flows (`DirectFind`, `PirateFind`, `HeldFind`), map missing backend error codes, keep background sections mounted behind portaled sheets (`inert` via `useSheetOpen()`), show explicit expired-review notes, and surface direct installer downloads + `"unknown"` build status in **Settings → Updates**.
+  - Improve responsive layout between `980px` and `1100px` and add one-click copy buttons for mirror and cloud bucket addresses.
+
 - Desktop bridge & local HTTP server hardening (`desktop.py`, `server.py`):
   - Expand `DesktopClient.allowed` with missing user-facing refusal codes (`adopt_*`, `held_copy_needs_swarm`, `terms_acceptance_required`, `reveal_unavailable`, `community_upload_limit_invalid`, etc.), wrap `PreservationError` in `library()` and `metadata()`, and add `POST /api/desktop-adopt-folder-choose` for raw local folder selection.
   - Add per-action `CONTROL_TIMEOUTS` for slow controls (`desktop-adopt-folder-choose`, `desktop-update-check`, `desktop-backup-review/setup`, `desktop-copy-remove`, `desktop-activity-remove`, `desktop-library-move`), raise response ceiling to 512 KiB for large model-review endpoints, increase concurrent slots from 8 to 24, surface `CoreRefused` on `PUT /api/upload/<id>`, and silence benign disconnect errors on local downloads.

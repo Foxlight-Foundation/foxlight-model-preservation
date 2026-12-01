@@ -11,12 +11,12 @@ const count=(value:number)=>value>=1e6?`${(value/1e6).toFixed(1)}M`:value>=1e3?`
 const fileName=(path:string)=>path.split('/').at(-1)??path;
 
 /** Hugging Face as a Find source: opt-in search, then an exact file review. */
-export function HubFind({query,enabled,busy,kept={},seeds={},pirateFace=false,explainError,onEnabled,onPlan,onFound}:{query:string;enabled:boolean;busy:boolean;kept?:Record<string,number>;seeds?:Record<string,number>;pirateFace?:boolean;explainError:(code:string)=>string;onEnabled:()=>Promise<void>;onPlan:(body:Record<string,unknown>)=>Promise<void>;onFound?:(repositories:string[])=>void}) {
+export function HubFind({query,enabled,busy,kept={},seeds={},pirateFace=false,explainError,onEnabled,onPlan,onFound}:{query:string;enabled:boolean;busy:boolean;kept?:Record<string,number>;seeds?:Record<string,number>;pirateFace?:boolean;explainError:(code:string)=>string;onEnabled:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onFound?:(repositories:string[])=>void}) {
   const [results,setResults]=useState<HubResult[]|null>(null),[error,setError]=useState(''),[searching,setSearching]=useState(false),[open,setOpen]=useState<string|null>(null);
   const searches=useRef(0),found=useRef(onFound);found.current=onFound;
   const words=query.trim();
   useEffect(()=>{found.current?.(results?.map(item=>item.repository)??[]);},[results]);
-  useEffect(()=>{if(!enabled||!words){setResults(null);setError('');return;}const sequence=++searches.current;setSearching(true);const timer=setTimeout(()=>{void api<{results:HubResult[]}>('desktop-hub-search',{query:words}).then(value=>{if(sequence===searches.current){setResults(value.results);setError('');}}).catch(err=>{if(sequence===searches.current)setError(err instanceof Error?err.message:'hub_unavailable');}).finally(()=>{if(sequence===searches.current)setSearching(false);});},450);return()=>{clearTimeout(timer);searches.current++;};},[enabled,words]);
+  useEffect(()=>{if(!enabled||!words){setResults(null);setError('');setSearching(false);return;}const sequence=++searches.current;setSearching(true);const timer=setTimeout(()=>{void api<{results:HubResult[]}>('desktop-hub-search',{query:words}).then(value=>{if(sequence===searches.current){setResults(value.results);setError('');}}).catch(err=>{if(sequence===searches.current)setError(err instanceof Error?err.message:'hub_unavailable');}).finally(()=>{if(sequence===searches.current)setSearching(false);});},450);return()=>{clearTimeout(timer);searches.current++;};},[enabled,words]);
   // Turned on and off from Browse's source toggles.
   if(!enabled)return null;
   if(!words)return null;
@@ -33,13 +33,12 @@ export function HubFind({query,enabled,busy,kept={},seeds={},pirateFace=false,ex
   </section>;
 }
 
-export function HubFiles({repository,revision,busy,pirateFace=false,explainError,onClose,onPlan,onCheckPirate}:{repository:string;revision?:string|null;busy:boolean;pirateFace?:boolean;explainError:(code:string)=>string;onClose:()=>void;onPlan:(body:Record<string,unknown>)=>Promise<void>;onCheckPirate?:()=>void}) {
+export function HubFiles({repository,revision,busy,pirateFace=false,explainError,onClose,onPlan,onCheckPirate}:{repository:string;revision?:string|null;busy:boolean;pirateFace?:boolean;explainError:(code:string)=>string;onClose:()=>void;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onCheckPirate?:()=>void}) {
   const [review,setReview]=useState<HubReview|null>(null),[selected,setSelected]=useState<Set<string>>(new Set()),[variant,setVariant]=useState<string|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
-  const reads=useRef(0);
-  useEffect(()=>{const sequence=++reads.current;setLoading(true);void api<HubReview>('desktop-hub-review',{repository,...(review?{revision:review.revision}:revision?{revision}:{}),...(variant?{variant}:{})}).then(value=>{if(sequence!==reads.current)return;setReview(value);setSelected(new Set(value.default_files));setError('');}).catch(err=>{if(sequence===reads.current)setError(err instanceof Error?err.message:'hub_unavailable');}).finally(()=>{if(sequence===reads.current)setLoading(false);});return()=>{reads.current++;};
-    // The pinned revision is reused once known; a variant change re-derives the default files.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[repository,variant]);
+  const reads=useRef(0),pinnedFor=useRef<{repo:string;rev:string}|null>(null);
+  useEffect(()=>{if(pinnedFor.current&&pinnedFor.current.repo!==repository){pinnedFor.current=null;setReview(null);setVariant(null);setSelected(new Set());setError('');}},[repository]);
+  useEffect(()=>{const sequence=++reads.current;setLoading(true);const rev=pinnedFor.current?.repo===repository?pinnedFor.current.rev:revision;void api<HubReview>('desktop-hub-review',{repository,...(rev?{revision:rev}:{}),...(variant?{variant}:{})}).then(value=>{if(sequence!==reads.current)return;pinnedFor.current={repo:repository,rev:value.revision};setReview(value);setSelected(new Set(value.default_files));setError('');}).catch(err=>{if(sequence===reads.current)setError(err instanceof Error?err.message:'hub_unavailable');}).finally(()=>{if(sequence===reads.current)setLoading(false);});return()=>{reads.current++;};
+  },[repository,revision,variant]);
   if(error)return <><Callout tone="bad" role="alert">{explainError(error)}</Callout>{error==='hub_not_found'&&onCheckPirate&&<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={onCheckPirate}>Check Pirate Face for a rescued copy</button><button className="sk-btn sk-quiet" onClick={onClose}>Close</button></div>}{!(error==='hub_not_found'&&onCheckPirate)&&<div className="sk-actions"><button className="sk-btn sk-quiet" onClick={onClose}>Close</button></div>}</>;
   if(!review)return <p className="sk-hint" role="status">Reading this model’s files…</p>;
   const total=review.files.filter(file=>selected.has(file.path)).reduce((sum,file)=>sum+file.size_bytes,0);
@@ -60,9 +59,11 @@ export function HubToken({user,busy,explainError,onChange}:{user:string|null;bus
   const [token,setToken]=useState(''),[working,setWorking]=useState(false),[error,setError]=useState('');
   async function run(action:string,body:Record<string,unknown>){setWorking(true);setError('');try{await api(action,body);setToken('');await onChange();}catch(err){setError(err instanceof Error?err.message:'hub_unavailable');}finally{setWorking(false);}}
   if(user)return <div className="sk-hub-token"><p>Connected to Hugging Face as <strong>{user}</strong>. Downloads use your account’s higher limits and can include models you’ve been given access to.</p><button className="sk-btn sk-quiet" disabled={busy||working} onClick={()=>void run('desktop-hub-token-remove',{})}>Remove Hugging Face token</button>{error&&<Callout tone="bad" role="alert">{explainError(error)}</Callout>}</div>;
+  const validToken=/^hf_[A-Za-z0-9]{20,200}$/.test(token);
   return <div className="sk-hub-token"><p>Optional: add a Hugging Face access token for faster downloads and models you’ve been given access to. Create a <strong>read</strong> token at huggingface.co under Settings → Access Tokens. Sovereign checks it with Hugging Face, keeps it in this computer’s keychain, and sends it only to huggingface.co.</p>
     <label className="sk-field" htmlFor="hub-token"><span>Hugging Face token</span><input id="hub-token" className="sk-input" type="password" autoComplete="off" spellCheck={false} placeholder="hf_…" maxLength={210} value={token} onChange={event=>setToken(event.target.value.trim())}/></label>
-    <div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy||working||!/^hf_[A-Za-z0-9]{20,200}$/.test(token)} onClick={()=>void run('desktop-hub-token-set',{token})}>{working?'Checking…':'Save token'}</button></div>
+    {token.length>0&&!validToken&&<p className="sk-hint">Tokens start with <code>hf_</code> followed by 20–200 letters and numbers.</p>}
+    <div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy||working||!validToken} onClick={()=>void run('desktop-hub-token-set',{token})}>{working?'Checking…':'Save token'}</button></div>
     {error&&<Callout tone="bad" role="alert">{explainError(error)}</Callout>}</div>;
 }
 
