@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import WebKit
 
@@ -20,8 +21,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     let owner = LocalProcess()
     private var statusItem: NSStatusItem?
     private weak var mainWindow: NSWindow?
+    private var startHidden = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        startHidden = launchedInBackground()
         owner.onUnexpectedStop = { [weak self] in
             self?.showMainWindow()
         }
@@ -29,11 +32,28 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         installMenuBarItem()
     }
 
+    private func launchedInBackground() -> Bool {
+        if CommandLine.arguments.contains("--background") {
+            return true
+        }
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == AEEventID(kAEOpenApplication),
+              let prop = event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData)) else {
+            return false
+        }
+        return prop.enumCodeValue == DescType(keyAELaunchedAsLogInItem)
+    }
+
     func registerMainWindow(_ window: NSWindow) {
         guard mainWindow !== window else { return }
         mainWindow = window
         window.isReleasedWhenClosed = false
         window.delegate = self
+        if startHidden {
+            startHidden = false
+            // Launched quietly at sign-in: stay in the menu bar until opened.
+            window.orderOut(nil)
+        }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -196,6 +216,7 @@ struct LibraryWebView: NSViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "chooseBackupFolder")
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "chooseLibraryFolder")
+        configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "startAtSignIn")
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
@@ -208,10 +229,17 @@ struct LibraryWebView: NSViewRepresentable {
         let base: URL
         init(base: URL) { self.base = base }
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
-            let library = message.name == "chooseLibraryFolder"
-            guard message.name == "chooseBackupFolder" || library, message.frameInfo.isMainFrame,
+            guard message.frameInfo.isMainFrame,
                   let url = message.frameInfo.request.url, permitted(url),
-                  let body = message.body as? [String: Any], body.isEmpty else {
+                  let body = message.body as? [String: Any] else {
+                replyHandler(nil, "Native actions are available only from Sovereign."); return
+            }
+            if message.name == "startAtSignIn" {
+                handleStartAtSignIn(body: body, replyHandler: replyHandler)
+                return
+            }
+            let library = message.name == "chooseLibraryFolder"
+            guard (message.name == "chooseBackupFolder" || library), body.isEmpty else {
                 replyHandler(nil, "Folder selection is available only from Sovereign."); return
             }
             let panel = NSOpenPanel()
@@ -222,6 +250,49 @@ struct LibraryWebView: NSViewRepresentable {
                 : "Choose a connected drive or folder. Sovereign will review a dedicated backup folder before creating it."
             panel.begin { result in
                 replyHandler(result == .OK ? panel.url?.appendingPathComponent(library ? "Sovereign Library" : "Sovereign Backups").path : nil, nil)
+            }
+        }
+        private func hasDataDirectoryFlag() -> Bool {
+            if let index = CommandLine.arguments.firstIndex(of: "--data-directory"), index + 1 < CommandLine.arguments.count {
+                return CommandLine.arguments[index + 1].hasPrefix("/")
+            }
+            return false
+        }
+        private func startAtSignInState() -> [String: Any] {
+            if hasDataDirectoryFlag() {
+                return ["supported": false, "enabled": false, "requiresApproval": false]
+            }
+            switch SMAppService.mainApp.status {
+            case .enabled:
+                return ["supported": true, "enabled": true, "requiresApproval": false]
+            case .requiresApproval:
+                return ["supported": true, "enabled": false, "requiresApproval": true]
+            default:
+                return ["supported": true, "enabled": false, "requiresApproval": false]
+            }
+        }
+        private func handleStartAtSignIn(body: [String: Any], replyHandler: @escaping (Any?, String?) -> Void) {
+            if body.isEmpty {
+                replyHandler(startAtSignInState(), nil)
+                return
+            }
+            if hasDataDirectoryFlag() {
+                replyHandler(nil, "Start at sign-in is only available for your default Library."); return
+            }
+            guard body.count == 1, let enabled = body["enabled"] as? Bool else {
+                replyHandler(nil, "Invalid start-at-sign-in request."); return
+            }
+            do {
+                if enabled {
+                    if SMAppService.mainApp.status != .enabled {
+                        try SMAppService.mainApp.register()
+                    }
+                } else if SMAppService.mainApp.status != .notRegistered {
+                    try SMAppService.mainApp.unregister()
+                }
+                replyHandler(startAtSignInState(), nil)
+            } catch {
+                replyHandler(nil, "macOS could not update the Login Items setting.")
             }
         }
         func permitted(_ url: URL) -> Bool {

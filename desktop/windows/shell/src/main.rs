@@ -28,6 +28,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::{CreateMutexW, CREATE_NO_WINDOW};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -48,6 +49,8 @@ const MENU_OPEN: usize = 1001;
 const MENU_NOTE: usize = 1002;
 const MENU_QUIT: usize = 1003;
 const TRAY_TOOLTIP: &str = "Sovereign \u{00b7} Model Library";
+const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const RUN_VALUE: PCWSTR = w!("Sovereign");
 const QUIT_TIMER: usize = 1;
 const QUIT_WAIT_MS: u32 = 30_000;
 /// Puts the plain title back a while after a save finished.
@@ -74,7 +77,8 @@ const BRIDGE: &str = r#"(() => {
     const reply = event.data, waiting = pending.get(reply && reply.id);
     if (!waiting) return;
     pending.delete(reply.id);
-    if (reply.error) waiting.reject(new Error(reply.error)); else waiting.resolve(reply.path);
+    if (reply.error) waiting.reject(new Error(reply.error));
+    else waiting.resolve('result' in reply ? reply.result : reply.path);
   });
   const handler = (name) => ({ postMessage: (body) => new Promise((resolve, reject) => {
     const id = ++next;
@@ -84,6 +88,7 @@ const BRIDGE: &str = r#"(() => {
   Object.defineProperty(window, 'webkit', { value: Object.freeze({ messageHandlers: Object.freeze({
     chooseBackupFolder: handler('chooseBackupFolder'),
     chooseLibraryFolder: handler('chooseLibraryFolder'),
+    startAtSignIn: handler('startAtSignIn'),
   }) }) });
 })();"#;
 
@@ -102,6 +107,7 @@ struct App {
     message: Option<&'static str>,
     quitting: bool,
     tray_installed: bool,
+    allow_autostart: bool,
     font: HFONT,
     /// Saves the person chose a place for that WebView2 has not finished.
     saves: Vec<Save>,
@@ -219,6 +225,11 @@ fn main() {
         // For build checks: report the runtime without opening any window.
         std::process::exit(if webview_available() { 0 } else { 3 });
     }
+    if arguments.iter().any(|a| a == "--remove-start-at-sign-in") {
+        // Called by the MSI only on true uninstall, never during an upgrade.
+        let _ = set_start_at_sign_in(false);
+        return;
+    }
     if let Err(error) = run(&arguments) {
         fatal(&format!("Sovereign could not open its window ({error})."));
     }
@@ -227,15 +238,18 @@ fn main() {
 fn run(arguments: &[String]) -> windows::core::Result<()> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     // One window per signed-in person: a second launch brings the first forward,
-    // even when hidden in the system tray.
+    // even when hidden in the system tray (unless launched quietly at sign-in).
+    let background = has_background_flag(arguments);
     let _single = unsafe { CreateMutexW(None, true, w!("Local\\Foxlight.Sovereign.App"))? };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        if let Ok(existing) = unsafe { FindWindowW(CLASS, PCWSTR::null()) } {
-            unsafe {
-                let _ = PostMessageW(Some(existing), WM_SHOW_WINDOW, WPARAM(0), LPARAM(0));
-                let _ = ShowWindow(existing, SW_SHOW);
-                let _ = ShowWindow(existing, SW_RESTORE);
-                let _ = SetForegroundWindow(existing);
+        if !background {
+            if let Ok(existing) = unsafe { FindWindowW(CLASS, PCWSTR::null()) } {
+                unsafe {
+                    let _ = PostMessageW(Some(existing), WM_SHOW_WINDOW, WPARAM(0), LPARAM(0));
+                    let _ = ShowWindow(existing, SW_SHOW);
+                    let _ = ShowWindow(existing, SW_RESTORE);
+                    let _ = SetForegroundWindow(existing);
+                }
             }
         }
         return Ok(());
@@ -258,6 +272,7 @@ fn run(arguments: &[String]) -> windows::core::Result<()> {
     TASKBAR_CREATED.store(taskbar_created, Ordering::Relaxed);
     let window = create_window()?;
     let tray_installed = install_tray_icon(window);
+    let allow_autostart = !has_data_directory_flag(arguments);
     let font = message_font();
     APP.with(|cell| {
         *cell.borrow_mut() = Some(App {
@@ -270,15 +285,18 @@ fn run(arguments: &[String]) -> windows::core::Result<()> {
             message: Some(OPENING),
             quitting: false,
             tray_installed,
+            allow_autostart,
             font,
             saves: Vec::new(),
             quit_after_saves: false,
             title: TITLE.to_owned(),
         })
     });
-    unsafe {
-        let _ = ShowWindow(window, SW_SHOWDEFAULT);
-        let _ = UpdateWindow(window);
+    if !(background && tray_installed) {
+        unsafe {
+            let _ = ShowWindow(window, SW_SHOWDEFAULT);
+            let _ = UpdateWindow(window);
+        }
     }
     start_library(window, arguments);
     if let Err(error) = create_webview(window) {
@@ -642,15 +660,21 @@ fn watch_messages(webview: &ICoreWebView2, window: HWND) -> windows::core::Resul
             .get("name")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("");
-        let empty = message
-            .get("body")
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|b| b.is_empty());
+        let body = message.get("body").and_then(serde_json::Value::as_object);
+        let allowed = current_base().is_some_and(|base| permitted(&base, &source));
+        if name == "startAtSignIn" {
+            let allow_autostart = with_app(|app| app.allow_autostart).unwrap_or(false);
+            let reply = if !allowed {
+                serde_json::json!({ "id": id, "error": "Native actions are available only from Sovereign." })
+            } else {
+                handle_start_at_sign_in(id, body, allow_autostart)
+            };
+            unsafe { sender.PostWebMessageAsJson(&HSTRING::from(reply.to_string()))? };
+            return Ok(());
+        }
+        let empty = body.is_some_and(|b| b.is_empty());
         let library = name == "chooseLibraryFolder";
-        if !(library || name == "chooseBackupFolder")
-            || !empty
-            || !current_base().is_some_and(|base| permitted(&base, &source))
-        {
+        if !(library || name == "chooseBackupFolder") || !empty || !allowed {
             let refusal = serde_json::json!({ "id": id, "error": "Folder selection is available only from Sovereign." });
             unsafe { sender.PostWebMessageAsJson(&HSTRING::from(refusal.to_string()))? };
         } else {
@@ -1050,6 +1074,162 @@ fn paint(window: HWND) {
             SelectObject(context, previous);
         }
         let _ = EndPaint(window, &paint);
+    }
+}
+
+fn has_background_flag(arguments: &[String]) -> bool {
+    arguments.iter().any(|arg| arg == "--background")
+}
+
+fn has_data_directory_flag(arguments: &[String]) -> bool {
+    arguments
+        .iter()
+        .position(|arg| arg == "--data-directory")
+        .and_then(|index| arguments.get(index + 1))
+        .is_some_and(|path| Path::new(path).is_absolute())
+}
+
+fn format_autostart_command(exe: &Path) -> String {
+    format!("\"{}\" --background", exe.display())
+}
+
+fn autostart_matches_exe(stored: &str, exe: &Path) -> bool {
+    stored
+        .trim()
+        .eq_ignore_ascii_case(&format_autostart_command(exe))
+}
+
+fn utf16_nul_bytes(text: &str) -> Vec<u8> {
+    text.encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+fn decode_utf16_nul_bytes(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_le_bytes)
+        .take_while(|&unit| unit != 0)
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+fn read_start_at_sign_in() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    unsafe {
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, None, KEY_READ, &mut key) != ERROR_SUCCESS {
+            return false;
+        }
+        let mut kind = REG_VALUE_TYPE::default();
+        let mut size = 0u32;
+        let query = RegQueryValueExW(key, RUN_VALUE, None, Some(&mut kind), None, Some(&mut size));
+        let enabled = if query == ERROR_SUCCESS && kind == REG_SZ && size > 0 && size <= 8192 {
+            let mut buffer = vec![0u8; size as usize];
+            if RegQueryValueExW(
+                key,
+                RUN_VALUE,
+                None,
+                Some(&mut kind),
+                Some(buffer.as_mut_ptr()),
+                Some(&mut size),
+            ) == ERROR_SUCCESS
+            {
+                let stored = decode_utf16_nul_bytes(&buffer[..size as usize]);
+                autostart_matches_exe(&stored, &exe)
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let _ = RegCloseKey(key);
+        enabled
+    }
+}
+
+fn set_start_at_sign_in(enabled: bool) -> std::result::Result<bool, &'static str> {
+    let exe = std::env::current_exe().map_err(|_| "Could not locate Sovereign.exe.")?;
+    unsafe {
+        let mut key = HKEY::default();
+        let opened = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            None,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut key,
+            None,
+        );
+        if opened != ERROR_SUCCESS {
+            return Err("Windows did not allow updating startup apps.");
+        }
+        let result = if enabled {
+            let bytes = utf16_nul_bytes(&format_autostart_command(&exe));
+            if RegSetValueExW(key, RUN_VALUE, None, REG_SZ, Some(&bytes)) == ERROR_SUCCESS {
+                Ok(true)
+            } else {
+                Err("Windows did not allow saving the startup entry.")
+            }
+        } else {
+            let deleted = RegDeleteValueW(key, RUN_VALUE);
+            if deleted == ERROR_SUCCESS || deleted == ERROR_FILE_NOT_FOUND {
+                Ok(false)
+            } else {
+                Err("Windows did not allow removing the startup entry.")
+            }
+        };
+        let _ = RegCloseKey(key);
+        result
+    }
+}
+
+fn handle_start_at_sign_in(
+    id: u64,
+    body: Option<&serde_json::Map<String, serde_json::Value>>,
+    allow_autostart: bool,
+) -> serde_json::Value {
+    let Some(body) = body else {
+        return serde_json::json!({ "id": id, "error": "Invalid start-at-sign-in request." });
+    };
+    if !allow_autostart {
+        if body.is_empty() {
+            return serde_json::json!({
+                "id": id,
+                "result": { "supported": false, "enabled": false, "requiresApproval": false }
+            });
+        }
+        return serde_json::json!({
+            "id": id,
+            "error": "Start at sign-in is only available for your default Library."
+        });
+    }
+    if body.is_empty() {
+        return serde_json::json!({
+            "id": id,
+            "result": { "supported": true, "enabled": read_start_at_sign_in(), "requiresApproval": false }
+        });
+    }
+    match (
+        body.len(),
+        body.get("enabled").and_then(serde_json::Value::as_bool),
+    ) {
+        (1, Some(enabled)) => match set_start_at_sign_in(enabled) {
+            Ok(state) => serde_json::json!({
+                "id": id,
+                "result": { "supported": true, "enabled": state, "requiresApproval": false }
+            }),
+            Err(error) => serde_json::json!({ "id": id, "error": error }),
+        },
+        _ => serde_json::json!({ "id": id, "error": "Invalid start-at-sign-in request." }),
     }
 }
 
@@ -1539,5 +1719,46 @@ mod tests {
         assert!(is_tray_menu_event(WM_RBUTTONUP));
         assert!(is_tray_menu_event(WM_CONTEXTMENU));
         assert!(!is_tray_menu_event(WM_LBUTTONUP));
+    }
+
+    #[test]
+    fn autostart_command_quotes_exe_path_and_roundtrips_utf16() {
+        let exe = Path::new(r"C:\Users\Alice Smith\AppData\Local\Programs\Sovereign\Sovereign.exe");
+        let formatted = format_autostart_command(exe);
+        assert_eq!(
+            formatted,
+            r#""C:\Users\Alice Smith\AppData\Local\Programs\Sovereign\Sovereign.exe" --background"#
+        );
+        let bytes = utf16_nul_bytes(&formatted);
+        assert_eq!(decode_utf16_nul_bytes(&bytes), formatted);
+        assert!(autostart_matches_exe(&formatted.to_lowercase(), exe));
+        assert!(!autostart_matches_exe(
+            r#""C:\Other\Sovereign.exe" --background"#,
+            exe
+        ));
+        assert!(has_background_flag(&[
+            "Sovereign.exe".to_owned(),
+            "--background".to_owned()
+        ]));
+        assert!(!has_background_flag(&["Sovereign.exe".to_owned()]));
+        assert!(has_data_directory_flag(&[
+            "Sovereign.exe".to_owned(),
+            "--data-directory".to_owned(),
+            r"C:\Isolated\Library".to_owned()
+        ]));
+        assert!(!has_data_directory_flag(&["Sovereign.exe".to_owned()]));
+        let empty = serde_json::Map::new();
+        assert_eq!(
+            handle_start_at_sign_in(7, Some(&empty), false),
+            serde_json::json!({
+                "id": 7,
+                "result": { "supported": false, "enabled": false, "requiresApproval": false }
+            })
+        );
+        let mut enable = serde_json::Map::new();
+        enable.insert("enabled".to_owned(), serde_json::Value::Bool(true));
+        assert!(handle_start_at_sign_in(8, Some(&enable), false)
+            .get("error")
+            .is_some());
     }
 }

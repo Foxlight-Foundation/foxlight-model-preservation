@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Optional **Start Sovereign when I sign in** setting across all three native desktop shells (off by default, launching quietly into the menu bar or system tray without starting any download or sharing on its own):
+  - macOS (`SMAppService.mainApp` Login Items + quiet `--background`/login-item start),
+  - Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` + `--background`, cleaned up automatically on MSI uninstall),
+  - Linux (per-user XDG autostart `~/.config/autostart/ai.foxlight.sovereign.desktop` + `--background` with automatic window reveal if no tray host registers).
+
 - Desktop shell tray parity across Windows, Linux, and macOS:
   - Windows (`desktop/windows/shell`) adds a native system tray icon (`Shell_NotifyIconW`) with **Open Sovereign**, **Closing the window keeps sharing running**, and **Quit Sovereign**, hides to the tray on window close (with safe quit fallback if no tray exists), recovers the icon on Explorer restarts, restores hidden windows on relaunch, and stops cleanly on Windows sign-out (`WM_ENDSESSION`).
   - Linux (`desktop/linux/sovereign-linux.py`) adds a dependency-free `StatusNotifierItem` + `com.canonical.dbusmenu` tray icon over `Gio.DBus` with single-instance `Gtk.Application` reactivation and safe quit fallback when no tray host is registered.

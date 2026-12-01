@@ -7,16 +7,48 @@ runtime. This process installs/starts no service, router or sharing worker.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import signal
 import subprocess
+import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 STARTUP = re.compile(r"Sovereign: (http://127\.0\.0\.1:[0-9]{1,5}/s/[0-9a-f]{64}/)\n")
+
+AUTOSTART_FILENAME = "ai.foxlight.sovereign.desktop"
+AUTOSTART_EXEC = "/usr/bin/sovereign"
+LINUX_BRIDGE = """\
+(() => {
+  if (window.top !== window || !window.webkit || !window.webkit.messageHandlers) return;
+  const raw = window.webkit.messageHandlers.sovereignNative;
+  if (!raw) return;
+  const pending = new Map();
+  let next = 0;
+  Object.defineProperty(window, '__sovereignNativeReply', {
+    value: (reply) => {
+      const waiting = pending.get(reply && reply.id);
+      if (!waiting) return;
+      pending.delete(reply.id);
+      if (reply.error) waiting.reject(new Error(reply.error));
+      else waiting.resolve(reply.result);
+    },
+  });
+  Object.defineProperty(window.webkit.messageHandlers, 'startAtSignIn', {
+    value: Object.freeze({
+      postMessage: (body) => new Promise((resolve, reject) => {
+        const id = ++next;
+        pending.set(id, { resolve, reject });
+        raw.postMessage(JSON.stringify({ id, name: 'startAtSignIn', body }));
+      }),
+    }),
+  });
+})();
+"""
 
 SNI_OBJECT_PATH = "/StatusNotifierItem"
 DBUSMENU_OBJECT_PATH = "/MenuBar"
@@ -205,6 +237,147 @@ def should_hide_on_close(
     return tray_active and not quitting and running and not fatal_error
 
 
+def autostart_path(env: Mapping[str, str] | None = None) -> Path:
+    """Per-user XDG autostart desktop file path for Sovereign."""
+    source = os.environ if env is None else env
+    raw = source.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(raw) if raw and Path(raw).is_absolute() else Path.home() / ".config"
+    return base / "autostart" / AUTOSTART_FILENAME
+
+
+def autostart_desktop_entry(exec_path: str = AUTOSTART_EXEC) -> str:
+    """Return a standard XDG autostart entry that starts Sovereign quietly."""
+    return (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Sovereign\n"
+        "Comment=Keep your own copies of AI models\n"
+        f"Exec={exec_path} --background\n"
+        "Icon=ai.foxlight.Sovereign\n"
+        "Terminal=false\n"
+        "X-GNOME-Autostart-enabled=true\n"
+    )
+
+
+def read_start_at_sign_in(env: Mapping[str, str] | None = None) -> bool:
+    """Report whether the user's XDG autostart entry for Sovereign is enabled."""
+    path = autostart_path(env)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped in {"Hidden=true", "X-GNOME-Autostart-enabled=false"}:
+            return False
+    return True
+
+
+def write_start_at_sign_in(
+    enabled: bool,
+    *,
+    exec_path: str = AUTOSTART_EXEC,
+    env: Mapping[str, str] | None = None,
+) -> bool:
+    """Create or remove Sovereign's per-user XDG autostart desktop entry."""
+    path = autostart_path(env)
+    if not enabled:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".sovereign-autostart-", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(autostart_desktop_entry(exec_path))
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, path)
+    except OSError:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return True
+
+
+def handle_native_message(
+    raw: str,
+    *,
+    uri: str,
+    base: str,
+    env: Mapping[str, str] | None = None,
+    exec_path: str = AUTOSTART_EXEC,
+    allow_autostart: bool = True,
+) -> dict[str, object] | None:
+    """Validate and answer one JSON bridge message from the Sovereign page."""
+    try:
+        message = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(message, dict):
+        return None
+    msg_id = message.get("id")
+    if type(msg_id) is not int:
+        return None
+    if not permitted(base, uri):
+        return {
+            "id": msg_id,
+            "error": "Native actions are available only from Sovereign.",
+        }
+    if message.get("name") != "startAtSignIn":
+        return {"id": msg_id, "error": "Unsupported native action."}
+    body = message.get("body")
+    if not isinstance(body, dict):
+        return {"id": msg_id, "error": "Invalid start-at-sign-in request."}
+    if not allow_autostart:
+        if not body:
+            return {
+                "id": msg_id,
+                "result": {
+                    "supported": False,
+                    "enabled": False,
+                    "requiresApproval": False,
+                },
+            }
+        return {
+            "id": msg_id,
+            "error": "Start at sign-in is only available for your default Library.",
+        }
+    if not body:
+        return {
+            "id": msg_id,
+            "result": {
+                "supported": True,
+                "enabled": read_start_at_sign_in(env),
+                "requiresApproval": False,
+            },
+        }
+    if len(body) == 1 and isinstance(body.get("enabled"), bool):
+        try:
+            state = write_start_at_sign_in(
+                body["enabled"], exec_path=exec_path, env=env
+            )
+        except OSError:
+            return {
+                "id": msg_id,
+                "error": "Could not update the desktop autostart entry.",
+            }
+        return {
+            "id": msg_id,
+            "result": {
+                "supported": True,
+                "enabled": state,
+                "requiresApproval": False,
+            },
+        }
+    return {"id": msg_id, "error": "Invalid start-at-sign-in request."}
+
+
 def permitted(base: str, address: str) -> bool:
     """Keep page navigation and downloads inside this owner's exact ticket."""
     try:
@@ -248,6 +421,11 @@ def main() -> None:
     """Open the window, keep sharing running in the tray, and stop cleanly on Quit."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-directory", type=Path)
+    parser.add_argument(
+        "--background",
+        action="store_true",
+        help="start quietly in the system tray when a tray host is available",
+    )
     args = parser.parse_args()
     if args.data_directory is not None and not args.data_directory.is_absolute():
         parser.error("data directory must be absolute")
@@ -534,11 +712,17 @@ def main() -> None:
             self.window.connect("delete-event", self.on_delete)
             self.status = Gtk.Label(label="Opening your Library…")
             self.window.add(self.status)
-            self.window.show_all()
+            self.start_hidden = bool(args.background)
+            if not self.start_hidden:
+                self.window.show_all()
             self.tray = StatusNotifierTray(
                 on_open=self.present_window,
                 on_quit=self.quit,
             )
+            if self.start_hidden:
+                # If no tray host registers shortly after sign-in, reveal the
+                # window so the user is never left with an invisible process.
+                GLib.timeout_add_seconds(3, self.reveal_if_no_tray)
             self.application.hold()
             resources = Path(__file__).resolve().parent
             command = [
@@ -571,8 +755,14 @@ def main() -> None:
             GLib.timeout_add_seconds(30, self.startup_timeout)
 
         def present_window(self) -> None:
+            self.start_hidden = False
             self.window.show_all()
             self.window.present()
+
+        def reveal_if_no_tray(self) -> bool:
+            if self.start_hidden and not self.tray.active and not self.quitting:
+                self.present_window()
+            return False
 
         def observe(self) -> None:
             # Drain the pipe without logging the private ticket or unbounded data.
@@ -609,7 +799,23 @@ def main() -> None:
                 return False
             # Never persist the session ticket or relax TLS.
             context.connect("download-started", self.download)
-            self.view = WebKit2.WebView.new_with_context(context)
+            manager = WebKit2.UserContentManager()
+            manager.register_script_message_handler("sovereignNative")
+            manager.connect(
+                "script-message-received::sovereignNative", self.native_message
+            )
+            manager.add_script(
+                WebKit2.UserScript(
+                    LINUX_BRIDGE,
+                    WebKit2.UserContentInjectedFrames.TOP_FRAME,
+                    WebKit2.UserScriptInjectionTime.START,
+                    None,
+                    None,
+                )
+            )
+            self.view = WebKit2.WebView(
+                web_context=context, user_content_manager=manager
+            )
             # This metadata/file-management UI needs no GPU. Keep it usable on
             # software-rendered desktops and avoid partial accelerated frames.
             self.view.get_settings().set_hardware_acceleration_policy(
@@ -621,9 +827,31 @@ def main() -> None:
             )
             self.window.remove(self.status)
             self.window.add(self.view)
-            self.window.show_all()
+            self.view.show()
+            if not self.start_hidden:
+                self.window.show_all()
             self.view.load_uri(address)
             return False
+
+        def native_message(self, _manager, result) -> None:
+            try:
+                raw = result.get_js_value().to_string()
+            except AttributeError:
+                return
+            uri = self.view.get_uri() or ""
+            reply = handle_native_message(
+                raw,
+                uri=uri,
+                base=self.base,
+                allow_autostart=args.data_directory is None,
+            )
+            if reply is None:
+                return
+            script = f"window.__sovereignNativeReply({json.dumps(reply)})"
+            if hasattr(self.view, "evaluate_javascript"):
+                self.view.evaluate_javascript(script, -1, None, None, None, None, None)
+            else:
+                self.view.run_javascript(script, None, None, None)
 
         def policy(self, view, decision, kind) -> bool:
             if kind in (

@@ -73,6 +73,22 @@
       </Component>
     </StandardDirectory>
 
+    <!-- Remove the optional per-user Run entry on true uninstall only,
+         preserving it across MajorUpgrade replacements. -->
+    <CustomAction
+        Id="RemoveStartAtSignIn"
+        Directory="INSTALLFOLDER"
+        ExeCommand='"[INSTALLFOLDER]Sovereign.exe" --remove-start-at-sign-in'
+        Execute="deferred"
+        Impersonate="yes"
+        Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom
+          Action="RemoveStartAtSignIn"
+          Before="RemoveFiles"
+          Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+    </InstallExecuteSequence>
+
     <Feature Id="Sovereign">
       <ComponentGroupRef Id="Application" />
       <ComponentRef Id="StartMenuShortcut" />

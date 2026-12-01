@@ -161,3 +161,108 @@ def test_close_hides_to_tray_only_when_tray_host_is_active():
     assert not shell.should_hide_on_close(
         tray_active=True, quitting=False, running=True, fatal_error=True
     )
+
+
+def test_xdg_autostart_roundtrip_and_bridge_confinement(tmp_path):
+    import json
+
+    env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg-config")}
+    assert not shell.read_start_at_sign_in(env)
+
+    # Read status through the bridge.
+    status = shell.handle_native_message(
+        json.dumps({"id": 1, "name": "startAtSignIn", "body": {}}),
+        uri=BASE,
+        base=BASE,
+        env=env,
+    )
+    assert status == {
+        "id": 1,
+        "result": {"supported": True, "enabled": False, "requiresApproval": False},
+    }
+
+    # Enable start at sign-in -> writes per-user XDG autostart desktop file.
+    enabled = shell.handle_native_message(
+        json.dumps({"id": 2, "name": "startAtSignIn", "body": {"enabled": True}}),
+        uri=BASE + "#/settings",
+        base=BASE,
+        env=env,
+    )
+    assert enabled == {
+        "id": 2,
+        "result": {"supported": True, "enabled": True, "requiresApproval": False},
+    }
+    desktop = shell.autostart_path(env)
+    assert desktop.is_file()
+    text = desktop.read_text(encoding="utf-8")
+    assert "Exec=/usr/bin/sovereign --background\n" in text
+    assert shell.read_start_at_sign_in(env)
+
+    # Hidden=true or X-GNOME-Autostart-enabled=false counts as disabled.
+    desktop.write_text(text + "Hidden=true\n", encoding="utf-8")
+    assert not shell.read_start_at_sign_in(env)
+
+    # Disable removes the file cleanly.
+    disabled = shell.handle_native_message(
+        json.dumps({"id": 3, "name": "startAtSignIn", "body": {"enabled": False}}),
+        uri=BASE,
+        base=BASE,
+        env=env,
+    )
+    assert disabled == {
+        "id": 3,
+        "result": {"supported": True, "enabled": False, "requiresApproval": False},
+    }
+    assert not desktop.exists()
+
+    # Untrusted origins and malformed payloads are refused without touching disk.
+    refused = shell.handle_native_message(
+        json.dumps({"id": 4, "name": "startAtSignIn", "body": {"enabled": True}}),
+        uri="https://example.invalid/",
+        base=BASE,
+        env=env,
+    )
+    assert refused and "error" in refused
+    assert not desktop.exists()
+    bad_payload = shell.handle_native_message(
+        json.dumps(
+            {
+                "id": 5,
+                "name": "startAtSignIn",
+                "body": {"enabled": True, "extra": 1},
+            }
+        ),
+        uri=BASE,
+        base=BASE,
+        env=env,
+    )
+    assert bad_payload and "error" in bad_payload
+    assert not desktop.exists()
+
+
+def test_native_bridge_disables_autostart_for_isolated_data_directory(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    env = {"XDG_CONFIG_HOME": str(tmp_path)}
+    status = shell.handle_native_message(
+        json.dumps({"id": 10, "name": "startAtSignIn", "body": {}}),
+        uri=BASE,
+        base=BASE,
+        env=env,
+        allow_autostart=False,
+    )
+    assert status == {
+        "id": 10,
+        "result": {"supported": False, "enabled": False, "requiresApproval": False},
+    }
+    refused = shell.handle_native_message(
+        json.dumps({"id": 11, "name": "startAtSignIn", "body": {"enabled": True}}),
+        uri=BASE,
+        base=BASE,
+        env=env,
+        allow_autostart=False,
+    )
+    assert refused and "error" in refused
+    assert not shell.autostart_path(env).exists()
