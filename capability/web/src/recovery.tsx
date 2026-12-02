@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {api,bytes,errorText,uploadChunk,type Plan,type Upload} from './client';
+import {api,bytes,errorText,libraryUploadStatus,sendRest,uploadChunk,type Plan,type Upload} from './client';
 import {Callout,Consent,Details,Icon,Label,Mono,Pill,Progress,Row,Sheet,Step} from './ui';
 
 /** Explicit file selection; Core's flushed ingress survives all UI lifetimes. */
@@ -18,7 +18,7 @@ export function UploadKit({uploads,onReview,onBack,onChange,publicImport=false}:
       }
       if(!current)current=await api<Upload>('upload-create',{size_bytes:file.size});
       setProgress(current);
-      while(current.offset<file.size&&!stop.current){current=await uploadChunk(current.upload_id,current.offset,file.slice(current.offset,Math.min(file.size,current.offset+4*1024**2)));setProgress(current);}
+      current=await sendRest(current,file,libraryUploadStatus,setProgress,()=>stop.current);
       await onChange();if(stop.current)return;
       const reviewed=await api<Plan>(publicImport?'sharing-plan':'plan',publicImport?{kind:'mirror_import',location_id:'public-kit',upload_id:current.upload_id}:{kind:'recover',location_id:'kit',upload_id:current.upload_id,historical:true});
       if(!stop.current)onReview(reviewed);

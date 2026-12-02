@@ -44,6 +44,43 @@ test('a kit selected from older activity still opens its trust review',async({pa
  await expect(page.getByText('From older activity',{exact:true})).toBeVisible();
  expect(calls).toContain(48);expect(calls.at(-1)).toBe(0);
 });
+test('a kit chunk whose connection drops continues from where the transfer got',async({page})=>{
+ const MiB=1024**2,size=10*MiB,upload='b'.repeat(32);
+ let stored=0,dropped=false,statusCalls=0;const sent:number[]=[];
+ await page.route('**/api/library*',route=>route.fulfill({json:empty}));
+ await page.route('**/api/desktop-search',route=>route.fulfill({json:{catalog_id:null,results:[],total:0,next_offset:null}}));
+ await page.route('**/api/desktop-upload-create',route=>route.fulfill({json:{upload_id:upload,offset:0,size_bytes:size,complete:false}}));
+ await page.route('**/api/desktop-upload-status',route=>{statusCalls++;expect(route.request().postDataJSON()).toEqual({upload_id:upload});return route.fulfill({json:{upload_id:upload,offset:stored,size_bytes:size,complete:stored===size}});});
+ await page.route('**/api/upload/*',route=>{
+  const offset=Number(new URL(route.request().url()).searchParams.get('offset'));sent.push(offset);
+  if(offset!==stored)return route.fulfill({status:409,json:{error:'kit_transfer_refused'}});
+  stored=Math.min(size,offset+4*MiB);
+  // The second chunk lands, but its connection drops before the reply.
+  if(offset===4*MiB&&!dropped){dropped=true;return route.abort('connectionreset');}
+  return route.fulfill({json:{upload_id:upload,offset:stored,size_bytes:size,complete:stored===size}});
+ });
+ await page.route('**/api/desktop-plan',route=>route.fulfill({json:{plan_id:id,kind:'kit_import',name:'Continued kit',manifest_id:id,size_bytes:size,member_count:2,threshold:1,keys:['ed25519:'+id],expires_at:9999999999}}));
+ await page.goto('/');await page.getByRole('button',{name:'Activity',exact:true}).click();
+ await page.getByLabel('Open recovery kit',{exact:true}).setInputFiles({name:'saved.foxkit',mimeType:'application/octet-stream',buffer:Buffer.alloc(size)});
+ await expect(page.getByText('Continued kit',{exact:true})).toBeVisible();
+ expect(sent).toEqual([0,4*MiB,8*MiB]);
+ expect(statusCalls).toBe(1);
+});
+
+test('a refused kit chunk is not sent again',async({page})=>{
+ const upload='b'.repeat(32);let puts=0,statusCalls=0;
+ await page.route('**/api/library*',route=>route.fulfill({json:empty}));
+ await page.route('**/api/desktop-search',route=>route.fulfill({json:{catalog_id:null,results:[],total:0,next_offset:null}}));
+ await page.route('**/api/desktop-upload-create',route=>route.fulfill({json:{upload_id:upload,offset:0,size_bytes:16,complete:false}}));
+ await page.route('**/api/desktop-upload-status',route=>{statusCalls++;return route.fulfill({json:{upload_id:upload,offset:0,size_bytes:16,complete:false}});});
+ await page.route('**/api/upload/*',route=>{puts++;return route.fulfill({status:409,json:{error:'kit_transfer_refused'}});});
+ await page.goto('/');await page.getByRole('button',{name:'Activity',exact:true}).click();
+ await page.getByLabel('Open recovery kit',{exact:true}).setInputFiles({name:'saved.foxkit',mimeType:'application/octet-stream',buffer:Buffer.alloc(16)});
+ await expect.poll(()=>puts).toBe(1);
+ await page.waitForTimeout(1500);
+ expect(puts).toBe(1);expect(statusCalls).toBe(0);
+});
+
 test('standalone first launch browses preset without Core or bootstrap hunting',async({page})=>{
  let ready=false,updates=0;const requests:string[]=[];
  page.on('request',request=>{if(request.url().includes('/api/'))requests.push(request.url());});
