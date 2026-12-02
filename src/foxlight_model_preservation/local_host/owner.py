@@ -23,11 +23,12 @@ from pathlib import Path
 from typing import BinaryIO, Literal, cast
 from urllib.parse import urlsplit
 
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, ValidationError
 
 from .. import hub, pirateface_find, safefs, sovereign_listing
 from ..archives import ArchiveManifest, published_archive_manifest, verify_archive
 from ..cards import ArtifactFile, ModelCardEnvelope, identity_json
+from ..collections import BudgetStrategy, plan_collection_budget, verify_collection
 from ..hf_mirror import publish_hf_mirror, review_hf_mirror
 from ..input_resolver import DedupFile, preview_deduplication, resolve_input
 from ..ipfs_car import export_car_v1
@@ -63,6 +64,11 @@ from ..operations import (
 from ..pmf import restore_pmf
 from ..pmf_models import PMFManifest
 from ..pmf_preservation import import_preservation
+from ..portable_drive import (
+    PortableCopyInput,
+    export_portable_drive,
+    verify_portable_drive,
+)
 from ..runtime_handoff import (
     SUPPORTED_RUNTIMES,
     detect_local_runtimes,
@@ -73,6 +79,7 @@ from ..signing import (
     digest,
     encode_record,
     load_key,
+    load_trust,
     strict_json,
 )
 from ..storage import (
@@ -1387,6 +1394,123 @@ class LocalOwner:
                     result["matching_copy_id"] = match.copy_id
                     result["matching_copy_name"] = match.name
             return result
+        if action == "collection-plan":
+            allowed_keys = {
+                "envelope_json",
+                "trust_json",
+                "budget_bytes",
+                "strategy",
+                "max_single_model_bytes",
+            }
+            if (
+                not set(body) <= allowed_keys
+                or not {"envelope_json", "trust_json", "budget_bytes"} <= set(body)
+                or not isinstance(body["envelope_json"], str)
+                or not isinstance(body["trust_json"], str)
+                or not isinstance(body["budget_bytes"], int)
+                or isinstance(body["budget_bytes"], bool)
+            ):
+                raise PreservationError("invalid_control")
+            strategy_raw = body.get("strategy", "rarest_first")
+            if strategy_raw not in {"rarest_first", "compact_first", "listed_order"}:
+                raise PreservationError("invalid_control")
+            max_single_raw = body.get("max_single_model_bytes")
+            if max_single_raw is not None and (
+                not isinstance(max_single_raw, int)
+                or isinstance(max_single_raw, bool)
+                or max_single_raw < 1
+            ):
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                saved_manifests = [item.manifest_id for item in self._journal.copies]
+            with self._backup_call():
+                try:
+                    trust = load_trust(body["trust_json"].encode("utf-8"))
+                except (ValidationError, PreservationError) as exc:
+                    raise PreservationError("collection_invalid") from exc
+                _digest, collection = verify_collection(
+                    body["envelope_json"].encode("utf-8"), trust
+                )
+                held_rows = self.community.directory.held_models(
+                    "", policy=self._held_policy, limit=500
+                )
+            copies_seen: dict[str, int] = {}
+            for row in held_rows:
+                m_id = row.get("manifest")
+                if not isinstance(m_id, str):
+                    continue
+                m_c = row.get("mirror_count")
+                c_c = row.get("computers")
+                copies_seen[m_id] = (m_c if isinstance(m_c, int) else 0) + (
+                    c_c if isinstance(c_c, int) else 0
+                )
+            return plan_collection_budget(
+                collection,
+                budget_bytes=body["budget_bytes"],
+                strategy=cast(BudgetStrategy, strategy_raw),
+                saved_manifests=saved_manifests,
+                copies_seen_by_manifest=copies_seen,
+                max_single_model_bytes=max_single_raw,
+            )
+        if action == "portable-drive-export":
+            if (
+                not set(body) <= {"copy_ids", "destination", "label"}
+                or "copy_ids" not in body
+                or not isinstance(body["copy_ids"], list)
+                or not body["copy_ids"]
+                or not all(isinstance(cid, str) for cid in body["copy_ids"])
+                or (
+                    body.get("destination") is not None
+                    and not isinstance(body.get("destination"), str)
+                )
+                or (
+                    body.get("label") is not None
+                    and not isinstance(body.get("label"), str)
+                )
+            ):
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                data_root = self._data()
+                selected_inputs: list[PortableCopyInput] = []
+                for cid in cast(list[str], body["copy_ids"]):
+                    copy = self._copy(cid)
+                    selected_inputs.append(
+                        PortableCopyInput(
+                            store=self._copy_store(copy.copy_id),
+                            manifest_id=copy.manifest_id,
+                            trust=copy.trust,
+                            name=copy.name,
+                        )
+                    )
+            dest_raw = body.get("destination")
+            if isinstance(dest_raw, str) and dest_raw.strip():
+                if "\0" in dest_raw or len(dest_raw) > 2048:
+                    raise PreservationError("invalid_control")
+                dest_path = Path(dest_raw.strip()).expanduser()
+            else:
+                dest_path = (
+                    data_root
+                    / "exports"
+                    / "portable"
+                    / f"sovereign-offline-{uuid.uuid4().hex[:8]}"
+                )
+            label_raw = body.get("label")
+            label_str = (
+                str(label_raw).strip()
+                if isinstance(label_raw, str) and label_raw.strip()
+                else "Sovereign Portable Offline Library"
+            )
+            with self._backup_call():
+                return export_portable_drive(
+                    selected_inputs, dest_path, label=label_str
+                )
+        if action == "portable-drive-verify" and set(body) == {"path"}:
+            if not isinstance(body["path"], str) or "\0" in body["path"]:
+                raise PreservationError("invalid_control")
+            with self._backup_call():
+                return verify_portable_drive(Path(body["path"].strip()).expanduser())
         if action == "runtimes-detect" and not body:
             with self._backup_call():
                 return {
