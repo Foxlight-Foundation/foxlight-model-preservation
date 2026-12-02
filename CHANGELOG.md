@@ -4,6 +4,17 @@
 
 ## 0.41.0
 
+- Decentralized signed collections and portable offline drive kits (#292):
+  - Signed collection manifests in their own DSSE domain
+    (`collections.py`: `sign_collection`, `verify_collection`) and a
+    budget planner that picks models strictly within a disk budget
+    (`rarest_first`, `compact_first`, `listed_order`), never evicts saved
+    copies and keeps exact manifest and origin checks (`collection-plan`).
+  - `export_portable_drive` writes a self-contained, readback-verified folder
+    with `PORTABLE_MANIFEST.json`, `SHA256SUMS`, a plain-English `README.txt`
+    and a dependency-free `verify_offline.py`; `verify_portable_drive` checks
+    one offline (`portable-drive-export`, `portable-drive-verify`).
+
 - Explicit runtime handoff and network bridges (#291):
   - **Use this model** detects installed runtimes (Skulk first, then Ollama,
     llama.cpp, LM Studio, MLX, plain folder) and materializes a verified,

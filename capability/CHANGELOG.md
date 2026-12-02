@@ -10,6 +10,9 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 - Requires core 0.41.0.
 
+- **Plan a collection** (`CollectionPlannerSheet`) and **Portable drive**
+  export and verification (`PortableDriveSheet`) (#292).
+
 - **Use this model** on Library copy cards (`RuntimeHandoffSheet`) and IPFS CAR
   export plus opt-in **Also mirror to Hugging Face** in the Share sheet
   (`BridgeMirrorSection`), below decentralized sharing (#291).
