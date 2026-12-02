@@ -185,17 +185,39 @@ def test_portable_drive_export_offline_verifier_and_tamper_detection(
         copy_id = str(owner.read()["copies"][0]["copy_id"])
 
         usb_dir = tmp_path / "usb-stick" / "sovereign-kit"
-        exported = owner.control(
+        export_op = "portable-export-op-123456"
+        started = owner.control(
             "portable-drive-export",
             {
                 "copy_ids": [copy_id],
                 "destination": str(usb_dir),
                 "label": "Clinic Offline Kit",
+                "operation_id": export_op,
             },
         )
+        assert started["kind"] == "portable_export"
+        done_job = finish(owner, started, seconds=60)
+        assert done_job["state"] == "succeeded", done_job
+        exported = done_job["receipt"]
+        assert isinstance(exported, dict)
         assert exported["model_count"] == 1
         assert exported["total_files"] == 2
         assert "verify_offline.py" in str(exported["verifier_command"])
+        assert owner.artifact_directory(str(started["job_id"])) == usb_dir
+
+        # Replaying the same operation_id returns the completed receipt cleanly.
+        replayed = owner.control(
+            "portable-drive-export",
+            {
+                "copy_ids": [copy_id],
+                "destination": str(usb_dir),
+                "label": "Clinic Offline Kit",
+                "operation_id": export_op,
+            },
+        )
+        assert replayed["job_id"] == started["job_id"]
+        assert replayed["state"] == "succeeded"
+
         assert (usb_dir / "SHA256SUMS").is_file()
         assert (usb_dir / "README.txt").is_file()
         assert "Skulk" in (usb_dir / "README.txt").read_text()

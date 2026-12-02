@@ -29,7 +29,7 @@ from .. import hub, pirateface_find, safefs, sovereign_listing
 from ..archives import ArchiveManifest, published_archive_manifest, verify_archive
 from ..cards import ArtifactFile, ModelCardEnvelope, identity_json
 from ..collections import BudgetStrategy, plan_collection_budget, verify_collection
-from ..hf_mirror import publish_hf_mirror, review_hf_mirror
+from ..hf_mirror import publish_hf_mirror, review_hf_mirror, validate_write_token
 from ..input_resolver import DedupFile, preview_deduplication, resolve_input
 from ..ipfs_car import export_car_v1
 from ..kits import export_kit, import_kit, inspect_kit, read_kit_envelope
@@ -150,6 +150,9 @@ JobKind = Literal[
     "backup",
     "publish",
     "share",
+    "portable_export",
+    "car_export",
+    "hf_mirror",
 ]
 
 
@@ -179,6 +182,8 @@ class Job(Record):
     error_code: str | None = None
     copy_id: str | None = None
     output: str | None = None
+    receipt: dict[str, JsonValue] | None = None
+    request_sha256: str | None = None
 
 
 class Journal(Record):
@@ -331,6 +336,8 @@ class LocalOwner:
             self._controls: dict[str, OperationControl] = {}
             self._progress: dict[str, Progress] = {}
             self._totals: dict[str, int | None] = {}
+            # In-memory-only per-job write tokens (never persisted on disk).
+            self._ephemeral_tokens: dict[str, str] = {}
             # Per running save: bytes of finished files, and the resume buffer
             # of the file in progress (its size is what is kept so far).
             self._kept: dict[str, tuple[int, Path | None]] = {}
@@ -719,6 +726,7 @@ class LocalOwner:
             self._idle.notify_all()
             for control in self._controls.values():
                 control.cancel()
+            self._ephemeral_tokens.clear()
             community = self._community_thread
             gossip = self._gossip_thread
             withdraw = self._withdraw_thread
@@ -1194,8 +1202,12 @@ class LocalOwner:
                 )
             except (OSError, PreservationError):
                 continue
-            if isinstance(plan, dict) and plan.get("copy_id") == copy.copy_id:
-                raise PreservationError("copy_busy_try_again")
+            if isinstance(plan, dict):
+                plan_copy_ids = plan.get("copy_ids")
+                if plan.get("copy_id") == copy.copy_id or (
+                    isinstance(plan_copy_ids, list) and copy.copy_id in plan_copy_ids
+                ):
+                    raise PreservationError("copy_busy_try_again")
         store = self._copy_store(copy.copy_id)
         if not store.is_dir() or store.is_symlink():
             # Its drive is unplugged (or the store is gone): keep the entry so
@@ -1446,7 +1458,7 @@ class LocalOwner:
             )
         if action == "portable-drive-export":
             if (
-                not set(body) <= {"copy_ids", "destination", "label"}
+                not set(body) <= {"copy_ids", "destination", "label", "operation_id"}
                 or "copy_ids" not in body
                 or not isinstance(body["copy_ids"], list)
                 or not body["copy_ids"]
@@ -1459,43 +1471,78 @@ class LocalOwner:
                     body.get("label") is not None
                     and not isinstance(body.get("label"), str)
                 )
+                or (
+                    body.get("operation_id") is not None
+                    and not isinstance(body.get("operation_id"), str)
+                )
             ):
                 raise PreservationError("invalid_control")
-            with self._lock:
-                self._check()
-                data_root = self._data()
-                selected_inputs: list[PortableCopyInput] = []
-                for cid in cast(list[str], body["copy_ids"]):
-                    copy = self._copy(cid)
-                    selected_inputs.append(
-                        PortableCopyInput(
-                            store=self._copy_store(copy.copy_id),
-                            manifest_id=copy.manifest_id,
-                            trust=copy.trust,
-                            name=copy.name,
-                        )
-                    )
             dest_raw = body.get("destination")
             if isinstance(dest_raw, str) and dest_raw.strip():
                 if "\0" in dest_raw or len(dest_raw) > 2048:
                     raise PreservationError("invalid_control")
-                dest_path = Path(dest_raw.strip()).expanduser()
+                explicit_dest: Path | None = Path(dest_raw.strip()).expanduser()
             else:
-                dest_path = (
-                    data_root
-                    / "exports"
-                    / "portable"
-                    / f"sovereign-offline-{uuid.uuid4().hex[:8]}"
-                )
+                explicit_dest = None
             label_raw = body.get("label")
             label_str = (
-                str(label_raw).strip()
+                str(label_raw).strip()[:120]
                 if isinstance(label_raw, str) and label_raw.strip()
                 else "Sovereign Portable Offline Library"
             )
-            with self._backup_call():
-                return export_portable_drive(
-                    selected_inputs, dest_path, label=label_str
+            op_id = (
+                str(body["operation_id"])
+                if isinstance(body.get("operation_id"), str)
+                else None
+            )
+            with self._lock:
+                self._check()
+                data_root = self._data()
+                unique_ids: list[str] = []
+                for cid in dict.fromkeys(cast(list[str], body["copy_ids"])):
+                    copy = self._copy(cid)
+                    unique_ids.append(copy.copy_id)
+                req_hash = digest(
+                    identity_json(
+                        {
+                            "kind": "portable_export",
+                            "copy_ids": cast(list[JsonValue], unique_ids),
+                            "destination": (
+                                str(explicit_dest)
+                                if explicit_dest is not None
+                                else None
+                            ),
+                            "label": label_str,
+                        }
+                    )
+                )
+                replay = self._find_tracked_replay(op_id, "portable_export", req_hash)
+                if replay is not None:
+                    return replay
+                if explicit_dest is not None and (
+                    explicit_dest.exists() or explicit_dest.is_symlink()
+                ):
+                    raise PreservationError("portable_destination_exists")
+                dest_path = (
+                    explicit_dest
+                    if explicit_dest is not None
+                    else (
+                        data_root
+                        / "exports"
+                        / "portable"
+                        / f"sovereign-offline-{uuid.uuid4().hex[:8]}"
+                    )
+                )
+                return self._submit_tracked(
+                    "portable_export",
+                    label_str,
+                    {
+                        "copy_ids": cast(list[JsonValue], unique_ids),
+                        "destination": str(dest_path),
+                        "label": label_str,
+                    },
+                    operation_id=op_id,
+                    request_sha256=req_hash,
                 )
         if action == "portable-drive-verify" and set(body) == {"path"}:
             if not isinstance(body["path"], str) or "\0" in body["path"]:
@@ -1553,37 +1600,77 @@ class LocalOwner:
                 )
         if action == "car-export":
             if (
-                set(body) - {"output_path"} != {"copy_id"}
+                set(body) - {"output_path", "operation_id"} != {"copy_id"}
                 or not isinstance(body.get("copy_id"), str)
                 or (
                     body.get("output_path") is not None
                     and not isinstance(body.get("output_path"), str)
                 )
+                or (
+                    body.get("operation_id") is not None
+                    and not isinstance(body.get("operation_id"), str)
+                )
             ):
                 raise PreservationError("invalid_control")
-            with self._lock:
-                self._check()
-                copy = self._copy(str(body["copy_id"]))
-                store = self._copy_store(copy.copy_id)
-                data_root = self._data()
             out_raw = body.get("output_path")
             if isinstance(out_raw, str) and out_raw.strip():
                 if "\0" in out_raw or len(out_raw) > 2048:
                     raise PreservationError("invalid_control")
-                out_path = Path(out_raw.strip()).expanduser()
+                explicit_out: Path | None = Path(out_raw.strip()).expanduser()
             else:
-                slug = (
-                    re.sub(r"[^A-Za-z0-9._-]+", "-", copy.name.strip()).strip("-.")[:60]
-                    or "model"
+                explicit_out = None
+            op_id = (
+                str(body["operation_id"])
+                if isinstance(body.get("operation_id"), str)
+                else None
+            )
+            with self._lock:
+                self._check()
+                copy = self._copy(str(body["copy_id"]))
+                req_hash = digest(
+                    identity_json(
+                        {
+                            "kind": "car_export",
+                            "copy_id": copy.copy_id,
+                            "output_path": (
+                                str(explicit_out) if explicit_out is not None else None
+                            ),
+                        }
+                    )
                 )
-                out_path = (
-                    data_root
-                    / "exports"
-                    / "ipfs"
-                    / f"{slug}-{copy.manifest_id[:12]}-{uuid.uuid4().hex[:6]}.car"
+                replay = self._find_tracked_replay(op_id, "car_export", req_hash)
+                if replay is not None:
+                    return replay
+                if explicit_out is not None and (
+                    explicit_out.exists() or explicit_out.is_symlink()
+                ):
+                    raise PreservationError("car_output_exists")
+                data_root = self._data()
+                if explicit_out is not None:
+                    out_path = explicit_out
+                else:
+                    slug = (
+                        re.sub(r"[^A-Za-z0-9._-]+", "-", copy.name.strip()).strip("-.")[
+                            :60
+                        ]
+                        or "model"
+                    )
+                    out_path = (
+                        data_root
+                        / "exports"
+                        / "ipfs"
+                        / f"{slug}-{copy.manifest_id[:12]}-{uuid.uuid4().hex[:6]}.car"
+                    )
+                return self._submit_tracked(
+                    "car_export",
+                    copy.name,
+                    {
+                        "copy_id": copy.copy_id,
+                        "output_path": str(out_path),
+                    },
+                    operation_id=op_id,
+                    request_sha256=req_hash,
                 )
-            with self._backup_call():
-                return export_car_v1(store, copy.manifest_id, copy.trust, out_path)
         if action == "hf-mirror-review":
             if (
                 set(body) - {"private"} != {"copy_id", "target_repository"}
@@ -1609,7 +1696,7 @@ class LocalOwner:
                 )
         if action == "hf-mirror-publish":
             if (
-                set(body) - {"private", "token"}
+                set(body) - {"private", "token", "operation_id"}
                 != {"copy_id", "target_repository", "confirmed"}
                 or not isinstance(body.get("copy_id"), str)
                 or not isinstance(body.get("target_repository"), str)
@@ -1622,27 +1709,52 @@ class LocalOwner:
                     body.get("token") is not None
                     and not isinstance(body.get("token"), str)
                 )
+                or (
+                    body.get("operation_id") is not None
+                    and not isinstance(body.get("operation_id"), str)
+                )
             ):
                 raise PreservationError("invalid_control")
+            clean_repo = hub.repository_id(str(body["target_repository"]).strip())
+            token_raw = body.get("token")
+            token_override = (
+                validate_write_token(str(token_raw))
+                if isinstance(token_raw, str) and token_raw.strip()
+                else None
+            )
+            if token_override is None:
+                validate_write_token(self._hub_token() or "")
+            op_id = (
+                str(body["operation_id"])
+                if isinstance(body.get("operation_id"), str)
+                else None
+            )
             with self._lock:
                 self._check()
                 copy = self._copy(str(body["copy_id"]))
-                store = self._copy_store(copy.copy_id)
-            token_raw = body.get("token")
-            token_val = (
-                str(token_raw).strip()
-                if isinstance(token_raw, str) and token_raw.strip()
-                else (self._hub_token() or "")
-            )
-            with self._backup_call():
-                return publish_hf_mirror(
-                    store,
-                    copy.manifest_id,
-                    copy.trust,
-                    target_repository=str(body["target_repository"]),
-                    token=token_val,
-                    confirmed=True,
-                    private=bool(body.get("private", False)),
+                req_hash = digest(
+                    identity_json(
+                        {
+                            "kind": "hf_mirror",
+                            "copy_id": copy.copy_id,
+                            "target_repository": clean_repo,
+                            "private": bool(body.get("private", False)),
+                            "confirmed": True,
+                        }
+                    )
+                )
+                return self._submit_tracked(
+                    "hf_mirror",
+                    f"{copy.name} -> {clean_repo}",
+                    {
+                        "copy_id": copy.copy_id,
+                        "target_repository": clean_repo,
+                        "private": bool(body.get("private", False)),
+                        "confirmed": True,
+                    },
+                    operation_id=op_id,
+                    request_sha256=req_hash,
+                    ephemeral_token=token_override,
                 )
         if action == "impact-read" and not body:
             with self._lock:
@@ -1861,7 +1973,13 @@ class LocalOwner:
             if action == "copy-remove":
                 return self._remove_copy(body)
             if action == "job-read" and set(body) == {"job_id"}:
-                return self._job(str(body["job_id"])).model_dump(mode="json")
+                job = self._job(str(body["job_id"]))
+                return {
+                    **job.model_dump(mode="json"),
+                    "stage": self._progress[job.job_id].stage
+                    if job.job_id in self._progress
+                    else job.state,
+                }
             if action == "copy-recovery-info" and set(body) == {"copy_id"}:
                 copy = self._copy(str(body["copy_id"]))
                 return {
@@ -2381,8 +2499,84 @@ class LocalOwner:
                 os.fsync(stream.fileno())
             return self._upload(identifier)
 
+    def _find_tracked_replay(
+        self,
+        operation_id: str | None,
+        kind: JobKind,
+        request_sha256: str,
+    ) -> dict[str, JsonValue] | None:
+        """Return an existing tracked job for a matching replayed ``operation_id``."""
+        if operation_id is None:
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", operation_id):
+            raise PreservationError("invalid_operation_identity")
+        existing = next(
+            (job for job in self._journal.jobs if job.operation_id == operation_id),
+            None,
+        )
+        if existing is None:
+            try:
+                existing = Job.model_validate_json(
+                    read_metadata(
+                        self._root,
+                        "history/operations/" + digest(operation_id.encode()) + ".json",
+                    )
+                )
+            except FileNotFoundError:
+                return None
+        if existing.kind != kind or existing.request_sha256 != request_sha256:
+            raise PreservationError("request_changed")
+        return {
+            **existing.model_dump(mode="json"),
+            "stage": self._progress[existing.job_id].stage
+            if existing.job_id in self._progress
+            else existing.state,
+        }
+
+    def _submit_tracked(
+        self,
+        kind: JobKind,
+        name: str,
+        payload: dict[str, JsonValue],
+        *,
+        operation_id: str | None = None,
+        request_sha256: str,
+        ephemeral_token: str | None = None,
+    ) -> dict[str, JsonValue]:
+        """Record an immutable plan (never secrets) and enqueue a tracked job."""
+        replay = self._find_tracked_replay(operation_id, kind, request_sha256)
+        if replay is not None:
+            return replay
+        op_id = operation_id if operation_id is not None else uuid.uuid4().hex
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", op_id):
+            raise PreservationError("invalid_operation_identity")
+        raw_plan: dict[str, JsonValue] = {
+            "kind": kind,
+            "name": name,
+            **payload,
+            "expires_at": int(time.time()) + 600,
+        }
+        from ..models import MAX_METADATA_BYTES
+
+        encoded = identity_json(raw_plan)
+        if len(encoded) > MAX_METADATA_BYTES:
+            raise PreservationError("metadata_preview_too_large")
+        plan_id = digest(encoded)
+        atomic_bytes(self._root, "plans/" + plan_id + ".json", encoded)
+        return self._start(
+            {**raw_plan, "plan_id": plan_id},
+            op_id,
+            request_sha256=request_sha256,
+            ephemeral_token=ephemeral_token,
+        )
+
     def _start(
-        self, plan: dict[str, JsonValue], operation_id: str
+        self,
+        plan: dict[str, JsonValue],
+        operation_id: str,
+        *,
+        request_sha256: str | None = None,
+        ephemeral_token: str | None = None,
     ) -> dict[str, JsonValue]:
         if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", operation_id):
             raise PreservationError("invalid_operation_identity")
@@ -2438,6 +2632,7 @@ class LocalOwner:
             state="queued",
             created_at=time.time(),
             name=str(plan["name"]),
+            request_sha256=request_sha256,
         )
         self._journal = self._journal.model_copy(
             update={"jobs": (*self._journal.jobs, job)}
@@ -2455,9 +2650,11 @@ class LocalOwner:
         control = OperationControl(observe)
         self._progress[job.job_id] = control.progress
         self._controls[job.job_id] = control
+        if ephemeral_token is not None:
+            self._ephemeral_tokens[job.job_id] = ephemeral_token
         executor = self._sharing_executor if job.kind == "share" else self._executor
         executor.submit(self._run, job, plan, control)
-        return job.model_dump(mode="json")
+        return {**job.model_dump(mode="json"), "stage": control.progress.stage}
 
     def _update(self, job: Job, **changes: JsonValue) -> Job:
         with self._lock:
@@ -2517,6 +2714,71 @@ class LocalOwner:
                             self._sharing_files[job.job_id] = identity
 
                 self.sharing.serve(job.job_id, plan, control, observe, ready)
+            elif job.kind == "portable_export":
+                with self._lock:
+                    inputs: list[PortableCopyInput] = []
+                    for cid in cast(list[str], plan["copy_ids"]):
+                        copy = self._copy(cid)
+                        inputs.append(
+                            PortableCopyInput(
+                                store=self._copy_store(copy.copy_id),
+                                manifest_id=copy.manifest_id,
+                                trust=copy.trust,
+                                name=copy.name,
+                            )
+                        )
+                receipt = export_portable_drive(
+                    inputs,
+                    Path(str(plan["destination"])),
+                    label=str(plan["label"]),
+                    control=control.fork(),
+                )
+                job = self._update(
+                    job,
+                    output=str(receipt["destination"]),
+                    receipt=receipt,
+                )
+            elif job.kind == "car_export":
+                with self._lock:
+                    copy = self._copy(str(plan["copy_id"]))
+                    store = self._copy_store(copy.copy_id)
+                receipt = export_car_v1(
+                    store,
+                    copy.manifest_id,
+                    copy.trust,
+                    Path(str(plan["output_path"])),
+                    control=control.fork(),
+                )
+                job = self._update(
+                    job,
+                    copy_id=copy.copy_id,
+                    output=str(receipt["output_path"]),
+                    receipt=receipt,
+                )
+            elif job.kind == "hf_mirror":
+                with self._lock:
+                    copy = self._copy(str(plan["copy_id"]))
+                    store = self._copy_store(copy.copy_id)
+                    ephemeral = self._ephemeral_tokens.pop(job.job_id, None)
+                token_val = (
+                    ephemeral if ephemeral is not None else (self._hub_token() or "")
+                )
+                receipt = publish_hf_mirror(
+                    store,
+                    copy.manifest_id,
+                    copy.trust,
+                    target_repository=str(plan["target_repository"]),
+                    token=token_val,
+                    confirmed=True,
+                    private=bool(plan.get("private", False)),
+                    control=control.fork(),
+                )
+                job = self._update(
+                    job,
+                    copy_id=copy.copy_id,
+                    output=str(receipt["commit_url"]),
+                    receipt=receipt,
+                )
             else:
                 with self._lock:
                     copy = self._copy(str(plan["copy_id"]))
@@ -2572,6 +2834,8 @@ class LocalOwner:
             code = failure_code(error)
             if job.kind == "backup" and isinstance(error, OSError):
                 code = "backup_destination_unavailable"
+            if job.kind == "portable_export" and isinstance(error, OSError):
+                code = "portable_drive_unavailable"
             if isinstance(error, PreservationError) and str(error) in {
                 "insufficient_space",
                 "selected_kit_envelope_changed",
@@ -2599,6 +2863,18 @@ class LocalOwner:
                 "swarm_file_mismatch",
                 "swarm_deadline_exceeded",
                 "swarm_file_unknown",
+                "car_output_exists",
+                "car_verification_failed",
+                "hf_mirror_confirmation_required",
+                "hf_mirror_unavailable",
+                "hf_mirror_repo_create_failed",
+                "hf_mirror_visibility_mismatch",
+                "hf_mirror_upload_failed",
+                "hf_mirror_commit_failed",
+                "hub_token_invalid",
+                "portable_destination_exists",
+                "portable_verification_failed",
+                "portable_drive_unavailable",
             }:
                 code = str(error)
             self._finish(
@@ -2610,6 +2886,7 @@ class LocalOwner:
             with self._lock:
                 self._controls.pop(job.job_id, None)
                 self._progress.pop(job.job_id, None)
+                self._ephemeral_tokens.pop(job.job_id, None)
 
     def _capture_trust(self) -> TrustProfile:
         with self._lock:
@@ -4650,10 +4927,24 @@ class LocalOwner:
             return output
 
     def artifact_directory(self, job_id: str) -> Path:
-        """Resolve an own completed restore or backup, never a caller-supplied path."""
+        """Resolve an own completed restore, backup, or export folder."""
         with self._lock:
             self._check()
             job = self._job(job_id)
+            if job.kind == "portable_export":
+                if job.state != "succeeded" or not job.output:
+                    raise PreservationError("reveal_unavailable")
+                target = Path(job.output)
+                with directory(target):
+                    pass
+                return target
+            if job.kind == "car_export":
+                if job.state != "succeeded" or not job.output:
+                    raise PreservationError("reveal_unavailable")
+                parent = Path(job.output).parent
+                with directory(parent):
+                    pass
+                return parent
             if job.kind != "backup":
                 return self.restored_directory(job_id)
             if job.state != "succeeded":
