@@ -10,16 +10,16 @@ on:
         default: rehearse
         required: true
       confirmation:
-        description: Type "verify Sovereign 0.1.0 build 25"
+        description: Type "verify Sovereign 0.1.0 build 26"
         type: string
         required: true
 permissions: {}
 concurrency:
-  group: sovereign-macos-v0.1.0-build25
+  group: sovereign-macos-v0.1.0-build26
   cancel-in-progress: false
 env:
-  NATIVE_TAG: sovereign-macos-v0.1.0-build25
-  VERIFIER_TAG: sovereign-macos-publisher-v0.1.0-build25
+  NATIVE_TAG: sovereign-macos-v0.1.0-build26
+  VERIFIER_TAG: sovereign-macos-publisher-v0.1.0-build26
   PREDICATE_TYPE: https://foxlight.ai/attestations/macos-verification/v1
 jobs:
   intake:
@@ -44,10 +44,10 @@ jobs:
         run: |
           test "$GITHUB_REPOSITORY" = Foxlight-Foundation/foxlight-model-preservation
           test "$GITHUB_REF" = "refs/tags/$VERIFIER_TAG"
-          test "$CONFIRMATION" = 'verify Sovereign 0.1.0 build 25'
+          test "$CONFIRMATION" = 'verify Sovereign 0.1.0 build 26'
           test "$MODE" = rehearse -o "$MODE" = publish
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          test "$(git rev-parse "refs/tags/$NATIVE_TAG^{commit}")" = 3bea3af7860966402c29fb35065cbef002d41698
+          test "$(git rev-parse "refs/tags/$NATIVE_TAG^{commit}")" = 7cf8cb60db244f4f315a1705e23f91838680cd2a
           git merge-base --is-ancestor "refs/tags/$NATIVE_TAG" "$GITHUB_SHA"
       - name: Download the fixed draft without replacing assets
         id: intake
@@ -61,7 +61,7 @@ jobs:
           python - <<'PY'
           import json, os
           release = json.load(open('draft.json'))
-          manifest = json.load(open('desktop/macos/releases/0.1.0-build25.json'))
+          manifest = json.load(open('desktop/macos/releases/0.1.0-build26.json'))
           assert release['isDraft'] is True and release['tagName'] == manifest['tag']
           assert {a['name'] for a in release['assets']} == set(manifest['artifacts'])
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:

@@ -1,0 +1,39 @@
+{
+  "source_revision": "7cf8cb60db244f4f315a1705e23f91838680cd2a",
+  "team": "ZP9J3449GF",
+  "certificate_sha1": "A148825F0E5B1F0F29C7A314129AB6D090EF9FF5",
+  "app_codedirectory_sha256": "774f5475323c02f56236f1185223643f9b3a5b9fd2faabe8e1640a7bc57f74cc",
+  "inputs": {
+    "schema_version": "sovereign.macos-inputs.v1",
+    "version": "0.1.0",
+    "build_number": "26",
+    "architecture": "arm64",
+    "minimum_macos": "13.0",
+    "library": {
+      "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.37.0/foxlight-preservation-library-0.37.0-install.zip",
+      "sha256": "5057ff42e61885b773ce332728f20c5d8d837b3b85eb700b29f1592b93f1d4b1",
+      "source_revision": "d10a64f25067a962448b5d2c04dc827a318d4ff8"
+    },
+    "python": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260408/cpython-3.13.13%2B20260408-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "0a1956c23fcc2a800fc5ffe61632dbade3d8e1b4ab94aeb0cc47e028892cac97"
+    }
+  },
+  "artifacts": {
+    "Sovereign-0.1.0-macos-arm64.dmg": "7f2463a32e7a20842bcad5da5456fc46dab99539f394fe63fb2f3b5ac06643fc",
+    "Sovereign-0.1.0-macos-arm64.zip": "bf69012f6d68edcf5f055e432b34174d2cc3f0eb70b4b996b7473797fb29f652"
+  },
+  "app_notarization": "543ae69a-5459-4193-8c24-db1fdc6a4aab",
+  "dmg_notarization": "52606fa9-5c1f-46c6-836a-f2ab0a874244",
+  "schema_version": "sovereign.macos-publication.v1",
+  "tag": "sovereign-macos-v0.1.0-build26",
+  "predicate_type": "https://foxlight.ai/attestations/macos-verification/v1",
+  "qualification_limits": [
+    "Apple silicon; exact accepted build 26 app stapled, Gatekeeper-validated, and checked on macOS 26.7.3 through its own bundled runtime (core 0.41.0, Library 0.37.0, libtorrent 2.0.14).",
+    "Build 26 adds instant paste-anything intake and zero-copy local adoption, explicit Use this model runtime handoffs (Skulk first), deterministic IPFS CAR v1 export, opt-in Also mirror to Hugging Face, signed collections with budget planning, portable offline USB drive kits with verify_offline.py, and tracked background export Activity jobs; full interactive GUI sign-in and multi-window menu-bar testing remain separate from automated container verification.",
+    "The bundled BitTorrent DHT binding (libtorrent 2.0.14, built for macOS 14.0) loads cleanly on macOS 26.7.3; on the declared macOS 13 minimum it is expected not to load, and DHT announcement and lookup on the public DHT were not exercised.",
+    "Real-model offline recovery, restart and upgrade retention were last qualified on Mac build 8 (core 0.26 / Library 0.22); Linux revision 21 (core 0.41.0 / Library 0.37.0) is published and verified separately.",
+    "Declared minimum macOS 13 is not full OS-range or clean-host GUI qualification.",
+    "Public container verification separately checks bundled offline CLI recovery/tamper refusal; no real-model inference, broad hardware or public-network privacy qualification."
+  ]
+}
