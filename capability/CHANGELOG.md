@@ -6,6 +6,24 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+## 0.37.0
+
+- Requires core 0.41.0.
+
+- **Use this model** on Library copy cards (`RuntimeHandoffSheet`) and IPFS CAR
+  export plus opt-in **Also mirror to Hugging Face** in the Share sheet
+  (`BridgeMirrorSection`), below decentralized sharing (#291).
+
+- Pasted references resolve immediately in `DirectFind`, `HubFiles` and
+  `PirateFiles` (local paths open local adoption) and show the bytes already on
+  disk; **Scan this computer**, zero-copy feedback and origin confirmation in
+  `AdoptLocalSheet`; local impact summary and scarcity badges in Library and
+  Find (#290).
+
+- Kit import, recovery, invitation, publication and source uploads continue
+  from the host-reported offset after a dropped chunk instead of failing the
+  whole transfer (`sendRest`, `desktop-upload-status`) (#277).
+
 - Install docs point at the public 0.40.0 cohort: core 0.40.0, Library 0.36.0,
   Mac build 25, Windows build 3, Linux revision 20 (guided setup 0.1.18,
   graphical setup 0.1.20) and `sovereign-mirror:0.40.0`.
