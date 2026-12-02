@@ -69,6 +69,7 @@ LARGE_CONTROL_ACTIONS: Final[frozenset[str]] = frozenset(
         "desktop-community-read",
         "desktop-held-search",
         "desktop-hf-mirror-review",
+        "desktop-collection-plan",
     }
 )
 LARGE_CONTROL_RESPONSE_LIMIT: Final = 512 * 1024
@@ -101,6 +102,9 @@ CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     "desktop-car-export": 300,
     "desktop-hf-mirror-review": 120,
     "desktop-hf-mirror-publish": 600,
+    "desktop-collection-plan": 30,
+    "desktop-portable-drive-export": 600,
+    "desktop-portable-drive-verify": 300,
     "desktop-update-check": 30,
     "desktop-community-bucket-connect": 150,
     "desktop-community-bucket-disconnect": 60,
@@ -821,6 +825,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-car-export",
                         "api/desktop-hf-mirror-review",
                         "api/desktop-hf-mirror-publish",
+                        "api/desktop-collection-plan",
+                        "api/desktop-portable-drive-export",
+                        "api/desktop-portable-drive-verify",
                         "api/desktop-backup-forget",
                         "api/desktop-folder-choose",
                         "api/desktop-adopt-folder-choose",
