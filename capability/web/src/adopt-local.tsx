@@ -97,14 +97,16 @@ export function AdoptLocalSheet({initialPath='',busy,explainError,onClose,onPlan
     if(!review||selected.size===0)return;
     setWorking(true);setError('');
     try{
+      const effectiveRepo=(originCheck?.confirmed?originCheck.repository:null)||repo.trim();
+      const effectiveRev=(originCheck?.confirmed?originCheck.revision:null)||review.detected_revision;
       const ok=await onPlan({
         kind:'receive',
         origin:'local',
         path:review.path,
         name:name.trim()||review.name,
         files:[...selected].sort(),
-        ...(repo.trim()?{repository:repo.trim()}:{}),
-        ...(review.detected_revision?{revision:review.detected_revision}:{}),
+        ...(effectiveRepo?{repository:effectiveRepo}:{}),
+        ...(effectiveRev?{revision:effectiveRev}:{}),
         ...(licence.trim()?{licence:licence.trim()}:{}),
         format:review.format,
       });
