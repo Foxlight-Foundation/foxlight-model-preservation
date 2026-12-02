@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {api,bytes,errorText} from './client';
-import {Callout,Mono,Row,Sheet,Step,ago} from './ui';
+import {Callout,CopyButton,Mono,Row,Sheet,Step,ago} from './ui';
 import {Select} from './select';
 
 type Field='account_id'|'jurisdiction'|'region'|'bucket'|'endpoint'|'public_url';
@@ -27,7 +27,7 @@ const regionExample:Record<string,string>={b2:'For example us-west-004',s3:'For 
 // A CDN in front of a private S3 bucket is the usual public address there.
 const placeholder=(provider:string,name:Field)=>name==='region'?(regionExample[provider]??fieldLabel.region[1]):provider==='s3'&&name==='public_url'?'https://d1234abcd.cloudfront.net (optional)':fieldLabel[name][1];
 const jurisdictionLabel:Record<string,string>={eu:'EU',fedramp:'FedRAMP',us:'US'};
-const bucketError=(code:string)=>({bucket_details_incomplete:'Fill in every required field for this provider.',bucket_public_url_invalid:'The public address must start with https:// and contain no user name, password or ? part.',bucket_model_unavailable:'That model is no longer in the bucket. Refresh and try again.',bucket_handoff_unavailable:'Sovereign couldn’t prepare the file for this model. Its signed details are too large for one file or no longer readable; a recovery kit still works.',bucket_account_id_invalid:'That account ID doesn’t look right. It’s 32 letters and numbers, shown on your Cloudflare dashboard.',bucket_credentials_invalid:'Paste the access key and secret exactly as the provider showed them.',bucket_details_invalid:'Check the bucket name and addresses. Bucket names use lowercase letters, numbers and dashes, and addresses start with https://.',bucket_keychain_unavailable:'This computer’s keychain couldn’t store the key. Unlock it and try again.'} as Record<string,string>)[code]??errorText(code);
+const bucketError=(code:string)=>({bucket_details_incomplete:'Fill in every required field for this provider.',bucket_public_url_invalid:'The public address must start with https:// and contain no user name, password or ? part.',bucket_model_unavailable:'That model is no longer in the bucket. Refresh and try again.',bucket_handoff_unavailable:'Sovereign couldn’t prepare the file for this model. Its signed details are too large for one file or no longer readable; a recovery kit still works.',bucket_account_id_invalid:'That account ID doesn’t look right. It’s 32 letters and numbers, shown on your Cloudflare dashboard.',bucket_credentials_invalid:'Paste the access key and secret exactly as the provider showed them.',bucket_details_invalid:'Check the bucket name and addresses. Bucket names use lowercase letters, numbers and dashes, and addresses start with https://.',bucket_keychain_unavailable:'This computer’s keychain couldn’t store the key. Unlock it and try again.',bucket_request_failed:'The storage provider didn’t accept or finish that request.',bucket_reply_invalid:'The storage provider returned an unexpected response.',bucket_object_incomplete:'The upload didn’t finish completely.'} as Record<string,string>)[code]??errorText(code);
 
 /** Keep a copy of shared models in the owner's own cloud bucket, reachable from anywhere. */
 export function CloudStorage<T extends {bucket:BucketSummary|null;bucket_providers:BucketProvider[]}>({state,sharing,behindRouter,onState}:{state:T;sharing:boolean;behindRouter:boolean;onState:(value:T)=>void}) {
@@ -46,14 +46,14 @@ export function CloudStorage<T extends {bucket:BucketSummary|null;bucket_provide
   <h3>Cloud storage</h3>
   {bucket?<>
    <Row k="Keeping a copy in">{bucket.provider_name}{bucket.jurisdiction?` (${jurisdictionLabel[bucket.jurisdiction]??bucket.jurisdiction} jurisdiction)`:''} · {bucket.bucket}</Row>
-   <Row k="People download from"><code>{bucket.public_url}</code></Row>
+   <Row k="People download from"><span className="sk-actions"><code>{bucket.public_url}</code><CopyButton value={bucket.public_url} label="bucket public address"/></span></Row>
    <Row k="Models in the bucket">{bucket.model_count}{bucket.last_synced?` · checked ${new Date(bucket.last_synced*1000).toLocaleString()}`:sharing?' · uploading…':''}</Row>
    {!sharing&&((bucket.withdraw_count??bucket.model_count)>0
-    ?<Callout tone={bucket.last_error?'warn':'info'}>Sharing is off, so Sovereign is taking your models out of the bucket.{bucket.last_error?` The bucket refused the last attempt (${errorText(bucket.last_error)}); it keeps trying.`:''}</Callout>
+    ?<Callout tone={bucket.last_error?'warn':'info'}>Sharing is off, so Sovereign is taking your models out of the bucket.{bucket.last_error?` The bucket refused the last attempt (${bucketError(bucket.last_error)}); it keeps trying.`:''}</Callout>
     :<Callout tone="ok">Sharing is off and your models are out of the bucket. You can disconnect it now.</Callout>)}
    {sharing&&(bucket.last_error==='bucket_upload_limit_reached'
     ?<Callout>Your upload limit is used up for now, so the rest uploads when it renews. Cloud uploads count toward the same daily and monthly limits as sharing from this computer.</Callout>
-    :bucket.last_error&&<Callout tone="warn">The last upload didn’t finish ({errorText(bucket.last_error)}). It tries again on its own.</Callout>)}
+    :bucket.last_error&&<Callout tone="warn">The last upload didn’t finish ({bucketError(bucket.last_error)}). It tries again on its own.</Callout>)}
    {bucket.model_count>0&&<BucketContentsList bucket={bucket}/>}
    <p>Disconnecting forgets the keys on this computer. Whatever is already in the bucket stays there{sharing?'; turn sharing off first if you want Sovereign to withdraw the models':''}.</p>
    {error&&!open&&<Callout tone="bad" role="alert">{bucketError(error)}</Callout>}
@@ -89,10 +89,10 @@ const handoffHref=(id:string)=>new URL(`api/desktop-bucket-handoff/${id}`,new UR
 
 /** What the bucket serves now, read from the app's own records (never a remote listing). */
 function BucketContentsList({bucket}:{bucket:BucketSummary}) {
- const [contents,setContents]=useState<BucketContents|null>(null),[error,setError]=useState(''),[exporting,setExporting]=useState(false);
+ const [contents,setContents]=useState<BucketContents|null>(null),[error,setError]=useState(''),[exporting,setExporting]=useState(false),[loadingMore,setLoadingMore]=useState(false);
  // Re-read when the bucket changes: a model uploaded, withdrawn or re-checked.
  useEffect(()=>{let live=true;setError('');void api<BucketContents>('desktop-community-bucket-contents',{offset:0}).then(value=>{if(live)setContents(value);}).catch(err=>{if(live)setError(err instanceof Error?err.message:'host_unavailable');});return()=>{live=false;};},[bucket.model_count,bucket.last_synced,bucket.public_url]);
- async function more(){if(contents?.next_offset==null)return;try{const next=await api<BucketContents>('desktop-community-bucket-contents',{offset:contents.next_offset});setContents({...next,models:[...contents.models,...next.models]});}catch(err){setError(err instanceof Error?err.message:'host_unavailable');}}
+ async function more(){if(loadingMore||contents?.next_offset==null)return;setLoadingMore(true);setError('');try{const next=await api<BucketContents>('desktop-community-bucket-contents',{offset:contents.next_offset});setContents(current=>current?{...next,models:[...current.models,...next.models]}:next);}catch(err){setError(err instanceof Error?err.message:'host_unavailable');}finally{setLoadingMore(false);}}
  const models=contents?.models??[];
  return <div className="sk-bucket-contents">
   <h4>In the bucket now</h4>
@@ -101,7 +101,7 @@ function BucketContentsList({bucket}:{bucket:BucketSummary}) {
    <div className="sk-bucket-model-head"><strong>{item.name??'Unnamed model'}</strong><span className="sk-meta">{item.size_bytes!==null&&<span className="sk-num">{bytes(item.size_bytes)}</span>}{item.synced_at!==null?<span title={new Date(item.synced_at*1000).toLocaleString()}> · uploaded {ago(item.synced_at)}</span>:bucket.last_synced?<span title={new Date(bucket.last_synced*1000).toLocaleString()}> · checked {ago(bucket.last_synced)}</span>:null}</span></div>
    <Mono value={item.manifest_id} label={`manifest ID of ${item.name??'this model'}`}/>
   </li>)}</ul>}
-  {contents&&contents.next_offset!=null&&<button className="sk-btn sk-quiet" onClick={()=>void more()}>Show more ({contents.total-models.length} left)</button>}
+  {contents&&contents.next_offset!=null&&<button className="sk-btn sk-quiet" disabled={loadingMore} onClick={()=>void more()}>{loadingMore?'Loading…':`Show more (${contents.total-models.length} left)`}</button>}
   <div className="sk-actions"><button className="sk-btn sk-outline" disabled={!contents||models.length===0} onClick={()=>setExporting(true)}>Export verification info</button></div>
   {exporting&&contents&&<ExportSheet bucket={bucket} contents={contents} onClose={()=>setExporting(false)}/>}
  </div>;
@@ -111,7 +111,7 @@ function BucketContentsList({bucket}:{bucket:BucketSummary}) {
 function ExportSheet({bucket,contents,onClose}:{bucket:BucketSummary;contents:BucketContents;onClose:()=>void}) {
  const models=contents.models;
  const [keys,setKeys]=useState<string[]|null>(null),[error,setError]=useState('');
- useEffect(()=>{let live=true;void Promise.all(models.map(item=>api<BucketKeys>('desktop-community-bucket-keys',{manifest_id:item.manifest_id}).then(value=>value.keys,()=>[] as string[]))).then(found=>{if(live)setKeys([...new Set(found.flat())]);}).catch(err=>{if(live)setError(err instanceof Error?err.message:'host_unavailable');});return()=>{live=false;};},[models]);
+ useEffect(()=>{let live=true;let firstError='';let failures=0;void Promise.all(models.map(item=>api<BucketKeys>('desktop-community-bucket-keys',{manifest_id:item.manifest_id}).then(value=>value.keys,err=>{failures++;if(!firstError)firstError=err instanceof Error?err.message:'host_unavailable';return [] as string[];}))).then(found=>{if(!live)return;const unique=[...new Set(found.flat())];setKeys(unique);if(failures>0&&(unique.length===0||failures===models.length))setError(firstError||'host_unavailable');});return()=>{live=false;};},[models]);
  return createPortal(<Sheet kicker="Cloud storage" title="Verification info for recipients" back="Close verification info" onClose={onClose}>
    <p>Recipients need three things to download from this bucket and check every byte: its public address, the exact manifest ID, and the public key that signed the model. Each model’s sharing file below carries all three, together with the signed manifest. It holds no bucket keys and nothing private.</p>
    <Step n={1} title="Save a sharing file for each model">

@@ -1,20 +1,102 @@
-import {useState,type ReactNode} from 'react';
-import {api} from './client';
+import {useEffect,useState,type ReactNode} from 'react';
+import {api,bytes} from './client';
 import {rediscoverHeld} from './held-find';
 import {HubToken} from './hub-find';
 import {LibraryLocation,type LibraryState} from './library-location';
-import {Callout,Icon,Mono,Pill} from './ui';
+import {Callout,Icon,Mono,Pill,Row} from './ui';
 
-export interface SettingsPage {library?:LibraryState;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean}
+export interface SoftwareInfo {channel:string;label:string;tag?:string|null;core_version?:string;library_version?:string|null;update_command?:string|null}
+export interface SettingsPage {library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean}
+
+interface UpdateCheckResult {
+  installed:SoftwareInfo;
+  status:'up_to_date'|'update_available'|'unknown';
+  latest?:{tag:string;label:string;release_url:string;published_at?:string|null;asset?:{name:string;url:string;size_bytes?:number|null;sha256?:string|null}|null}|null;
+}
+
+interface StartAtSignInState {supported:boolean;enabled:boolean;requiresApproval?:boolean}
+interface StartAtSignInBridge {postMessage:(body:Record<string,unknown>)=>Promise<StartAtSignInState>}
+
+function startAtSignInBridge():StartAtSignInBridge|undefined {
+  return (window as unknown as {webkit?:{messageHandlers?:{startAtSignIn?:StartAtSignInBridge}}}).webkit?.messageHandlers?.startAtSignIn;
+}
 
 /** One choice with its plain explanation, current state and a single switch. */
-function Choice({title,on,busy,children,explainError,onChange}:{title:string;on:boolean;busy:boolean;children:ReactNode;explainError:(code:string)=>string;onChange:(next:boolean)=>Promise<void>}) {
+function Choice({title,on,label,busy,children,explainError,onChange}:{title:string;on:boolean;label?:string;busy:boolean;children:ReactNode;explainError:(code:string)=>string;onChange:(next:boolean)=>Promise<void>}) {
   const [working,setWorking]=useState(false),[error,setError]=useState('');
   async function change(next:boolean){setWorking(true);setError('');try{await onChange(next);}catch(err){setError(err instanceof Error?err.message:'host_unavailable');}finally{setWorking(false);}}
   return <article className="sk-card sk-setting" aria-label={title}>
-    <div className="sk-model-head"><div className="sk-model-title"><h3>{title}</h3></div><label className="sk-switch"><input type="checkbox" role="switch" aria-label={title} aria-checked={on} checked={on} disabled={busy||working} onChange={event=>void change(event.target.checked)}/><span>{on?'On':'Off'}</span></label></div>
+    <div className="sk-model-head"><div className="sk-model-title"><h3>{title}</h3></div><label className="sk-switch"><input type="checkbox" role="switch" aria-label={title} aria-checked={on} checked={on} disabled={busy||working} onChange={event=>void change(event.target.checked)}/><span>{label??(on?'On':'Off')}</span></label></div>
     {children}
     {error&&<Callout tone="bad" role="alert">Your choice wasn’t saved. {explainError(error)}</Callout>}
+  </article>;
+}
+
+/** Optional per-user login-item toggle provided only by native Mac, Windows and Linux apps. */
+function StartAtSignInSetting({busy,explainError}:{busy:boolean;explainError:(code:string)=>string}) {
+  const [state,setState]=useState<StartAtSignInState|null>(null);
+  useEffect(()=>{
+    const bridge=startAtSignInBridge();
+    if(!bridge)return;
+    let active=true;
+    const refresh=()=>bridge.postMessage({}).then(result=>{if(active&&result&&result.supported)setState(result);}).catch(()=>{});
+    void refresh();
+    const onFocus=()=>{if(document.visibilityState!=='hidden')void refresh();};
+    window.addEventListener('focus',onFocus);
+    document.addEventListener('visibilitychange',onFocus);
+    return()=>{active=false;window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);};
+  },[]);
+  if(!state?.supported)return null;
+  async function toggle(next:boolean){
+    const bridge=startAtSignInBridge();
+    if(!bridge)throw new Error('host_unavailable');
+    const updated=await bridge.postMessage({enabled:next});
+    if(updated&&updated.supported)setState(updated);
+  }
+  const explainNative=(code:string)=>/^[a-z0-9_]+$/.test(code)?explainError(code):code;
+  const pending=Boolean(state.requiresApproval&&!state.enabled);
+  return <Choice title="Start Sovereign when I sign in" on={Boolean(state.enabled||state.requiresApproval)} label={pending?'Pending approval':undefined} busy={busy} explainError={explainNative} onChange={toggle}>
+    <p>Opens Sovereign quietly in your menu bar or system tray when you sign in, so any sharing you turned on resumes without reopening the window. Turning this on starts no download or sharing by itself.</p>
+    {state.requiresApproval&&<Callout tone="info">Allow Sovereign under System Settings → General → Login Items to finish turning this on, or turn this off to cancel.</Callout>}
+  </Choice>;
+}
+
+/** Explicit, on-demand release check; never contacts GitHub automatically on startup. */
+function UpdatesSetting({software,busy,explainError}:{software?:SoftwareInfo;busy:boolean;explainError:(code:string)=>string}) {
+  const [checking,setChecking]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<UpdateCheckResult|null>(null);
+  async function check(){
+    setChecking(true);setError('');
+    try{setResult(await api<UpdateCheckResult>('desktop-update-check',{}));}
+    catch(err){setError(err instanceof Error?err.message:'update_check_unavailable');}
+    finally{setChecking(false);}
+  }
+  const current=result?.installed??software;
+  const latest=result?.latest;
+  const published=latest?.published_at?new Date(latest.published_at).toLocaleDateString():null;
+  const pillTone=result?.status==='update_available'?'info':result?.status==='unknown'?'muted':'ok';
+  const pillText=result?.status==='update_available'?'Update available':result?.status==='unknown'?'Latest published':'Up to date';
+  return <article className="sk-card sk-setting" aria-label="Software updates">
+    <div className="sk-model-head">
+      <div className="sk-model-title">
+        <h3>{current?.label??'Sovereign'}</h3>
+        {current?.core_version&&<p className="sk-hint">Core {current.core_version}{current.library_version?` · Library ${current.library_version}`:''}</p>}
+      </div>
+      {result&&<Pill tone={pillTone}>{pillText}</Pill>}
+    </div>
+    <p>Contacts GitHub Releases (api.github.com) only when you click Check for updates. Nothing is downloaded automatically.</p>
+    <div className="sk-actions">
+      <button className="sk-btn sk-outline" disabled={busy||checking} onClick={()=>void check()}>{checking?'Checking…':'Check for updates'}</button>
+      {latest&&<a className="sk-btn sk-outline" href={latest.release_url} target="_blank" rel="noopener noreferrer">{result?.status==='update_available'?`Open ${latest.label}`:'View release'}</a>}
+      {result?.status==='update_available'&&latest?.asset?.url&&<a className="sk-btn sk-solid" href={latest.asset.url} target="_blank" rel="noopener noreferrer">Download {latest.asset.name}{latest.asset.size_bytes?` · ${bytes(latest.asset.size_bytes)}`:''}</a>}
+    </div>
+    {result?.status==='update_available'&&latest&&<div className="sk-pad">
+      <p><strong>{latest.label}</strong> ({latest.tag}){published?` · published ${published}`:''}.</p>
+      {latest.asset?.sha256&&<Row k={`${latest.asset.name} SHA-256`}><Mono value={latest.asset.sha256} label={`${latest.asset.name} SHA-256`}/></Row>}
+      {current?.update_command&&<Row k="Update via terminal"><Mono value={current.update_command} label="package manager update command"/></Row>}
+    </div>}
+    {result?.status==='unknown'&&latest&&<p className="sk-hint">Latest published release is {latest.label} ({latest.tag}). This copy isn’t from a tagged desktop build, so compare versions on the release page.</p>}
+    {result?.status==='up_to_date'&&<p className="sk-hint">You have the latest published release for this channel.</p>}
+    {error&&<Callout tone="bad" role="alert">Could not check for updates. {explainError(error)}</Callout>}
   </article>;
 }
 
@@ -43,10 +125,16 @@ export function SovereignSettings({page,busy,theme,registryFingerprint,backups,e
       </Choice>
     </div>
     <p className="sk-hint sk-pad">Saving or restoring a model never runs it or grants permission to execute repository code, and receiving never starts sharing.</p>
-    {registryFingerprint&&<Mono value={registryFingerprint} label="registry root fingerprint"/>}
+    {registryFingerprint&&<Row k="Foxlight registry root fingerprint"><Mono value={registryFingerprint} label="registry root fingerprint"/></Row>}
 
     <h2 className="sk-section-title" id="settings-sharing">Sharing</h2>
-    <article className="sk-card"><p><strong>Help keep models available</strong>, its licences, upload limits, public address and cloud storage live together under Sharing.</p><div className="sk-actions"><button className="sk-btn sk-outline" onClick={onSharing}><Icon name="share"/>Open sharing settings</button></div></article>
+    <div className="sk-cards">
+      <article className="sk-card"><p><strong>Help keep models available</strong>, its licences, upload limits, public address and cloud storage live together under Sharing.</p><div className="sk-actions"><button className="sk-btn sk-outline" onClick={onSharing}><Icon name="share"/>Open sharing settings</button></div></article>
+      <StartAtSignInSetting busy={busy} explainError={explainError}/>
+    </div>
+
+    <h2 className="sk-section-title" id="settings-updates">Updates</h2>
+    <UpdatesSetting software={page?.software} busy={busy} explainError={explainError}/>
 
     <h2 className="sk-section-title" id="settings-appearance">Appearance</h2>
     <article className="sk-card sk-setting" aria-label="Theme"><div className="sk-model-head"><div className="sk-model-title"><h3>Theme</h3></div><Pill tone="muted">{theme==='night'?'Dark':'Light'}</Pill></div><div className="sk-actions"><button className="sk-btn sk-outline" onClick={onToggleTheme}><Icon name={theme==='night'?'sun':'moon'}/>{theme==='night'?'Use the light theme':'Use the dark theme'}</button></div></article>

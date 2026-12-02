@@ -120,7 +120,7 @@ def _read(
         if error.status_code == 429:
             raise PreservationError("hub_rate_limited") from error
         raise PreservationError("hub_unavailable") from error
-    except OSError as error:
+    except (OSError, PreservationError) as error:
         raise PreservationError("hub_unavailable") from error
     if len(data) > bound:
         raise PreservationError("hub_metadata_too_large")

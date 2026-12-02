@@ -24,10 +24,10 @@ export function Select({value,options,onChange,label,id,disabled=false}:{value:s
     const now=Date.now(),memory=typed.current;
     memory.text=now-memory.at<700?memory.text+key.toLowerCase():key.toLowerCase();memory.at=now;
     const start=open?active:selectedIndex;
-    for(let offset=1;offset<=options.length;offset++){
-      const index=(start+(memory.text.length>1?0:offset))%options.length,option=options[index];
+    const initial=memory.text.length>1?0:1;
+    for(let stepOffset=0;stepOffset<options.length;stepOffset++){
+      const index=(start+initial+stepOffset)%options.length,option=options[index];
       if(option&&!option.disabled&&option.label.toLowerCase().startsWith(memory.text)){if(open)setActive(index);else if(option.value!==value)onChange(option.value);return;}
-      if(memory.text.length>1)break;
     }
   }
   function keyDown(event:KeyboardEvent<HTMLButtonElement>){

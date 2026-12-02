@@ -68,13 +68,13 @@ export function CopyButton({value,label}:{value:string;label:string}) {
   const [copied,setCopied]=useState(false);
   useEffect(()=>{if(!copied)return;const timer=setTimeout(()=>setCopied(false),1600);return()=>clearTimeout(timer);},[copied]);
   if(typeof navigator==='undefined'||!navigator.clipboard?.writeText)return null;
-  return <button type="button" className="sk-copy" aria-label={copied?`${label} copied`:`Copy ${label}`} title={copied?'Copied':`Copy ${label}`} onClick={()=>{void navigator.clipboard.writeText(value).then(()=>setCopied(true)).catch(()=>setCopied(false));}}><Icon name={copied?'check':'copy'} size={14}/><span className="sk-sr" aria-live="polite">{copied?'Copied':''}</span></button>;
+  return <button type="button" className="sk-copy" data-copied={copied?'true':undefined} aria-label={copied?`${label} copied`:`Copy ${label}`} title={copied?'Copied':`Copy ${label}`} onClick={()=>{void navigator.clipboard.writeText(value).then(()=>setCopied(true)).catch(()=>setCopied(false));}}><Icon name={copied?'check':'copy'} size={14}/>{copied&&<span className="sk-copy-label" aria-hidden="true">Copied</span>}<span className="sk-sr" aria-live="polite">{copied?'Copied':''}</span></button>;
 }
 
 /** Explanations open on hover, tap or keyboard focus and close with Esc, without a network call. */
 export function Help({label,title,children}:{label:string;title?:ReactNode;children:ReactNode}) {
   const id=useId(),[open,setOpen]=useState(false),[anchor,setAnchor]=useState({left:12,top:0,bottom:0}),[position,setPosition]=useState<{left:number;top:number;maxHeight?:number}>({left:12,top:12});
-  const pinned=useRef(false),container=useRef<HTMLSpanElement>(null),tip=useRef<HTMLSpanElement>(null),leave=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const pinned=useRef(false),insideTip=useRef(false),container=useRef<HTMLSpanElement>(null),tip=useRef<HTMLSpanElement>(null),leave=useRef<ReturnType<typeof setTimeout>|null>(null);
   const keep=()=>{if(leave.current!==null){clearTimeout(leave.current);leave.current=null;}};
   const later=()=>{keep();if(!pinned.current&&!container.current?.contains(document.activeElement))leave.current=setTimeout(()=>setOpen(false),200);};
   useEffect(()=>()=>{if(leave.current!==null)clearTimeout(leave.current);},[]);
@@ -83,7 +83,7 @@ export function Help({label,title,children}:{label:string;title?:ReactNode;child
   // The tip never covers its own button: below when it fits, else above, else the roomier side scrolls. Covering it would swallow the next click.
   useLayoutEffect(()=>{if(!open||!tip.current)return;const height=tip.current.scrollHeight,below=window.innerHeight-12-(anchor.bottom+8),above=anchor.top-8-12;
     setPosition(height<=below?{left:anchor.left,top:anchor.bottom+8}:height<=above?{left:anchor.left,top:anchor.top-8-height}:below>=above?{left:anchor.left,top:anchor.bottom+8,maxHeight:Math.max(0,below)}:{left:anchor.left,top:12,maxHeight:Math.max(0,above)});},[open,anchor]);
-  return <span className="sk-help" ref={container}><button type="button" className="sk-help-button" aria-label={label} aria-describedby={open?id:undefined} aria-expanded={open} onMouseEnter={event=>show(event.currentTarget)} onMouseLeave={later} onFocus={event=>show(event.currentTarget)} onClick={event=>{if(pinned.current){pinned.current=false;setOpen(false);}else{pinned.current=true;show(event.currentTarget);}}} onBlur={()=>{pinned.current=false;setOpen(false);}} onKeyDown={event=>{if(event.key==='Escape'&&open){event.stopPropagation();event.preventDefault();pinned.current=false;setOpen(false);}}}><Icon name="info" size={15}/></button>{open&&createPortal(<span ref={tip} id={id} role="tooltip" className="sk-help-tip" style={position} onMouseEnter={keep} onMouseLeave={later}>{title&&<span className="sk-help-title">{title}</span>}<span>{children}</span><span className="sk-help-hint" aria-hidden="true">Opens on hover, tap or focus · Esc closes</span></span>,document.body)}</span>;
+  return <span className="sk-help" ref={container}><button type="button" className="sk-help-button" aria-label={label} aria-describedby={open?id:undefined} aria-expanded={open} onMouseEnter={event=>show(event.currentTarget)} onMouseLeave={later} onFocus={event=>show(event.currentTarget)} onClick={event=>{if(pinned.current){pinned.current=false;setOpen(false);}else{pinned.current=true;show(event.currentTarget);}}} onBlur={event=>{if(insideTip.current){insideTip.current=false;return;}if(event.relatedTarget instanceof Node&&(container.current?.contains(event.relatedTarget)||tip.current?.contains(event.relatedTarget)))return;pinned.current=false;setOpen(false);}} onKeyDown={event=>{if(event.key==='Escape'&&open){event.stopPropagation();event.preventDefault();pinned.current=false;setOpen(false);}}}><Icon name="info" size={15}/></button>{open&&createPortal(<span ref={tip} id={id} role="tooltip" className="sk-help-tip" style={position} onMouseEnter={keep} onMouseLeave={later} onPointerDown={()=>{insideTip.current=true;pinned.current=true;}}>{title&&<span className="sk-help-title">{title}</span>}<span>{children}</span><span className="sk-help-hint" aria-hidden="true">Opens on hover, tap or focus · Esc closes</span></span>,document.body)}</span>;
 }
 
 /** Fingerprints stay exact and copyable, with their meaning beside the value. */
@@ -139,6 +139,8 @@ export function SheetHost({banner,children}:{banner:ReactNode;children:ReactNode
   const register=useCallback((id:string)=>{setStack(current=>[...current,id]);return()=>setStack(current=>current.filter(item=>item!==id));},[]);
   return <SheetStack.Provider value={{stack,register,banner}}>{children}</SheetStack.Provider>;
 }
+/** True while any modal Sheet is open so the underlying main landmark stays inert. */
+export function useSheetOpen():boolean {return useContext(SheetStack).stack.length>0;}
 /** Renders app-level messages in page flow only while no sheet covers it. */
 export function PageBanner() {const {stack,banner}=useContext(SheetStack);return stack.length?null:<>{banner}</>;}
 
@@ -164,7 +166,7 @@ export function Sheet({kicker,title,subtitle,back,onClose,footer,children,wide}:
       const lost=document.activeElement===document.body||document.activeElement===null||Boolean(sheet&&sheet.contains(document.activeElement));
       if(lost&&opener?.isConnected&&!opener.closest('[inert]'))opener.focus({preventScroll:true});};
   },[]);
-  return createPortal(<div className="sk-layer" data-wide={wide?'true':undefined} style={{zIndex:50+Math.max(0,stack.indexOf(id))}} inert={stack.includes(id)&&stack.at(-1)!==id}><div className="sk-scrim" aria-hidden="true" onClick={()=>close.current()}/><section ref={panel} className="sk-sheet" role="dialog" aria-labelledby={id}>
+  return createPortal(<div className="sk-layer" data-wide={wide?'true':undefined} style={{zIndex:50+Math.max(0,stack.indexOf(id))}} inert={stack.includes(id)&&stack.at(-1)!==id}><div className="sk-scrim" aria-hidden="true" onClick={()=>close.current()}/><section ref={panel} className="sk-sheet" role="dialog" aria-modal="true" aria-labelledby={id}>
     <div className="sk-sheet-head"><div className="sk-sheet-titles">{kicker&&<p className="sk-label">{kicker}</p>}<h2 id={id} ref={heading} tabIndex={-1}>{title}</h2>{subtitle&&<p className="sk-sheet-sub">{subtitle}</p>}</div><button type="button" className="sk-icon-btn" aria-label={back} title={back} onClick={()=>close.current()}><Icon name="close" size={18}/></button></div>
     <div className="sk-sheet-body">{stack[stack.length-1]===id&&banner}{children}</div>
     {footer&&<div className="sk-sheet-foot">{footer}</div>}

@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+- Install docs point at the public 0.40.0 cohort: core 0.40.0, Library 0.36.0,
+  Mac build 25, Windows build 3, Linux revision 20 (guided setup 0.1.18,
+  graphical setup 0.1.20) and `sovereign-mirror:0.40.0`.
+
+- Guided Linux setup 0.1.18 and graphical setup 0.1.20 install revision 20
+  (core 0.40.0 / Library 0.36.0), now served by the signed apt channel; package
+  pins amd64 `7078d1ec…` and arm64 `793073c4…`, documented bootstrap hash
+  `eff8c6bd…`.
+
+- Pin Sovereign Mac build 25, Linux revision 20 and Windows build 3 to the
+  authenticated Library 0.36.0 installation archive (sha256 `890dbf4b…`,
+  source `1b1bc6b2`; its desktop lock carries core 0.40.0 and libtorrent
+  2.0.14). Native signing, notarization, apt publication and qualification
+  remain separate gates.
+
+## 0.40.0
+
+- Backend error fidelity, timeouts, and shutdown/move hardening:
+  - Preserve bespoke user-facing error codes across `LocalOwner` (`_move_library`, `_run`, `_save_file`, `_community_loop`), `CommunityMirror.sync()`, `hub.py`, `pirateface_find.py`, and `adopt.py`; guard `update-check`, `community-check-address`, and `community-bucket-connect/disconnect` with `_backup_call()` / closing checks; wake gossip in `_move_library`'s `finally:` block; clear `community.last_error` on opt-out.
+  - Cache default `installed_software()`, enforce a 20-second deadline across paginated GitHub Releases fetches in `updates.py`, and return `"status": "unknown"` when an untagged build compares against published releases.
+
+- Desktop shell stability and parity hardening across macOS, Windows, and Linux:
+  - macOS (`desktop/macos/Sources/Sovereign/main.swift`): open external `target="_blank"` HTTPS links (`WKUIDelegate.createWebViewWith`), allow replacing existing `.foxkit`/`.foxhandoff` saves safely, track active downloads with failure alerts and quit confirmation, use single-window `Window` scene with clean exit on fatal errors, drain stdout to EOF with `--stop-on-input-close` + 30s startup/quit timeouts, enforce strict `permitted()` path checks, and avoid doubling `Sovereign Library`/`Sovereign Backups` in folder pickers.
+  - Windows (`desktop/windows/shell/src/main.rs`, `capability/src/foxlight_preservation_library/desktop.py`): fix **Open backup/restored folder** (`desktop-reveal`) on Windows via `os.startfile`, exit cleanly on `WM_ENDSESSION` so MSI/`winget` upgrades don't stall while in the tray, skip the global single-instance mutex on `--data-directory`, preserve maximized window state on tray click, add 30s startup timeout + strict `permitted()`/download URI checks + `chooseAdoptFolder` + folder deduplication, and remove raw HRESULTs from fatal dialogs.
+  - Linux (`desktop/linux/sovereign-linux.py`, `desktop/linux/sovereign.desktop`): add native modal GTK folder pickers (`chooseLibraryFolder`, `chooseBackupFolder`, `chooseAdoptFolder`), track active downloads with async save dialogs and quit confirmation, drain stdout to EOF with `--stop-on-input-close` + 30s quit timeout, preserve `XAUTHORITY`/`XDG_*` in `owner_environment()`, reveal `--background` startup errors, fix Wayland/GNOME Dock icon matching (`prgname` + `StartupWMClass`), and suppress duplicate `--background` activation.
+
+- Signed update parity for macOS and Windows:
+  - Settings adds an explicit, on-demand **Updates** section (**Check for updates**, never running automatically on startup) that identifies the installed Sovereign release from its bundled `build-receipt.json`, checks GitHub Releases over redirect-free HTTPS, displays the published SHA-256 checksum and release link, and shows the matching package-manager upgrade command (`brew upgrade`, `winget upgrade`, or `apt upgrade`).
+  - Added deterministic Homebrew Cask (`desktop/macos/homebrew/sovereign.rb`) and Windows `winget` (`desktop/windows/winget/Foxlight.Sovereign*.yaml`) manifest generation (`scripts/generate_package_manifests.py`) verified against the reviewed Mac and Windows release records.
+
+- Optional **Start Sovereign when I sign in** setting across all three native desktop shells (off by default, launching quietly into the menu bar or system tray without starting any download or sharing on its own):
+  - macOS (`SMAppService.mainApp` Login Items + quiet `--background`/login-item start),
+  - Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` + `--background`, cleaned up automatically on MSI uninstall),
+  - Linux (per-user XDG autostart `~/.config/autostart/ai.foxlight.sovereign.desktop` + `--background` with automatic window reveal if no tray host registers).
+
+- Desktop shell tray parity across Windows, Linux, and macOS:
+  - Windows (`desktop/windows/shell`) adds a native system tray icon (`Shell_NotifyIconW`) with **Open Sovereign**, **Closing the window keeps sharing running**, and **Quit Sovereign**, hides to the tray on window close (with safe quit fallback if no tray exists), recovers the icon on Explorer restarts, restores hidden windows on relaunch, and stops cleanly on Windows sign-out (`WM_ENDSESSION`).
+  - Linux (`desktop/linux/sovereign-linux.py`) adds a dependency-free `StatusNotifierItem` + `com.canonical.dbusmenu` tray icon over `Gio.DBus` with single-instance `Gtk.Application` reactivation and safe quit fallback when no tray host is registered.
+  - macOS (`desktop/macos/Sources/Sovereign/main.swift`) intercepts window close to hide rather than destroy the live SwiftUI `WKWebView` window so **Open Sovereign** in the menu bar and the Dock icon always reopen cleanly without reloading, and surfaces the window if the bundled runtime stops unexpectedly.
+
 - Install docs point at the public 0.39.0 cohort: core 0.39.0, Library 0.35.0,
   Mac build 24, Windows build 2, Linux revision 19 (guided setup 0.1.17,
   graphical setup 0.1.19) and `sovereign-mirror:0.39.0`.

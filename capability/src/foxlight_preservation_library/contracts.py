@@ -198,7 +198,7 @@ class CopyResult(Contract):
     member_count: int | None = Field(default=None, ge=1)
 
 
-BUNDLE_VERSION = "0.35.0"
+BUNDLE_VERSION = "0.36.0"
 """Managed bundle version; tests keep it equal to this package's version."""
 
 

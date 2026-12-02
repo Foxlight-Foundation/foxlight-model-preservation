@@ -378,18 +378,18 @@ Core on the same model-store host. Its wheel includes the interface; Node.js,
 Skulk's Python package and the managed SDK are not installation dependencies.
 
 ```sh
-uv tool install https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.35.0/foxlight_preservation_library-0.35.0-py3-none-any.whl
+uv tool install https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.36.0/foxlight_preservation_library-0.36.0-py3-none-any.whl
 foxlight-preservation-library
 ```
 
-The 0.35.0 pre-release includes persistent mirror controls, PMF, followed sources, peer receiving/native setup
+The 0.36.0 pre-release includes persistent mirror controls, PMF, followed sources, peer receiving/native setup
 and one-file sharing, plus explicit I2P source/receiving controls. For exact dependency versions and offline retention, use
 the [hash-locked installation archive](../docs/installation.md) instead of an
 unconstrained tool install. [Verify the release](../docs/releases.md) before
 executing its installer. These are public software artifacts for a development
 cohort; the compatible Core remains a separately installed pinned source preview.
 
-The independent desktop profile pairs Library 0.35 with core 0.39. It includes
+The independent desktop profile pairs Library 0.36 with core 0.40. It includes
 Horizon model discovery, complete companion recovery, remembered backup folders,
 separate public-copy and HTTP sharing reviews, recipient sharing files, and
 **Help keep models available** with BitTorrent sharing (see [what becomes

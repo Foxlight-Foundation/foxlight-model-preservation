@@ -11,7 +11,7 @@ import subprocess
 import sys
 import webbrowser
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, NoReturn
 
 import httpx
 from pydantic import JsonValue
@@ -45,7 +45,14 @@ class DesktopClient(CoreClient):
 
     async def library(self, call: LibraryCall) -> HostReport:
         """Read local receipts without probing or configuring Skulk Core."""
-        return HostReport(report=await asyncio.to_thread(self.owner.read, call.offset))
+        from foxlight_model_preservation.models import PreservationError
+
+        try:
+            return HostReport(
+                report=await asyncio.to_thread(self.owner.read, call.offset)
+            )
+        except PreservationError as error:
+            self._refuse(error)
 
     async def request(
         self,
@@ -69,6 +76,12 @@ class DesktopClient(CoreClient):
                 return await self._choose_folder(library=True)
             if (
                 method == "POST"
+                and path == "desktop-adopt-folder-choose"
+                and body == {}
+            ):
+                return await self._choose_folder(raw=True)
+            if (
+                method == "POST"
                 and path == "desktop-reveal"
                 and body is not None
                 and set(body) == {"job_id"}
@@ -76,15 +89,12 @@ class DesktopClient(CoreClient):
                 output = await asyncio.to_thread(
                     self.owner.artifact_directory, str(body["job_id"])
                 )
-                await asyncio.to_thread(
-                    subprocess.run,
-                    [
-                        "/usr/bin/open" if sys.platform == "darwin" else "xdg-open",
-                        str(output),
-                    ],
-                    check=True,
-                    timeout=10,
-                )
+                if not output.is_dir():
+                    raise CoreRefused("reveal_unavailable")
+                try:
+                    await asyncio.to_thread(_reveal_directory, output)
+                except (OSError, subprocess.SubprocessError) as error:
+                    raise CoreRefused("reveal_unavailable") from error
                 return {"opened": True}
             if method == "POST" and path.startswith("desktop-"):
                 return await asyncio.to_thread(self.owner.control, path[8:], body or {})
@@ -97,122 +107,143 @@ class DesktopClient(CoreClient):
                 )
             raise CoreRefused("sovereign_operation_unavailable")
         except PreservationError as error:
-            code = str(error)
-            allowed = {
-                "complete_signed_file_map_required",
-                "complete_signed_companion_map_required",
-                "hub_search_not_enabled",
-                "hub_access_required",
-                "hub_not_found",
-                "hub_rate_limited",
-                "hub_unavailable",
-                "hub_metadata_invalid",
-                "hub_metadata_too_large",
-                "hub_repository_invalid",
-                "hub_revision_invalid",
-                "hub_revision_mismatch",
-                "hub_file_unknown",
-                "hub_file_changed",
-                "hub_small_files_too_large",
-                "hub_selection_empty",
-                "hub_token_invalid",
-                "held_copy_unavailable",
-                "held_origin_acknowledgement_required",
-                "held_copy_origin_unknown",
-                "held_manifest_mismatch",
-                "held_manifest_unsupported",
-                "hub_keychain_unavailable",
-                "pirate_face_search_not_enabled",
-                "pirate_face_swarm_not_enabled",
-                "pirate_face_not_listed",
-                "pirate_face_use_hub",
-                "pirate_face_unavailable",
-                "pirate_face_rate_limited",
-                "pirate_face_response_invalid",
-                "pirate_face_response_too_large",
-                "pirate_face_torrent_invalid",
-                "pirate_face_torrent_differs",
-                "pirate_face_revision_unknown",
-                "pirate_face_hashes_missing",
-                "swarm_unavailable",
-                "swarm_file_mismatch",
-                "swarm_deadline_exceeded",
-                "swarm_file_unknown",
-                "companion_adapter_required",
-                "invalid_control",
-                "plan_changed",
-                "plan_missing_or_expired",
-                "request_changed",
-                "sovereign_storage_changed",
-                "sovereign_copy_unavailable",
-                "sovereign_job_capacity_reached",
-                "sovereign_library_capacity_reached",
-                "kit_upload_in_use",
-                "remove_unused_kit_uploads",
-                "source_document_too_large",
-                "source_transport_unavailable",
-                "handoff_transport_unavailable",
-                "source_trust_confirmation_required",
-                "source_review_changed",
-                "source_no_longer_followed",
-                "source_model_reference_changed",
-                "source_update_failed",
-                "discovery_busy_try_again",
-                "candidate_bundle_keys_required",
-                "public_model_mirror_required",
-                "receiving_allowance_too_small",
-                "model_metadata_unavailable",
-                "metadata_preview_too_large",
-                "backup_destination_changed",
-                "backup_requires_empty_private_folder",
-                "backup_destination_capacity",
-                "backup_busy_try_again",
-                "library_storage_unavailable",
-                "library_folder_unavailable",
-                "library_folder_inside_sovereign",
-                "library_folder_not_empty",
-                "library_folder_not_yours",
-                "library_folder_belongs_to_another",
-                "library_folder_changed",
-                "library_moving",
-                "copy_busy_try_again",
-                "job_unavailable",
-                "library_location_limit",
-                "library_busy_try_again",
-                "library_move_unsupported_file",
-                "library_move_verification_failed",
-                "sharing_projection_unavailable",
-                "public_copy_review_changed",
-                "sharing_busy_try_again",
-                "sharing_not_ready",
-                "public_copy_capacity",
-                "public_copy_unavailable",
-                "sharing_http_only_required",
-                "sharing_single_selection_required",
-                "sovereign_owner_closing",
-                "safe_temporary_cleanup_unavailable",
-                "sharing_address_required",
-                "sharing_address_invalid",
-                "community_consent_required",
-                "community_license_unidentified",
-                "community_relay_invalid",
-                "community_nothing_to_share",
-                "community_address_invalid",
-                "community_address_port_invalid",
-                "community_address_required",
-                "bucket_details_incomplete",
-                "bucket_details_invalid",
-                "bucket_account_id_invalid",
-                "bucket_credentials_invalid",
-                "bucket_keychain_unavailable",
-                "bucket_public_url_invalid",
-                "bucket_model_unavailable",
-                "bucket_handoff_unavailable",
-                "insufficient_space",
-            }
-            raise CoreRefused(
-                code if code in allowed else "invalid_or_unsafe"
-            ) from None
+            self._refuse(error)
+
+    @staticmethod
+    def _refuse(error: Exception) -> NoReturn:
+        code = str(error)
+        allowed = {
+            "complete_signed_file_map_required",
+            "complete_signed_companion_map_required",
+            "hub_search_not_enabled",
+            "hub_access_required",
+            "hub_not_found",
+            "hub_rate_limited",
+            "hub_unavailable",
+            "hub_metadata_invalid",
+            "hub_metadata_too_large",
+            "hub_repository_invalid",
+            "hub_revision_invalid",
+            "hub_revision_mismatch",
+            "hub_file_unknown",
+            "hub_file_changed",
+            "hub_small_files_too_large",
+            "hub_selection_empty",
+            "hub_token_invalid",
+            "held_copy_unavailable",
+            "held_copy_needs_swarm",
+            "held_origin_acknowledgement_required",
+            "update_check_unavailable",
+            "held_copy_origin_unknown",
+            "held_manifest_mismatch",
+            "held_manifest_unsupported",
+            "hub_keychain_unavailable",
+            "pirate_face_search_not_enabled",
+            "pirate_face_swarm_not_enabled",
+            "pirate_face_not_listed",
+            "pirate_face_use_hub",
+            "pirate_face_unavailable",
+            "pirate_face_rate_limited",
+            "pirate_face_response_invalid",
+            "pirate_face_response_too_large",
+            "pirate_face_torrent_invalid",
+            "pirate_face_torrent_differs",
+            "pirate_face_revision_unknown",
+            "pirate_face_hashes_missing",
+            "swarm_unavailable",
+            "swarm_file_mismatch",
+            "swarm_deadline_exceeded",
+            "swarm_file_unknown",
+            "companion_adapter_required",
+            "invalid_control",
+            "invalid_job_identity",
+            "invalid_operation_identity",
+            "invalid_upload",
+            "kit_upload_incomplete",
+            "kit_transfer_refused",
+            "terms_acceptance_required",
+            "restore_not_ready",
+            "backup_not_ready",
+            "reveal_unavailable",
+            "sovereign_operation_unavailable",
+            "adopt_folder_invalid",
+            "adopt_folder_unavailable",
+            "adopt_folder_empty",
+            "adopt_too_many_files",
+            "adopt_file_missing",
+            "plan_changed",
+            "plan_missing_or_expired",
+            "request_changed",
+            "sovereign_storage_changed",
+            "sovereign_copy_unavailable",
+            "sovereign_job_capacity_reached",
+            "sovereign_library_capacity_reached",
+            "kit_upload_in_use",
+            "remove_unused_kit_uploads",
+            "source_document_too_large",
+            "source_transport_unavailable",
+            "handoff_transport_unavailable",
+            "source_trust_confirmation_required",
+            "source_review_changed",
+            "source_no_longer_followed",
+            "source_model_reference_changed",
+            "source_update_failed",
+            "discovery_busy_try_again",
+            "candidate_bundle_keys_required",
+            "public_model_mirror_required",
+            "receiving_allowance_too_small",
+            "model_metadata_unavailable",
+            "metadata_preview_too_large",
+            "backup_destination_changed",
+            "backup_requires_empty_private_folder",
+            "backup_destination_capacity",
+            "backup_busy_try_again",
+            "library_storage_unavailable",
+            "library_folder_unavailable",
+            "library_folder_inside_sovereign",
+            "library_folder_not_empty",
+            "library_folder_not_yours",
+            "library_folder_belongs_to_another",
+            "library_folder_changed",
+            "library_moving",
+            "copy_busy_try_again",
+            "job_unavailable",
+            "library_location_limit",
+            "library_busy_try_again",
+            "library_move_unsupported_file",
+            "library_move_verification_failed",
+            "sharing_projection_unavailable",
+            "public_copy_review_changed",
+            "sharing_busy_try_again",
+            "sharing_not_ready",
+            "public_copy_capacity",
+            "public_copy_unavailable",
+            "sharing_http_only_required",
+            "sharing_single_selection_required",
+            "sovereign_owner_closing",
+            "safe_temporary_cleanup_unavailable",
+            "sharing_address_required",
+            "sharing_address_invalid",
+            "community_consent_required",
+            "community_license_unidentified",
+            "community_relay_invalid",
+            "community_nothing_to_share",
+            "community_address_invalid",
+            "community_address_port_invalid",
+            "community_address_required",
+            "community_upload_limit_invalid",
+            "community_policy_version",
+            "bucket_details_incomplete",
+            "bucket_details_invalid",
+            "bucket_account_id_invalid",
+            "bucket_credentials_invalid",
+            "bucket_keychain_unavailable",
+            "bucket_public_url_invalid",
+            "bucket_model_unavailable",
+            "bucket_handoff_unavailable",
+            "insufficient_space",
+        }
+        raise CoreRefused(code if code in allowed else "invalid_or_unsafe") from None
 
     async def local_artifact(self, job_id: str) -> BinaryIO:
         """Open only one successful local recovery-kit receipt for streaming."""
@@ -243,7 +274,10 @@ class DesktopClient(CoreClient):
         match = re.fullmatch(r"desktop-public-review/([0-9a-f]{64})", path)
         if method != "GET" or match is None or body is not None:
             raise CoreRefused("sovereign_operation_unavailable")
-        return await asyncio.to_thread(self.owner.publication_review, match[1])
+        try:
+            return await asyncio.to_thread(self.owner.publication_review, match[1])
+        except PreservationError as error:
+            self._refuse(error)
 
     @staticmethod
     async def _stop_picker(process: asyncio.subprocess.Process) -> None:
@@ -261,14 +295,17 @@ class DesktopClient(CoreClient):
                     pass
                 await process.wait()
 
-    async def _choose_folder(self, *, library: bool = False) -> dict[str, JsonValue]:
+    async def _choose_folder(
+        self, *, library: bool = False, raw: bool = False
+    ) -> dict[str, JsonValue]:
         if self._closing:
             raise CoreRefused("sovereign_owner_closing")
-        title = (
-            "Choose where Sovereign keeps model copies"
-            if library
-            else "Choose a backup drive or folder"
-        )
+        if raw:
+            title = "Choose a local model folder to review"
+        elif library:
+            title = "Choose where Sovereign keeps model copies"
+        else:
+            title = "Choose a backup drive or folder"
         command = _folder_picker(title)
         if command is None:
             raise CoreRefused("folder_picker_unavailable")
@@ -289,12 +326,18 @@ class DesktopClient(CoreClient):
                     return {"path": None}
                 if process.returncode != 0 or not output.strip() or len(output) > 4096:
                     raise CoreRefused("folder_picker_unavailable")
-                return {
-                    "path": str(
-                        Path(output.decode().removesuffix("\n"))
-                        / ("Sovereign Library" if library else "Sovereign Backups")
-                    )
-                }
+                chosen = Path(output.decode().removesuffix("\n"))
+                if raw:
+                    return {"path": str(chosen)}
+                subfolder = "Sovereign Library" if library else "Sovereign Backups"
+                marker = (
+                    ".sovereign-library.json" if library else ".sovereign-backup.json"
+                )
+                if chosen.name == subfolder or (chosen / marker).is_file():
+                    resolved = chosen
+                else:
+                    resolved = chosen / subfolder
+                return {"path": str(resolved)}
             except TimeoutError as error:
                 raise CoreRefused("folder_picker_timed_out") from error
             finally:
@@ -316,6 +359,18 @@ class DesktopClient(CoreClient):
 
 
 OSASCRIPT = Path("/usr/bin/osascript")
+
+
+def _reveal_directory(directory: Path) -> None:
+    """Open an existing local folder in the platform's file manager."""
+    if sys.platform == "win32":
+        os.startfile(str(directory))  # noqa: S606 - validated local directory
+        return
+    subprocess.run(  # noqa: S603 - fixed platform launcher and validated directory
+        ["/usr/bin/open" if sys.platform == "darwin" else "xdg-open", str(directory)],
+        check=True,
+        timeout=10,
+    )
 
 
 def _folder_picker(title: str) -> list[str] | None:

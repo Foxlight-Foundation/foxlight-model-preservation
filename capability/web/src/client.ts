@@ -11,13 +11,13 @@ export interface Plan {terms?:import('./terms').TermsReview;archive_format?:'pre
 export async function api<T>(action:string, body?:unknown):Promise<T> {
   const url = new URL(`api/${action}`, new URL('.', window.location.href));
   const reply = await fetch(url, {method:body === undefined ? 'GET':'POST', cache:'no-store', headers:body === undefined ? {} : {'Content-Type':'application/json','X-Preservation-Action':'operator'}, ...(body === undefined ? {} : {body:JSON.stringify(body)})});
-  const value = await reply.json();
+  const value = await reply.json().catch(() => ({})) as {error?:unknown};
   if (!reply.ok) throw new Error(typeof value.error === 'string' ? value.error : 'host_unavailable');
   return value as T;
 }
 
 /** Human sizes describe observations rather than invented progress percentages. */
-export function bytes(value:number):string {return value < 1024 ? `${value} B` : value < 1024**2 ? `${(value/1024).toFixed(1)} KB` : value < 1024**3 ? `${(value/1024**2).toFixed(1)} MB` : value < 1024**4 ? `${(value/1024**3).toFixed(1)} GB` : `${(value/1024**4).toFixed(1)} TB`;}
+export function bytes(value:number):string {if (!Number.isFinite(value) || value < 0) return '0 B'; return value < 1024 ? `${value} B` : value < 1024**2 ? `${(value/1024).toFixed(1)} KB` : value < 1024**3 ? `${(value/1024**2).toFixed(1)} MB` : value < 1024**4 ? `${(value/1024**3).toFixed(1)} GB` : `${(value/1024**4).toFixed(1)} TB`;}
 
 /** Stable codes are translated here; raw exceptions never become product copy. */
 export function errorText(code:string):string {
@@ -124,6 +124,9 @@ export function errorText(code:string):string {
     plan_missing_or_expired:'This review expired. Return to the Library and review a new plan.',
     invalid_or_unsafe:'The selected files or metadata could not be verified. Keep the source and check the installation before trying again.',
     worker_unavailable:'The byte worker did not complete. Check the retained job before trying again.',
+    operator_screen_required:'Sovereign restarted with a new session link. Reopen the Sovereign window to continue.',
+    host_response_too_large:'This model listing is larger than the screen can display at once. Narrow your selection or use the command-line tools.',
+    reveal_unavailable:'Sovereign could not open your file manager for this folder. Copy the path and open it directly.',
     host_unavailable:'Skulk could not be reached. Your submitted jobs remain owned by Core; refresh to check their state.',
   }; return labels[code] ?? 'This action could not be completed. Check Activity for its outcome before trying again.';
 }
@@ -197,7 +200,7 @@ export async function sendRest(upload:Upload,content:Blob,status:(id:string)=>Pr
 }
 
 /** Transfer a bounded binary slice outside control JSON. */
-export async function uploadChunk(id:string,offset:number,content:Blob):Promise<Upload>{const reply=await fetch(new URL(`api/upload/${id}?offset=${offset}`,new URL('.',location.href)),{method:'PUT',cache:'no-store',headers:{'Content-Type':'application/octet-stream','X-Preservation-Action':'operator'},body:content});const value=await reply.json();if(!reply.ok)throw new Error(typeof value.error==='string'?value.error:'kit_transfer_refused');return value as Upload;}
+export async function uploadChunk(id:string,offset:number,content:Blob):Promise<Upload>{const reply=await fetch(new URL(`api/upload/${id}?offset=${offset}`,new URL('.',location.href)),{method:'PUT',cache:'no-store',headers:{'Content-Type':'application/octet-stream','X-Preservation-Action':'operator'},body:content});const value=await reply.json().catch(()=>({})) as {error?:unknown};if(!reply.ok)throw new Error(typeof value.error==='string'?value.error:'kit_transfer_refused');return value as Upload;}
 
 /** Stream a native browser download without allocating a weight-sized JS blob. */
 export function kitDownload(job:Job):string{return new URL(`api/download/${job.job_id}`,new URL('.',location.href)).href;}

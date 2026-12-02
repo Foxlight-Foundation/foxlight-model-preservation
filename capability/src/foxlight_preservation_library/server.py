@@ -58,6 +58,19 @@ STATIC_ASSETS: Final[dict[str, str | None]] = {
     "THIRD_PARTY_NOTICES.txt": None,
     "LICENSE.txt": None,
 }
+#: Read-only desktop reviews that may list hundreds of repository files or copies.
+LARGE_CONTROL_ACTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "desktop-plan",
+        "desktop-adopt-review",
+        "desktop-hub-review",
+        "desktop-pirate-face-review",
+        "desktop-community-read",
+        "desktop-held-search",
+    }
+)
+LARGE_CONTROL_RESPONSE_LIMIT: Final = 512 * 1024
+
 #: Per-asset size bound; larger built files are refused rather than served.
 STATIC_ASSET_LIMIT: Final = 2 * 1024 * 1024
 # Seconds a control may take before the page is told the host is unavailable.
@@ -67,10 +80,17 @@ STATIC_ASSET_LIMIT: Final = 2 * 1024 * 1024
 CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     "desktop-folder-choose": 610,
     "desktop-library-folder-choose": 610,
-    # A library folder on a NAS can be slow to inspect or create.
+    "desktop-adopt-folder-choose": 610,
+    # A library or backup folder on a NAS can be slow to inspect, create or remove.
     "desktop-library-review": 60,
     "desktop-library-setup": 60,
+    "desktop-library-move": 60,
+    "desktop-backup-review": 60,
+    "desktop-backup-setup": 60,
+    "desktop-copy-remove": 60,
+    "desktop-activity-remove": 60,
     "desktop-adopt-review": 60,
+    "desktop-update-check": 30,
     "desktop-community-bucket-connect": 150,
     "desktop-community-bucket-disconnect": 60,
     "desktop-community-check-address": 45,
@@ -101,7 +121,7 @@ class _Server(http.server.ThreadingHTTPServer):
 
     def __init__(self, address: tuple[str, int], app: LibraryServer) -> None:
         self.app = app
-        self.slots = threading.BoundedSemaphore(8)
+        self.slots = threading.BoundedSemaphore(24)
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
         super().__init__(address, _Handler)
@@ -767,6 +787,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-pirate-face-rescue",
                         "api/desktop-hub-token-set",
                         "api/desktop-hub-token-remove",
+                        "api/desktop-update-check",
                         "api/desktop-copy-search",
                         "api/desktop-copy-recovery-info",
                         "api/desktop-job-read",
@@ -782,6 +803,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-adopt-review",
                         "api/desktop-backup-forget",
                         "api/desktop-folder-choose",
+                        "api/desktop-adopt-folder-choose",
                         "api/desktop-library-folder-choose",
                         "api/desktop-library-review",
                         "api/desktop-library-setup",
@@ -966,6 +988,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if future is not None:
                 _ = future.cancel()
             self._reply(503, b'{"error":"host_unavailable"}')
+        except CoreRefused as error:
+            self._reply(409, json.dumps({"error": str(error)}).encode())
         except (ValueError, OSError):
             self._reply(409, b'{"error":"kit_transfer_refused"}')
 
@@ -1168,8 +1192,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
-            while chunk := stream.read(256 * 1024):
-                self.wfile.write(chunk)
+            try:
+                while chunk := stream.read(256 * 1024):
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                return
 
     def _download(
         self, app: LibraryServer, job_id: str, *, torrent: bool = False
@@ -1270,7 +1297,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         try:
             result = future.result(timeout=CONTROL_TIMEOUTS.get(action, 12))
             encoded = json.dumps(result, separators=(",", ":")).encode()
-            if len(encoded) > 65536:
+            limit = (
+                LARGE_CONTROL_RESPONSE_LIMIT
+                if action in LARGE_CONTROL_ACTIONS
+                else 65536
+            )
+            if len(encoded) > limit:
                 raise CoreRefused("host_response_too_large")
             self._reply(200, encoded)
         except concurrent.futures.TimeoutError:

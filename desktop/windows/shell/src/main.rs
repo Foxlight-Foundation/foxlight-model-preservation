@@ -3,9 +3,10 @@
 //! It does what the Mac app does (desktop/macos/Sources/Sovereign/main.swift):
 //! start the bundled Python with the Library on 127.0.0.1, read the one-time
 //! address it prints, show only that address in a private WebView2, offer the
-//! system folder and save dialogs, and stop the Library when the window
-//! closes. The Library stops cleanly when its standard input closes; a job
-//! object ends it if this process dies first.
+//! system folder and save dialogs, keep sharing running quietly from the system
+//! tray when the window closes, and stop the Library cleanly on Quit Sovereign.
+//! The Library stops cleanly when its standard input closes; a job object ends
+//! it if this process dies first.
 
 #![windows_subsystem = "windows"]
 
@@ -15,6 +16,7 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
 
@@ -26,6 +28,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::{CreateMutexW, CREATE_NO_WINDOW};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -33,14 +36,38 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: PCWSTR = w!("Foxlight.Sovereign.Window");
+const ISOLATED_CLASS: PCWSTR = w!("Foxlight.Sovereign.IsolatedWindow");
 const WM_LIBRARY_READY: u32 = WM_APP + 1;
 const WM_LIBRARY_EXITED: u32 = WM_APP + 2;
 /// A dialog the page asked for, shown from the window's own message loop.
 const WM_DIALOG: u32 = WM_APP + 3;
+/// System tray icon notifications (left-click to reopen, right-click for menu).
+const WM_TRAY: u32 = WM_APP + 4;
+/// Posted by a second launch to restore the existing hidden or minimized window.
+const WM_SHOW_WINDOW: u32 = WM_APP + 5;
+const TRAY_ICON_ID: u32 = 1;
+const MENU_OPEN: usize = 1001;
+const MENU_NOTE: usize = 1002;
+const MENU_QUIT: usize = 1003;
+const TRAY_TOOLTIP: &str = "Sovereign \u{00b7} Model Library";
+const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const RUN_VALUE: PCWSTR = w!("Sovereign");
 const QUIT_TIMER: usize = 1;
 const QUIT_WAIT_MS: u32 = 30_000;
+/// Puts the plain title back a while after a save finished.
+const TITLE_TIMER: usize = 2;
+const TITLE_WAIT_MS: u32 = 15_000;
+/// Shows guidance if the bundled Library takes longer than expected to open.
+const STARTUP_TIMER: usize = 3;
+const STARTUP_WAIT_MS: u32 = 30_000;
+/// Polls child exit briefly if stdout closes before the process handle signals.
+const REAP_TIMER: usize = 4;
+const REAP_WAIT_MS: u32 = 100;
+const TITLE: &str = "Sovereign";
 const STARTUP_LIMIT: usize = 4096;
 const OPENING: &str = "Opening your Library\u{2026}";
+const OPENING_SLOW: &str = "Opening is taking longer than expected. You can close this window \
+safely; your saved copies are kept.";
 const STOPPED: &str = "Sovereign stopped. Your saved copies are kept. Reopen the application to \
 continue. Another running copy may already own this storage.";
 const NO_RUNTIME: &str = "The bundled runtime is missing. Reinstall Sovereign.";
@@ -59,7 +86,8 @@ const BRIDGE: &str = r#"(() => {
     const reply = event.data, waiting = pending.get(reply && reply.id);
     if (!waiting) return;
     pending.delete(reply.id);
-    if (reply.error) waiting.reject(new Error(reply.error)); else waiting.resolve(reply.path);
+    if (reply.error) waiting.reject(new Error(reply.error));
+    else waiting.resolve('result' in reply ? reply.result : reply.path);
   });
   const handler = (name) => ({ postMessage: (body) => new Promise((resolve, reject) => {
     const id = ++next;
@@ -67,13 +95,17 @@ const BRIDGE: &str = r#"(() => {
     webview.postMessage({ id, name, body });
   }) });
   Object.defineProperty(window, 'webkit', { value: Object.freeze({ messageHandlers: Object.freeze({
+    chooseAdoptFolder: handler('chooseAdoptFolder'),
     chooseBackupFolder: handler('chooseBackupFolder'),
     chooseLibraryFolder: handler('chooseLibraryFolder'),
+    startAtSignIn: handler('startAtSignIn'),
   }) }) });
 })();"#;
 
 /// The one-time address from the Library's startup line, for the UI thread.
 static ADDRESS: Mutex<Option<String>> = Mutex::new(None);
+/// Broadcast message sent by Explorer if the taskbar restarts.
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 struct App {
     window: HWND,
@@ -84,16 +116,41 @@ struct App {
     base: Option<String>,
     message: Option<&'static str>,
     quitting: bool,
+    tray_installed: bool,
+    allow_autostart: bool,
     font: HFONT,
+    /// Saves the person chose a place for that WebView2 has not finished.
+    saves: Vec<Save>,
+    /// The person asked to quit once those saves finish.
+    quit_after_saves: bool,
+    title: String,
+}
+
+/// One save in progress. WebView2 writes the file at the chosen path but only
+/// counts it as saved once its state is Completed; closing WebView2 before then
+/// cancels it and deletes the file, even at full size (skulk-desktop runs
+/// 46398314519, 46403178594 and 46406400665).
+struct Save {
+    operation: ICoreWebView2DownloadOperation,
+    what: &'static str,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FolderKind {
+    Library,
+    Backup,
+    Adopt,
 }
 
 /// Dialog work queued by WebView2 callbacks. Showing a modal dialog inside a
 /// callback would run a nested message loop under it, which WebView2 does not
 /// support, so the callback queues the work and returns.
 enum Dialog {
+    /// A save could not finish; say so, since WebView2's own download UI is hidden.
+    Notice(String),
     Folder {
         id: u64,
-        library: bool,
+        kind: FolderKind,
         reply: ICoreWebView2,
     },
     Save {
@@ -102,6 +159,7 @@ enum Dialog {
         name: &'static str,
         kind: &'static str,
         pattern: &'static str,
+        extension: &'static str,
     },
 }
 
@@ -123,14 +181,20 @@ fn show_dialog(window: HWND) -> windows::core::Result<()> {
         return Ok(());
     };
     match dialog {
-        Dialog::Folder { id, library, reply } => {
-            let chosen = choose_folder(window, library).map(|folder| {
-                folder
-                    .join(if library {
-                        "Sovereign Library"
-                    } else {
-                        "Sovereign Backups"
-                    })
+        Dialog::Notice(text) => {
+            unsafe {
+                MessageBoxW(
+                    Some(window),
+                    &HSTRING::from(text),
+                    w!("Sovereign"),
+                    MB_OK | MB_ICONWARNING,
+                );
+            }
+            Ok(())
+        }
+        Dialog::Folder { id, kind, reply } => {
+            let chosen = choose_folder(window, kind).map(|folder| {
+                resolve_folder_path(&folder, kind)
                     .to_string_lossy()
                     .into_owned()
             });
@@ -143,11 +207,14 @@ fn show_dialog(window: HWND) -> windows::core::Result<()> {
             name,
             kind,
             pattern,
+            extension,
         } => {
-            let result = match choose_save_path(window, name, kind, pattern) {
+            let result = match choose_save_path(window, name, kind, pattern, extension) {
                 Some(path) => unsafe {
                     args.SetResultFilePath(&HSTRING::from(path.as_os_str()))
                         .and_then(|()| args.SetHandled(true))
+                        .and_then(|()| args.DownloadOperation())
+                        .and_then(|operation| track_save(window, operation, kind))
                 },
                 None => unsafe { args.SetCancel(true) },
             };
@@ -172,24 +239,48 @@ fn main() {
         // For build checks: report the runtime without opening any window.
         std::process::exit(if webview_available() { 0 } else { 3 });
     }
-    if let Err(error) = run(&arguments) {
-        fatal(&format!("Sovereign could not open its window ({error})."));
+    if arguments.iter().any(|a| a == "--remove-start-at-sign-in") {
+        // Called by the MSI only on true uninstall, never during an upgrade.
+        let _ = set_start_at_sign_in(false);
+        return;
+    }
+    if run(&arguments).is_err() {
+        fatal(
+            "Sovereign could not open its window. Repair the Microsoft Edge WebView2 Runtime or \
+             reinstall Sovereign. Your saved copies are kept.",
+        );
     }
 }
 
 fn run(arguments: &[String]) -> windows::core::Result<()> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    // One window per signed-in person: a second launch brings the first forward.
-    let _single = unsafe { CreateMutexW(None, true, w!("Local\\Foxlight.Sovereign.App"))? };
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        if let Ok(existing) = unsafe { FindWindowW(CLASS, PCWSTR::null()) } {
-            unsafe {
-                let _ = ShowWindow(existing, SW_RESTORE);
-                let _ = SetForegroundWindow(existing);
+    // One window per signed-in person for the default Library: a second launch
+    // brings the first forward, even when hidden in the tray. Isolated
+    // --data-directory runs skip the global mutex so they don't collide.
+    let background = has_background_flag(arguments);
+    let isolated = has_data_directory_flag(arguments);
+    let _single = if isolated {
+        None
+    } else {
+        let mutex = unsafe { CreateMutexW(None, true, w!("Local\\Foxlight.Sovereign.App"))? };
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            if !background {
+                if let Ok(existing) = unsafe { FindWindowW(CLASS, PCWSTR::null()) } {
+                    unsafe {
+                        let _ = PostMessageW(Some(existing), WM_SHOW_WINDOW, WPARAM(0), LPARAM(0));
+                        if IsIconic(existing).as_bool() {
+                            let _ = ShowWindow(existing, SW_RESTORE);
+                        } else {
+                            let _ = ShowWindow(existing, SW_SHOW);
+                        }
+                        let _ = SetForegroundWindow(existing);
+                    }
+                }
             }
+            return Ok(());
         }
-        return Ok(());
-    }
+        Some(mutex)
+    };
     if !webview_available() {
         let answer = unsafe {
             MessageBoxW(
@@ -204,7 +295,11 @@ fn run(arguments: &[String]) -> windows::core::Result<()> {
         }
         return Ok(());
     }
-    let window = create_window()?;
+    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    TASKBAR_CREATED.store(taskbar_created, Ordering::Relaxed);
+    let window = create_window(isolated)?;
+    let tray_installed = install_tray_icon(window);
+    let allow_autostart = !has_data_directory_flag(arguments);
     let font = message_font();
     APP.with(|cell| {
         *cell.borrow_mut() = Some(App {
@@ -216,16 +311,38 @@ fn run(arguments: &[String]) -> windows::core::Result<()> {
             base: None,
             message: Some(OPENING),
             quitting: false,
+            tray_installed,
+            allow_autostart,
             font,
+            saves: Vec::new(),
+            quit_after_saves: false,
+            title: TITLE.to_owned(),
         })
     });
-    unsafe {
-        let _ = ShowWindow(window, SW_SHOWDEFAULT);
-        let _ = UpdateWindow(window);
+    if !(background && tray_installed) {
+        unsafe {
+            let _ = ShowWindow(window, SW_SHOWDEFAULT);
+            let _ = UpdateWindow(window);
+        }
     }
     start_library(window, arguments);
-    if let Err(error) = create_webview(window) {
-        fatal(&format!("Sovereign could not open its window ({error})."));
+    unsafe {
+        let _ = SetTimer(Some(window), STARTUP_TIMER, STARTUP_WAIT_MS, None);
+    }
+    if create_webview(window).is_err() {
+        let quitting = with_app(|app| {
+            app.tray_installed = false;
+            drop(app.stdin.take());
+            app.quitting
+        })
+        .unwrap_or(false);
+        remove_tray_icon(window);
+        if !quitting {
+            fatal(
+                "Sovereign could not open its window. Repair the Microsoft Edge WebView2 Runtime \
+                 or reinstall Sovereign. Your saved copies are kept.",
+            );
+        }
         return Ok(());
     }
     let mut message = MSG::default();
@@ -374,12 +491,30 @@ fn valid_address(address: &str) -> bool {
         })
 }
 
-/// Only the Library's own pages: same origin, under its ticket path.
+/// Only the Library's own pages: same origin, under its ticket path, with no
+/// path traversal or userinfo tricks.
 fn permitted(base: &str, uri: &str) -> bool {
-    uri == base || uri == base.trim_end_matches('/') || uri.starts_with(base)
+    let before_fragment = uri.split('#').next().unwrap_or(uri);
+    let path_part = before_fragment.split('?').next().unwrap_or(before_fragment);
+    let lower = path_part.to_ascii_lowercase();
+    if lower.contains('\\')
+        || lower.contains("%2e")
+        || lower.contains("/../")
+        || lower.ends_with("/..")
+    {
+        return false;
+    }
+    if let Some(rest) = path_part.strip_prefix("http://") {
+        let authority = rest.split('/').next().unwrap_or(rest);
+        if authority.contains('@') {
+            return false;
+        }
+    }
+    path_part == base || path_part == base.trim_end_matches('/') || path_part.starts_with(base)
 }
 
-fn create_window() -> windows::core::Result<HWND> {
+fn create_window(isolated: bool) -> windows::core::Result<HWND> {
+    let class_name = if isolated { ISOLATED_CLASS } else { CLASS };
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {
@@ -389,7 +524,7 @@ fn create_window() -> windows::core::Result<HWND> {
             hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             hbrBackground: GetSysColorBrush(COLOR_WINDOW),
-            lpszClassName: CLASS,
+            lpszClassName: class_name,
             ..Default::default()
         };
         if RegisterClassW(&class) == 0 {
@@ -397,7 +532,7 @@ fn create_window() -> windows::core::Result<HWND> {
         }
         let window = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
-            CLASS,
+            class_name,
             w!("Sovereign"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
@@ -462,7 +597,7 @@ fn create_webview(window: HWND) -> windows::core::Result<()> {
         }),
         Box::new(move |result, environment| {
             result?;
-            sender.send(environment).expect("environment receiver");
+            let _ = sender.send(environment);
             Ok(())
         }),
     )
@@ -483,7 +618,7 @@ fn create_webview(window: HWND) -> windows::core::Result<()> {
         }),
         Box::new(move |result, controller| {
             result?;
-            sender.send(controller).expect("controller receiver");
+            let _ = sender.send(controller);
             Ok(())
         }),
     )
@@ -504,6 +639,7 @@ fn create_webview(window: HWND) -> windows::core::Result<()> {
     watch_navigation(&webview)?;
     watch_messages(&webview, window)?;
     watch_downloads(&webview, window)?;
+    allow_repeated_saves(&webview)?;
     with_app(|app| {
         app.controller = Some(controller);
         app.webview = Some(webview);
@@ -584,15 +720,31 @@ fn watch_messages(webview: &ICoreWebView2, window: HWND) -> windows::core::Resul
             .get("name")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("");
-        let empty = message
-            .get("body")
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|b| b.is_empty());
-        let library = name == "chooseLibraryFolder";
-        if !(library || name == "chooseBackupFolder")
-            || !empty
-            || !current_base().is_some_and(|base| permitted(&base, &source))
-        {
+        let body = message.get("body").and_then(serde_json::Value::as_object);
+        let allowed = current_base().is_some_and(|base| permitted(&base, &source));
+        if name == "startAtSignIn" {
+            let allow_autostart = with_app(|app| app.allow_autostart).unwrap_or(false);
+            let reply = if !allowed {
+                serde_json::json!({ "id": id, "error": "Native actions are available only from Sovereign." })
+            } else {
+                handle_start_at_sign_in(id, body, allow_autostart)
+            };
+            unsafe { sender.PostWebMessageAsJson(&HSTRING::from(reply.to_string()))? };
+            return Ok(());
+        }
+        let empty = body.is_some_and(|b| b.is_empty());
+        let folder_kind = match name {
+            "chooseLibraryFolder" => Some(FolderKind::Library),
+            "chooseBackupFolder" => Some(FolderKind::Backup),
+            "chooseAdoptFolder" => Some(FolderKind::Adopt),
+            _ => None,
+        };
+        let Some(kind) = folder_kind else {
+            let refusal = serde_json::json!({ "id": id, "error": "Folder selection is available only from Sovereign." });
+            unsafe { sender.PostWebMessageAsJson(&HSTRING::from(refusal.to_string()))? };
+            return Ok(());
+        };
+        if !empty || !allowed {
             let refusal = serde_json::json!({ "id": id, "error": "Folder selection is available only from Sovereign." });
             unsafe { sender.PostWebMessageAsJson(&HSTRING::from(refusal.to_string()))? };
         } else {
@@ -600,7 +752,7 @@ fn watch_messages(webview: &ICoreWebView2, window: HWND) -> windows::core::Resul
                 window,
                 Dialog::Folder {
                     id,
-                    library,
+                    kind,
                     reply: sender,
                 },
             );
@@ -611,7 +763,25 @@ fn watch_messages(webview: &ICoreWebView2, window: HWND) -> windows::core::Resul
     Ok(())
 }
 
-fn choose_folder(window: HWND, library: bool) -> Option<PathBuf> {
+fn resolve_folder_path(chosen: &Path, kind: FolderKind) -> PathBuf {
+    let (subfolder, marker) = match kind {
+        FolderKind::Adopt => return chosen.to_path_buf(),
+        FolderKind::Library => ("Sovereign Library", ".sovereign-library.json"),
+        FolderKind::Backup => ("Sovereign Backups", ".sovereign-backup.json"),
+    };
+    if chosen
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(subfolder))
+        || chosen.join(marker).is_file()
+    {
+        chosen.to_path_buf()
+    } else {
+        chosen.join(subfolder)
+    }
+}
+
+fn choose_folder(window: HWND, kind: FolderKind) -> Option<PathBuf> {
     unsafe {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -619,10 +789,12 @@ fn choose_folder(window: HWND, library: bool) -> Option<PathBuf> {
         dialog
             .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
             .ok()?;
-        let title = if library {
-            w!("Choose a connected drive, network share or folder for model copies")
-        } else {
-            w!("Choose a connected drive or folder for backups")
+        let title = match kind {
+            FolderKind::Library => {
+                w!("Choose a connected drive, network share or folder for model copies")
+            }
+            FolderKind::Backup => w!("Choose a connected drive or folder for backups"),
+            FolderKind::Adopt => w!("Choose a local model folder to review"),
         };
         dialog.SetTitle(title).ok()?;
         dialog.Show(Some(window)).ok()?;
@@ -637,21 +809,34 @@ fn watch_downloads(webview: &ICoreWebView2, window: HWND) -> windows::core::Resu
     let mut token = 0i64;
     let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
+        let allowed = unsafe {
+            args.DownloadOperation().ok().is_some_and(|operation| {
+                let mut uri = PWSTR::null();
+                operation.Uri(&mut uri).is_ok()
+                    && current_base().is_some_and(|base| permitted(&base, &take_pwstr(uri)))
+            })
+        };
+        if !allowed {
+            unsafe { args.SetCancel(true)? };
+            return Ok(());
+        }
         let mut suggested = PWSTR::null();
         unsafe { args.ResultFilePath(&mut suggested)? };
         let suggested = take_pwstr(suggested);
         // The same fixed names as the Mac app; no page text names the file.
-        let (name, kind, pattern) = if suggested.ends_with(".foxhandoff") {
+        let (name, kind, pattern, extension) = if suggested.ends_with(".foxhandoff") {
             (
                 "Sovereign-sharing.foxhandoff",
                 "Sovereign sharing handoff",
                 "*.foxhandoff",
+                "foxhandoff",
             )
         } else {
             (
                 "Sovereign-recovery.foxkit",
                 "Sovereign recovery kit",
                 "*.foxkit",
+                "foxkit",
             )
         };
         // Hold the download until the save dialog has answered.
@@ -664,6 +849,7 @@ fn watch_downloads(webview: &ICoreWebView2, window: HWND) -> windows::core::Resu
                 name,
                 kind,
                 pattern,
+                extension,
             },
         );
         Ok(())
@@ -672,7 +858,13 @@ fn watch_downloads(webview: &ICoreWebView2, window: HWND) -> windows::core::Resu
     Ok(())
 }
 
-fn choose_save_path(window: HWND, name: &str, kind: &str, pattern: &str) -> Option<PathBuf> {
+fn choose_save_path(
+    window: HWND,
+    name: &str,
+    kind: &str,
+    pattern: &str,
+    extension: &str,
+) -> Option<PathBuf> {
     unsafe {
         let dialog: IFileSaveDialog =
             CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -683,6 +875,7 @@ fn choose_save_path(window: HWND, name: &str, kind: &str, pattern: &str) -> Opti
             pszSpec: PCWSTR(pattern.as_ptr()),
         }];
         dialog.SetFileTypes(&filter).ok()?;
+        dialog.SetDefaultExtension(&HSTRING::from(extension)).ok()?;
         dialog.SetFileName(&HSTRING::from(name)).ok()?;
         let options = dialog.GetOptions().ok()?;
         dialog
@@ -693,6 +886,217 @@ fn choose_save_path(window: HWND, name: &str, kind: &str, pattern: &str) -> Opti
         let path = take_pwstr(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?);
         (!path.is_empty()).then(|| PathBuf::from(path))
     }
+}
+
+/// Follow one chosen save until WebView2 finishes or stops it.
+fn track_save(
+    window: HWND,
+    operation: ICoreWebView2DownloadOperation,
+    kind: &'static str,
+) -> windows::core::Result<()> {
+    let what = if kind.ends_with("handoff") {
+        "sharing file"
+    } else {
+        "recovery kit"
+    };
+    let mut token = 0i64;
+    let handler = StateChangedEventHandler::create(Box::new(move |sender, _| {
+        let Some(operation) = sender else {
+            return Ok(());
+        };
+        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+        unsafe { operation.State(&mut state)? };
+        if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+            return Ok(());
+        }
+        let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;
+        if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+            unsafe { operation.InterruptReason(&mut reason)? };
+        }
+        save_ended(
+            window,
+            what,
+            state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
+            reason,
+        );
+        Ok(())
+    }));
+    unsafe { operation.add_StateChanged(&handler, &mut token)? };
+    let handler = BytesReceivedChangedEventHandler::create(Box::new(move |_, _| {
+        show_title(window);
+        Ok(())
+    }));
+    unsafe { operation.add_BytesReceivedChanged(&handler, &mut token)? };
+    with_app(|app| app.saves.push(Save { operation, what }));
+    show_title(window);
+    Ok(())
+}
+
+fn in_progress(operation: &ICoreWebView2DownloadOperation) -> bool {
+    let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+    unsafe { operation.State(&mut state) }.is_ok()
+        && state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS
+}
+
+/// A save finished or stopped: update the title, explain a failure, and quit
+/// if the person asked to once the saves were done.
+fn save_ended(
+    window: HWND,
+    what: &'static str,
+    saved: bool,
+    reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON,
+) {
+    let (quitting, quit_now) = with_app(|app| {
+        app.saves.retain(|save| in_progress(&save.operation));
+        (app.quitting, app.quit_after_saves && app.saves.is_empty())
+    })
+    .unwrap_or((true, false));
+    if saved {
+        set_title(
+            window,
+            &format!("{} saved \u{2014} {TITLE}", capitalised(what)),
+        );
+        unsafe {
+            SetTimer(Some(window), TITLE_TIMER, TITLE_WAIT_MS, None);
+        }
+    } else {
+        show_title(window);
+        if !quitting && reason != COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
+            queue_dialog(window, Dialog::Notice(save_failed(what, reason)));
+        }
+    }
+    if quit_now {
+        // Not from inside this WebView2 callback: quitting ends the browser.
+        unsafe {
+            let _ = PostMessageW(Some(window), WM_COMMAND, WPARAM(MENU_QUIT), LPARAM(0));
+        }
+    }
+}
+
+fn capitalised(text: &str) -> String {
+    let mut characters = text.chars();
+    characters
+        .next()
+        .map(|first| first.to_uppercase().chain(characters).collect())
+        .unwrap_or_default()
+}
+
+/// Plain words for why a save stopped; WebView2's own download UI is hidden.
+fn save_failed(what: &str, reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON) -> String {
+    let cause = match reason {
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE => "The chosen drive is full.",
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED => {
+            "Windows did not allow writing to that folder."
+        }
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG => {
+            "The folder path or file name is too long."
+        }
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE => {
+            "The chosen drive cannot hold a file this large."
+        }
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS => {
+            "Windows security settings stopped the file."
+        }
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN => "Windows was shutting down.",
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH => {
+            "The Library stopped sending it."
+        }
+        _ => "Windows reported a problem writing the file.",
+    };
+    format!(
+        "Sovereign could not save the {what}. {cause}\n\nNo complete {what} was saved there. \
+         Your Library is unchanged; save it again when ready."
+    )
+}
+
+/// The window title shows saves in progress, since WebView2's download UI is hidden.
+fn show_title(window: HWND) {
+    let title = with_app(|app| {
+        app.saves.retain(|save| in_progress(&save.operation));
+        let (mut received, mut total) = (0i64, 0i64);
+        for save in &app.saves {
+            let (mut done, mut size) = (0i64, 0i64);
+            unsafe {
+                let _ = save.operation.BytesReceived(&mut done);
+                let _ = save.operation.TotalBytesToReceive(&mut size);
+            }
+            received += done;
+            total += size.max(0);
+        }
+        let what = match app.saves.as_slice() {
+            [] => return TITLE.to_owned(),
+            [save] => save.what,
+            _ => "files",
+        };
+        let percent = if total > 0 {
+            format!(" {}%", (received.clamp(0, total) * 100 / total))
+        } else {
+            String::new()
+        };
+        let then = if app.quit_after_saves {
+            ", then quitting"
+        } else {
+            ""
+        };
+        format!("Saving {what}\u{2026}{percent}{then} \u{2014} {TITLE}")
+    })
+    .unwrap_or_else(|| TITLE.to_owned());
+    set_title(window, &title);
+}
+
+fn set_title(window: HWND, title: &str) {
+    let changed = with_app(|app| {
+        let changed = app.title != title;
+        app.title = title.to_owned();
+        changed
+    })
+    .unwrap_or(false);
+    if changed {
+        unsafe {
+            let _ = SetWindowTextW(window, &HSTRING::from(title));
+        }
+    }
+}
+
+/// WebView2 refuses a page's second download unless this permission is given,
+/// and then shows nothing: a second save in one window opened no dialog until
+/// the app restarted (skulk-desktop runs 46379580497, 46387457444, 46394832130).
+/// Every download here still asks the person where to save it.
+fn allow_repeated_saves(webview: &ICoreWebView2) -> windows::core::Result<()> {
+    let mut token = 0i64;
+    let handler = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+        unsafe { args.PermissionKind(&mut kind)? };
+        if kind != COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS {
+            return Ok(());
+        }
+        let mut uri = PWSTR::null();
+        unsafe { args.Uri(&mut uri)? };
+        let uri = take_pwstr(uri);
+        if current_base().is_some_and(|base| library_origin(&base, &uri)) {
+            unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)? };
+        }
+        Ok(())
+    }));
+    unsafe { webview.add_PermissionRequested(&handler, &mut token)? };
+    Ok(())
+}
+
+/// A permission request names the page's origin, or a page under the ticket.
+fn library_origin(base: &str, uri: &str) -> bool {
+    let origin = base
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split_once('/'))
+        .map(|(host, _)| format!("http://{host}"));
+    permitted(base, uri) || origin.is_some_and(|origin| uri.trim_end_matches('/') == origin)
 }
 
 /// Navigate once both the browser and the Library's address are ready.
@@ -784,9 +1188,339 @@ fn paint(window: HWND) {
     }
 }
 
+fn has_background_flag(arguments: &[String]) -> bool {
+    arguments.iter().any(|arg| arg == "--background")
+}
+
+fn has_data_directory_flag(arguments: &[String]) -> bool {
+    arguments
+        .iter()
+        .position(|arg| arg == "--data-directory")
+        .and_then(|index| arguments.get(index + 1))
+        .is_some_and(|path| Path::new(path).is_absolute())
+}
+
+fn format_autostart_command(exe: &Path) -> String {
+    format!("\"{}\" --background", exe.display())
+}
+
+fn autostart_matches_exe(stored: &str, exe: &Path) -> bool {
+    stored
+        .trim()
+        .eq_ignore_ascii_case(&format_autostart_command(exe))
+}
+
+fn utf16_nul_bytes(text: &str) -> Vec<u8> {
+    text.encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+fn decode_utf16_nul_bytes(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_le_bytes)
+        .take_while(|&unit| unit != 0)
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+fn read_start_at_sign_in() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    unsafe {
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, None, KEY_READ, &mut key) != ERROR_SUCCESS {
+            return false;
+        }
+        let mut kind = REG_VALUE_TYPE::default();
+        let mut size = 0u32;
+        let query = RegQueryValueExW(key, RUN_VALUE, None, Some(&mut kind), None, Some(&mut size));
+        let enabled = if query == ERROR_SUCCESS && kind == REG_SZ && size > 0 && size <= 8192 {
+            let mut buffer = vec![0u8; size as usize];
+            if RegQueryValueExW(
+                key,
+                RUN_VALUE,
+                None,
+                Some(&mut kind),
+                Some(buffer.as_mut_ptr()),
+                Some(&mut size),
+            ) == ERROR_SUCCESS
+            {
+                let stored = decode_utf16_nul_bytes(&buffer[..size as usize]);
+                autostart_matches_exe(&stored, &exe)
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let _ = RegCloseKey(key);
+        enabled
+    }
+}
+
+fn set_start_at_sign_in(enabled: bool) -> std::result::Result<bool, &'static str> {
+    let exe = std::env::current_exe().map_err(|_| "Could not locate Sovereign.exe.")?;
+    unsafe {
+        let mut key = HKEY::default();
+        let opened = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            None,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut key,
+            None,
+        );
+        if opened != ERROR_SUCCESS {
+            return Err("Windows did not allow updating startup apps.");
+        }
+        let result = if enabled {
+            let bytes = utf16_nul_bytes(&format_autostart_command(&exe));
+            if RegSetValueExW(key, RUN_VALUE, None, REG_SZ, Some(&bytes)) == ERROR_SUCCESS {
+                Ok(true)
+            } else {
+                Err("Windows did not allow saving the startup entry.")
+            }
+        } else {
+            let deleted = RegDeleteValueW(key, RUN_VALUE);
+            if deleted == ERROR_SUCCESS || deleted == ERROR_FILE_NOT_FOUND {
+                Ok(false)
+            } else {
+                Err("Windows did not allow removing the startup entry.")
+            }
+        };
+        let _ = RegCloseKey(key);
+        result
+    }
+}
+
+fn handle_start_at_sign_in(
+    id: u64,
+    body: Option<&serde_json::Map<String, serde_json::Value>>,
+    allow_autostart: bool,
+) -> serde_json::Value {
+    let Some(body) = body else {
+        return serde_json::json!({ "id": id, "error": "Invalid start-at-sign-in request." });
+    };
+    if !allow_autostart {
+        if body.is_empty() {
+            return serde_json::json!({
+                "id": id,
+                "result": { "supported": false, "enabled": false, "requiresApproval": false }
+            });
+        }
+        return serde_json::json!({
+            "id": id,
+            "error": "Start at sign-in is only available for your default Library."
+        });
+    }
+    if body.is_empty() {
+        return serde_json::json!({
+            "id": id,
+            "result": { "supported": true, "enabled": read_start_at_sign_in(), "requiresApproval": false }
+        });
+    }
+    match (
+        body.len(),
+        body.get("enabled").and_then(serde_json::Value::as_bool),
+    ) {
+        (1, Some(enabled)) => match set_start_at_sign_in(enabled) {
+            Ok(state) => serde_json::json!({
+                "id": id,
+                "result": { "supported": true, "enabled": state, "requiresApproval": false }
+            }),
+            Err(error) => serde_json::json!({ "id": id, "error": error }),
+        },
+        _ => serde_json::json!({ "id": id, "error": "Invalid start-at-sign-in request." }),
+    }
+}
+
+/// Copy UTF-16 code units into a fixed NUL-terminated Win32 buffer.
+fn copy_utf16_fixed<const N: usize>(destination: &mut [u16; N], text: &str) {
+    destination.fill(0);
+    if N == 0 {
+        return;
+    }
+    for (slot, unit) in destination[..N - 1].iter_mut().zip(text.encode_utf16()) {
+        *slot = unit;
+    }
+}
+
+/// Hide the window to the tray on close unless quitting, no tray exists, or
+/// the runtime is in an error/stopped state where closing must exit cleanly.
+fn should_hide_on_close(
+    tray_installed: bool,
+    quitting: bool,
+    message: Option<&'static str>,
+) -> bool {
+    tray_installed
+        && !quitting
+        && !matches!(
+            message,
+            Some(STOPPED | NO_RUNTIME | NO_START | OPENING_SLOW)
+        )
+}
+
+fn is_tray_activate_event(event: u32) -> bool {
+    matches!(event, WM_LBUTTONUP | WM_LBUTTONDBLCLK)
+}
+
+fn is_tray_menu_event(event: u32) -> bool {
+    matches!(event, WM_RBUTTONUP | WM_CONTEXTMENU)
+}
+
+fn tray_icon_data(window: HWND) -> NOTIFYICONDATAW {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: window,
+        uID: TRAY_ICON_ID,
+        ..Default::default()
+    };
+    copy_utf16_fixed(&mut data.szTip, TRAY_TOOLTIP);
+    data
+}
+
+fn install_tray_icon(window: HWND) -> bool {
+    unsafe {
+        let Ok(module) = GetModuleHandleW(None) else {
+            return false;
+        };
+        let instance: HINSTANCE = module.into();
+        let mut data = tray_icon_data(window);
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        data.uCallbackMessage = WM_TRAY;
+        data.hIcon = LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default();
+        Shell_NotifyIconW(NIM_ADD, &data).as_bool()
+    }
+}
+
+fn remove_tray_icon(window: HWND) {
+    let data = tray_icon_data(window);
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+    }
+}
+
+fn restore_window(window: HWND) {
+    unsafe {
+        if IsIconic(window).as_bool() {
+            let _ = ShowWindow(window, SW_RESTORE);
+        } else {
+            let _ = ShowWindow(window, SW_SHOW);
+        }
+        let _ = SetForegroundWindow(window);
+    }
+}
+
+fn show_tray_menu(window: HWND) {
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("Open Sovereign"));
+        let _ = SetMenuDefaultItem(menu, MENU_OPEN as u32, 0);
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING | MF_DISABLED | MF_GRAYED,
+            MENU_NOTE,
+            w!("Closing the window keeps sharing running"),
+        );
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit Sovereign"));
+        let mut point = POINT::default();
+        if GetCursorPos(&mut point).is_ok() {
+            // Win32 requires setting the owner window foreground before
+            // TrackPopupMenu so clicking outside dismisses the menu reliably.
+            let _ = SetForegroundWindow(window);
+            let _ = TrackPopupMenu(
+                menu,
+                TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_LEFTALIGN,
+                point.x,
+                point.y,
+                None,
+                window,
+                None,
+            );
+            let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
+        }
+        let _ = DestroyMenu(menu);
+    }
+}
+
+/// Quitting during a save would cancel it and delete the file, so ask first.
+fn close_requested(window: HWND) {
+    let saving = with_app(|app| {
+        app.saves.retain(|save| in_progress(&save.operation));
+        app.saves.first().map(|save| (save.what, app.saves.len()))
+    })
+    .flatten();
+    let Some((what, count)) = saving else {
+        return request_quit(window);
+    };
+    restore_window(window);
+    let what = if count > 1 { "files" } else { what };
+    let text = format!(
+        "Sovereign is still saving your {what}. Quitting now stops the save and deletes the \
+         unfinished file.\n\nYes: quit as soon as the save finishes.\nNo: stop the save and \
+         quit now.\nCancel: keep Sovereign open."
+    );
+    let answer = unsafe {
+        MessageBoxW(
+            Some(window),
+            &HSTRING::from(text),
+            w!("Sovereign"),
+            MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON1,
+        )
+    };
+    if answer == IDYES {
+        let done = with_app(|app| {
+            app.saves.retain(|save| in_progress(&save.operation));
+            app.quit_after_saves = true;
+            app.saves.is_empty()
+        })
+        .unwrap_or(true);
+        if done {
+            request_quit(window);
+        } else {
+            show_title(window);
+        }
+    } else if answer == IDNO {
+        let saves = with_app(|app| {
+            app.quitting = true;
+            app.saves
+                .drain(..)
+                .map(|save| save.operation)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+        for operation in saves {
+            unsafe {
+                let _ = operation.Cancel();
+            }
+        }
+        request_quit(window);
+    } else {
+        // Cancel keeps Sovereign open, which also withdraws an earlier
+        // "quit as soon as the save finishes".
+        with_app(|app| app.quit_after_saves = false);
+        show_title(window);
+    }
+}
+
 /// Ask the Library to stop by closing its input, then wait for it to exit.
-fn request_close(window: HWND) {
+fn request_quit(window: HWND) {
+    remove_tray_icon(window);
     let running = with_app(|app| {
+        app.tray_installed = false;
         app.quitting = true;
         drop(app.stdin.take());
         app.child
@@ -807,6 +1541,12 @@ fn request_close(window: HWND) {
 }
 
 extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let taskbar_created = TASKBAR_CREATED.load(Ordering::Relaxed);
+    if taskbar_created != 0 && message == taskbar_created {
+        let installed = install_tray_icon(window);
+        with_app(|app| app.tray_installed = installed);
+        return LRESULT(0);
+    }
     match message {
         WM_SIZE => {
             resize(window);
@@ -852,25 +1592,96 @@ extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM, l: LP
             let _ = show_dialog(window);
             LRESULT(0)
         }
+        WM_SHOW_WINDOW => {
+            restore_window(window);
+            LRESULT(0)
+        }
+        WM_TRAY => {
+            let event = (l.0 as u32) & 0xffff;
+            if is_tray_activate_event(event) {
+                restore_window(window);
+            } else if is_tray_menu_event(event) {
+                show_tray_menu(window);
+            }
+            LRESULT(0)
+        }
+        WM_COMMAND => {
+            match w.0 & 0xffff {
+                MENU_OPEN => restore_window(window),
+                MENU_QUIT => close_requested(window),
+                _ => {}
+            }
+            LRESULT(0)
+        }
         WM_LIBRARY_READY => {
+            unsafe {
+                let _ = KillTimer(Some(window), STARTUP_TIMER);
+            }
             show_library();
             LRESULT(0)
         }
         WM_LIBRARY_EXITED => {
-            let quitting = with_app(|app| {
-                if let Some(child) = app.child.as_mut() {
-                    let _ = child.wait();
-                }
-                app.quitting
+            unsafe {
+                let _ = KillTimer(Some(window), STARTUP_TIMER);
+            }
+            let (quitting, still_running) = with_app(|app| {
+                let running = app
+                    .child
+                    .as_mut()
+                    .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+                (app.quitting, running)
             })
-            .unwrap_or(true);
+            .unwrap_or((true, false));
             if quitting {
-                unsafe {
-                    let _ = DestroyWindow(window);
+                if !still_running {
+                    unsafe {
+                        let _ = KillTimer(Some(window), REAP_TIMER);
+                        let _ = DestroyWindow(window);
+                    }
+                } else {
+                    unsafe {
+                        let _ = SetTimer(Some(window), REAP_TIMER, REAP_WAIT_MS, None);
+                    }
                 }
             } else {
                 show_message(STOPPED);
+                restore_window(window);
             }
+            LRESULT(0)
+        }
+        WM_TIMER if w.0 == REAP_TIMER => {
+            let exited = with_app(|app| {
+                app.child
+                    .as_mut()
+                    .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
+            })
+            .unwrap_or(true);
+            if exited {
+                unsafe {
+                    let _ = KillTimer(Some(window), REAP_TIMER);
+                    let _ = DestroyWindow(window);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if w.0 == STARTUP_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), STARTUP_TIMER);
+            }
+            let slow =
+                with_app(|app| app.base.is_none() && !app.quitting && app.message == Some(OPENING))
+                    .unwrap_or(false);
+            if slow {
+                show_message(OPENING_SLOW);
+                restore_window(window);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if w.0 == TITLE_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), TITLE_TIMER);
+            }
+            show_title(window);
             LRESULT(0)
         }
         WM_TIMER if w.0 == QUIT_TIMER => {
@@ -888,12 +1699,59 @@ extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM, l: LP
             LRESULT(0)
         }
         WM_CLOSE => {
-            request_close(window);
+            let hide = with_app(|app| {
+                should_hide_on_close(
+                    app.tray_installed,
+                    app.quitting || app.quit_after_saves,
+                    app.message,
+                )
+            })
+            .unwrap_or(false);
+            if hide {
+                unsafe {
+                    let _ = ShowWindow(window, SW_HIDE);
+                }
+            } else {
+                close_requested(window);
+            }
+            LRESULT(0)
+        }
+        WM_QUERYENDSESSION => LRESULT(1),
+        WM_ENDSESSION => {
+            if w.0 != 0 {
+                // Windows (or MSI Restart Manager during an upgrade) expects
+                // the process to exit cleanly once WM_ENDSESSION is handled.
+                remove_tray_icon(window);
+                with_app(|app| {
+                    app.tray_installed = false;
+                    app.quitting = true;
+                    drop(app.stdin.take());
+                    if let Some(child) = app.child.as_mut() {
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_secs(4);
+                        while std::time::Instant::now() < deadline {
+                            if !matches!(child.try_wait(), Ok(None)) {
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                        }
+                        if matches!(child.try_wait(), Ok(None)) {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                    }
+                });
+                unsafe {
+                    let _ = DestroyWindow(window);
+                }
+            }
             LRESULT(0)
         }
         WM_DESTROY => {
+            remove_tray_icon(window);
             // Take the browser out first: closing it may call back into us.
             let controller = with_app(|app| {
+                app.tray_installed = false;
                 app.webview = None;
                 app.controller.take()
             })
@@ -959,6 +1817,29 @@ mod tests {
     }
 
     #[test]
+    fn repeated_saves_are_allowed_only_for_the_library() {
+        let base = format!("http://127.0.0.1:8123/s/{TICKET}/");
+        assert!(library_origin(&base, "http://127.0.0.1:8123"));
+        assert!(library_origin(&base, "http://127.0.0.1:8123/"));
+        assert!(library_origin(&base, &format!("{base}api/desktop-kit/x")));
+        assert!(!library_origin(&base, "http://127.0.0.1:8124/"));
+        assert!(!library_origin(&base, "http://127.0.0.1:8123.evil/"));
+        assert!(!library_origin(&base, "https://127.0.0.1:8123/"));
+        assert!(!library_origin(&base, "http://127.0.0.1:8123/other"));
+    }
+
+    #[test]
+    fn failed_saves_are_explained() {
+        let text = save_failed(
+            "recovery kit",
+            COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE,
+        );
+        assert!(text
+            .starts_with("Sovereign could not save the recovery kit. The chosen drive is full."));
+        assert_eq!(capitalised("recovery kit"), "Recovery kit");
+    }
+
+    #[test]
     fn navigation_stays_under_the_ticket() {
         let base = format!("http://127.0.0.1:8123/s/{TICKET}/");
         assert!(permitted(&base, &base));
@@ -971,5 +1852,112 @@ mod tests {
         ));
         assert!(!permitted(&base, "http://127.0.0.1:8123/"));
         assert!(!permitted(&base, "https://example.com/"));
+        assert!(!permitted(&base, &format!("{base}../other")));
+        assert!(!permitted(&base, &format!("{base}%2e%2e/other")));
+        assert!(!permitted(&base, &format!("{base}..\\other")));
+        assert!(!permitted(
+            &base,
+            &base.replacen("http://", "http://user@", 1)
+        ));
+    }
+
+    #[test]
+    fn resolve_folder_path_avoids_doubling_sovereign_subfolders() {
+        let drive = Path::new(r"D:\Models");
+        assert_eq!(
+            resolve_folder_path(drive, FolderKind::Library),
+            drive.join("Sovereign Library")
+        );
+        assert_eq!(
+            resolve_folder_path(drive, FolderKind::Backup),
+            drive.join("Sovereign Backups")
+        );
+        assert_eq!(resolve_folder_path(drive, FolderKind::Adopt), drive);
+        let existing_lib = Path::new(r"D:\Models\Sovereign Library");
+        assert_eq!(
+            resolve_folder_path(existing_lib, FolderKind::Library),
+            existing_lib
+        );
+        let existing_backup = Path::new(r"D:\sovereign backups");
+        assert_eq!(
+            resolve_folder_path(existing_backup, FolderKind::Backup),
+            existing_backup
+        );
+    }
+
+    #[test]
+    fn tray_tooltip_is_nul_terminated_and_bounded() {
+        let mut buffer = [0xffffu16; 8];
+        copy_utf16_fixed(&mut buffer, "Sovereign Model Library");
+        assert_eq!(buffer[7], 0);
+        let decoded = String::from_utf16(&buffer[..7]).unwrap();
+        assert_eq!(decoded, "Soverei");
+
+        let mut full = [0u16; 128];
+        copy_utf16_fixed(&mut full, TRAY_TOOLTIP);
+        let end = full.iter().position(|&unit| unit == 0).unwrap();
+        assert_eq!(String::from_utf16(&full[..end]).unwrap(), TRAY_TOOLTIP);
+    }
+
+    #[test]
+    fn close_hides_to_tray_only_while_tray_is_active_and_runtime_healthy() {
+        assert!(should_hide_on_close(true, false, None));
+        assert!(should_hide_on_close(true, false, Some(OPENING)));
+        assert!(!should_hide_on_close(false, false, None));
+        assert!(!should_hide_on_close(true, true, None));
+        assert!(!should_hide_on_close(true, false, Some(STOPPED)));
+        assert!(!should_hide_on_close(true, false, Some(NO_RUNTIME)));
+        assert!(!should_hide_on_close(true, false, Some(NO_START)));
+    }
+
+    #[test]
+    fn tray_mouse_events_separate_reopen_and_context_menu() {
+        assert!(is_tray_activate_event(WM_LBUTTONUP));
+        assert!(is_tray_activate_event(WM_LBUTTONDBLCLK));
+        assert!(!is_tray_activate_event(WM_RBUTTONUP));
+        assert!(is_tray_menu_event(WM_RBUTTONUP));
+        assert!(is_tray_menu_event(WM_CONTEXTMENU));
+        assert!(!is_tray_menu_event(WM_LBUTTONUP));
+    }
+
+    #[test]
+    fn autostart_command_quotes_exe_path_and_roundtrips_utf16() {
+        let exe = Path::new(r"C:\Users\Alice Smith\AppData\Local\Programs\Sovereign\Sovereign.exe");
+        let formatted = format_autostart_command(exe);
+        assert_eq!(
+            formatted,
+            r#""C:\Users\Alice Smith\AppData\Local\Programs\Sovereign\Sovereign.exe" --background"#
+        );
+        let bytes = utf16_nul_bytes(&formatted);
+        assert_eq!(decode_utf16_nul_bytes(&bytes), formatted);
+        assert!(autostart_matches_exe(&formatted.to_lowercase(), exe));
+        assert!(!autostart_matches_exe(
+            r#""C:\Other\Sovereign.exe" --background"#,
+            exe
+        ));
+        assert!(has_background_flag(&[
+            "Sovereign.exe".to_owned(),
+            "--background".to_owned()
+        ]));
+        assert!(!has_background_flag(&["Sovereign.exe".to_owned()]));
+        assert!(has_data_directory_flag(&[
+            "Sovereign.exe".to_owned(),
+            "--data-directory".to_owned(),
+            r"C:\Isolated\Library".to_owned()
+        ]));
+        assert!(!has_data_directory_flag(&["Sovereign.exe".to_owned()]));
+        let empty = serde_json::Map::new();
+        assert_eq!(
+            handle_start_at_sign_in(7, Some(&empty), false),
+            serde_json::json!({
+                "id": 7,
+                "result": { "supported": false, "enabled": false, "requiresApproval": false }
+            })
+        );
+        let mut enable = serde_json::Map::new();
+        enable.insert("enabled".to_owned(), serde_json::Value::Bool(true));
+        assert!(handle_start_at_sign_in(8, Some(&enable), false)
+            .get("error")
+            .is_some());
     }
 }

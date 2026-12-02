@@ -142,10 +142,13 @@ def scan_folder(path_text: str) -> tuple[Path, dict[str, tuple[Path, int]]]:
     """
     if not path_text or "\0" in path_text or len(path_text) > 2048:
         raise PreservationError("adopt_folder_invalid")
-    root = Path(path_text).expanduser()
-    if root.is_symlink() or not root.exists() or not root.is_dir():
-        raise PreservationError("adopt_folder_unavailable")
-    resolved = root.resolve(strict=True)
+    try:
+        root = Path(path_text).expanduser()
+        if root.is_symlink() or not root.exists() or not root.is_dir():
+            raise PreservationError("adopt_folder_unavailable")
+        resolved = root.resolve(strict=True)
+    except OSError as error:
+        raise PreservationError("adopt_folder_unavailable") from error
     _repo, _rev, blobs_root = _detect_hf_cache(resolved)
     found: dict[str, tuple[Path, int]] = {}
     stack: list[tuple[Path, int]] = [(resolved, 0)]
