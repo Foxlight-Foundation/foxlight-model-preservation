@@ -183,6 +183,7 @@ class Job(Record):
     copy_id: str | None = None
     output: str | None = None
     receipt: dict[str, JsonValue] | None = None
+    request_sha256: str | None = None
 
 
 class Journal(Record):
@@ -1501,7 +1502,21 @@ class LocalOwner:
                 for cid in dict.fromkeys(cast(list[str], body["copy_ids"])):
                     copy = self._copy(cid)
                     unique_ids.append(copy.copy_id)
-                replay = self._find_tracked_replay(op_id, "portable_export")
+                req_hash = digest(
+                    identity_json(
+                        {
+                            "kind": "portable_export",
+                            "copy_ids": cast(list[JsonValue], unique_ids),
+                            "destination": (
+                                str(explicit_dest)
+                                if explicit_dest is not None
+                                else None
+                            ),
+                            "label": label_str,
+                        }
+                    )
+                )
+                replay = self._find_tracked_replay(op_id, "portable_export", req_hash)
                 if replay is not None:
                     return replay
                 if explicit_dest is not None and (
@@ -1527,6 +1542,7 @@ class LocalOwner:
                         "label": label_str,
                     },
                     operation_id=op_id,
+                    request_sha256=req_hash,
                 )
         if action == "portable-drive-verify" and set(body) == {"path"}:
             if not isinstance(body["path"], str) or "\0" in body["path"]:
@@ -1611,7 +1627,18 @@ class LocalOwner:
             with self._lock:
                 self._check()
                 copy = self._copy(str(body["copy_id"]))
-                replay = self._find_tracked_replay(op_id, "car_export")
+                req_hash = digest(
+                    identity_json(
+                        {
+                            "kind": "car_export",
+                            "copy_id": copy.copy_id,
+                            "output_path": (
+                                str(explicit_out) if explicit_out is not None else None
+                            ),
+                        }
+                    )
+                )
+                replay = self._find_tracked_replay(op_id, "car_export", req_hash)
                 if replay is not None:
                     return replay
                 if explicit_out is not None and (
@@ -1642,6 +1669,7 @@ class LocalOwner:
                         "output_path": str(out_path),
                     },
                     operation_id=op_id,
+                    request_sha256=req_hash,
                 )
         if action == "hf-mirror-review":
             if (
@@ -1704,6 +1732,17 @@ class LocalOwner:
             with self._lock:
                 self._check()
                 copy = self._copy(str(body["copy_id"]))
+                req_hash = digest(
+                    identity_json(
+                        {
+                            "kind": "hf_mirror",
+                            "copy_id": copy.copy_id,
+                            "target_repository": clean_repo,
+                            "private": bool(body.get("private", False)),
+                            "confirmed": True,
+                        }
+                    )
+                )
                 return self._submit_tracked(
                     "hf_mirror",
                     f"{copy.name} -> {clean_repo}",
@@ -1714,6 +1753,7 @@ class LocalOwner:
                         "confirmed": True,
                     },
                     operation_id=op_id,
+                    request_sha256=req_hash,
                     ephemeral_token=token_override,
                 )
         if action == "impact-read" and not body:
@@ -2460,9 +2500,12 @@ class LocalOwner:
             return self._upload(identifier)
 
     def _find_tracked_replay(
-        self, operation_id: str | None, kind: JobKind
+        self,
+        operation_id: str | None,
+        kind: JobKind,
+        request_sha256: str,
     ) -> dict[str, JsonValue] | None:
-        """Return an existing tracked job for a replayed ``operation_id``."""
+        """Return an existing tracked job for a matching replayed ``operation_id``."""
         if operation_id is None:
             return None
         if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", operation_id):
@@ -2481,7 +2524,7 @@ class LocalOwner:
                 )
             except FileNotFoundError:
                 return None
-        if existing.kind != kind:
+        if existing.kind != kind or existing.request_sha256 != request_sha256:
             raise PreservationError("request_changed")
         return {
             **existing.model_dump(mode="json"),
@@ -2497,10 +2540,11 @@ class LocalOwner:
         payload: dict[str, JsonValue],
         *,
         operation_id: str | None = None,
+        request_sha256: str,
         ephemeral_token: str | None = None,
     ) -> dict[str, JsonValue]:
         """Record an immutable plan (never secrets) and enqueue a tracked job."""
-        replay = self._find_tracked_replay(operation_id, kind)
+        replay = self._find_tracked_replay(operation_id, kind, request_sha256)
         if replay is not None:
             return replay
         op_id = operation_id if operation_id is not None else uuid.uuid4().hex
@@ -2522,6 +2566,7 @@ class LocalOwner:
         return self._start(
             {**raw_plan, "plan_id": plan_id},
             op_id,
+            request_sha256=request_sha256,
             ephemeral_token=ephemeral_token,
         )
 
@@ -2530,6 +2575,7 @@ class LocalOwner:
         plan: dict[str, JsonValue],
         operation_id: str,
         *,
+        request_sha256: str | None = None,
         ephemeral_token: str | None = None,
     ) -> dict[str, JsonValue]:
         if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", operation_id):
@@ -2586,6 +2632,7 @@ class LocalOwner:
             state="queued",
             created_at=time.time(),
             name=str(plan["name"]),
+            request_sha256=request_sha256,
         )
         self._journal = self._journal.model_copy(
             update={"jobs": (*self._journal.jobs, job)}

@@ -160,6 +160,16 @@ def test_ipfs_car_v1_export_is_deterministic_verifiable_and_rejects_tampering(
         )
         assert replayed_car["job_id"] == car_job["job_id"]
         assert replayed_car["state"] == "succeeded"
+        # Reusing the same operation_id with different parameters must refuse.
+        with pytest.raises(PreservationError, match="request_changed"):
+            owner.control(
+                "car-export",
+                {
+                    "copy_id": copy_id,
+                    "output_path": str(car_b),
+                    "operation_id": car_op,
+                },
+            )
         assert owner.artifact_directory(str(car_job["job_id"])) == car_a.parent
 
         res_b = export_car_v1(store, manifest_id, copy.trust, car_b)
