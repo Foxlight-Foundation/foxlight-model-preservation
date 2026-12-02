@@ -4,6 +4,12 @@
 
 ## 0.41.0
 
+- Portable drive, IPFS CAR and Hugging Face mirror exports run as durable,
+  cancellable Activity jobs (`portable_export`, `car_export`, `hf_mirror`)
+  with receipts and idempotent `operation_id` replays instead of long
+  synchronous requests. A Hugging Face write token stays in memory only, and
+  a copy in use by an active portable export cannot be removed (#294).
+
 - Decentralized signed collections and portable offline drive kits (#292):
   - Signed collection manifests in their own DSSE domain
     (`collections.py`: `sign_collection`, `verify_collection`) and a

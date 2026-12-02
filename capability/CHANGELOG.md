@@ -10,6 +10,10 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 - Requires core 0.41.0.
 
+- Portable drive and bridge exports show live progress with **Stop** and
+  **Track in Activity**, and Activity keeps their receipts (open folder,
+  `verify_offline.py` command, root CID, Hugging Face commit) (#294).
+
 - **Plan a collection** (`CollectionPlannerSheet`) and **Portable drive**
   export and verification (`PortableDriveSheet`) (#292).
 
