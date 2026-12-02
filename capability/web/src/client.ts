@@ -142,9 +142,7 @@ export interface ReceivingPolicy {transport?:'http'|'peer'|'i2p';allow_i2p?:bool
 /** Metadata is bounded separately from weights and ordinary control JSON. */
 export async function uploadMetadata(content:Blob,purpose:'invitation'|'publication'|'source'):Promise<Upload> {
   if(content.size===0||content.size>(purpose==='source'?256*1024:8*1024**2))throw new Error(purpose==='source'?'source_document_too_large':'public_metadata_too_large');
-  let upload=await api<Upload>('upload-create',{size_bytes:content.size,purpose});
-  while(upload.offset<content.size)upload=await uploadChunk(upload.upload_id,upload.offset,content.slice(upload.offset,upload.offset+4*1024**2));
-  return upload;
+  return sendRest(await api<Upload>('upload-create',{size_bytes:content.size,purpose}),content,libraryUploadStatus);
 }
 
 /** Download public metadata, never a private control link or model-sized Blob. */
@@ -169,6 +167,37 @@ export function manifestDownload(plan:Plan):string{return new URL(`api/manifest/
 
 /** Finite defaults include room for metadata and retries, scaled to the copy. */
 export function transferAllowance(size:number):number{return Math.min(Number.MAX_SAFE_INTEGER,Math.max(16*1024**2,size*3+8*1024**2));}
+
+/** A dropped connection or an unavailable host may clear on its own; a refusal will not. */
+function transient(error:unknown):boolean{return error instanceof TypeError||error instanceof SyntaxError||(error instanceof Error&&error.message==='host_unavailable');}
+
+/** Drops in a row before a transfer gives up; waits double from half a second. */
+const CHUNK_RETRIES=5;
+
+export function libraryUploadStatus(id:string):Promise<Upload>{return api<Upload>('upload-status',{upload_id:id});}
+export function desktopUploadStatus(id:string):Promise<Upload>{return api<Upload>('desktop-upload-status',{upload_id:id});}
+
+/**
+ * Send the rest of a transfer in 4 MiB chunks. After a dropped chunk, ask how far
+ * the transfer got before going on: the chunk may have landed although its reply
+ * was lost, and the host takes only the exact next offset.
+ */
+export async function sendRest(upload:Upload,content:Blob,status:(id:string)=>Promise<Upload>,progress?:(upload:Upload)=>void,stopped:()=>boolean=()=>false):Promise<Upload>{
+  let drops=0,unsure=false;
+  while(!stopped()){
+    try{
+      if(unsure){upload=await status(upload.upload_id);unsure=false;progress?.(upload);}
+      if(upload.offset>=content.size)break;
+      upload=await uploadChunk(upload.upload_id,upload.offset,content.slice(upload.offset,Math.min(content.size,upload.offset+4*1024**2)));
+      drops=0;progress?.(upload);
+    }catch(error){
+      if(!transient(error)||++drops>CHUNK_RETRIES)throw error;
+      unsure=true;
+      await new Promise(resolve=>setTimeout(resolve,500*2**(drops-1)));
+    }
+  }
+  return upload;
+}
 
 /** Transfer a bounded binary slice outside control JSON. */
 export async function uploadChunk(id:string,offset:number,content:Blob):Promise<Upload>{const reply=await fetch(new URL(`api/upload/${id}?offset=${offset}`,new URL('.',location.href)),{method:'PUT',cache:'no-store',headers:{'Content-Type':'application/octet-stream','X-Preservation-Action':'operator'},body:content});const value=await reply.json().catch(()=>({})) as {error?:unknown};if(!reply.ok)throw new Error(typeof value.error==='string'?value.error:'kit_transfer_refused');return value as Upload;}
