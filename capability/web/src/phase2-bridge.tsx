@@ -9,6 +9,11 @@ interface HandoffResult {runtime:string;manifest_id:string;name:string;destinati
 interface CarExportResult {manifest_id:string;name:string;output_path:string;root_cid:string;ipfs_uri:string;car_bytes:number;block_count:number;file_count:number}
 interface HfMirrorReview {manifest_id:string;name:string;target_repository:string;private:boolean;licence:string|null;licence_open_default:boolean;file_count:number;total_bytes:number;warnings:string[];provenance_preview:string}
 interface HfMirrorPublished {published:boolean;manifest_id:string;target_repository:string;repository_url:string;commit_url:string;private:boolean;uploaded_lfs_files:number;uploaded_inline_files:number;embedded_files:string[]}
+interface TrackedJob<R> {job_id:string;kind:string;state:string;stage?:string;error_code:string|null;output:string|null;receipt?:R|null}
+
+const isJobActive=(state:string)=>state==='queued'||state==='running';
+const carStages:Record<string,string>={queued:'Waiting for earlier work…',starting:'Starting CAR export…',checking:'Verifying every file and block…',copying:'Streaming CAR v1 blocks to disk…',publishing:'Finalizing CAR archive…'};
+const hfStages:Record<string,string>={queued:'Waiting for earlier work…',starting:'Checking repository and archive…',checking:'Verifying archive integrity…',copying:'Uploading verified files to Hugging Face…',publishing:'Publishing mirror commit…'};
 
 const bridgeError=(code:string,explainError?:(code:string)=>string)=>({
   handoff_destination_exists:'That destination folder already exists. Choose a new folder name or leave it blank to use a fresh Sovereign handoff folder.',
@@ -89,20 +94,95 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
 }
 
 /** Phase 2B bridges embedded inside the Share sheet: IPFS CAR v1 export + opt-in "Also mirror to Hugging Face" (AND, not ONLY). */
-export function BridgeMirrorSection({copy,busy,explainError}:{copy:CopySummary;busy:boolean;explainError?:(code:string)=>string}) {
-  const [carWorking,setCarWorking]=useState(false),[carResult,setCarResult]=useState<CarExportResult|null>(null),[carError,setCarError]=useState('');
+export function BridgeMirrorSection({copy,busy,explainError,onJobStarted,onOpenActivity}:{copy:CopySummary;busy:boolean;explainError?:(code:string)=>string;onJobStarted?:()=>void;onOpenActivity?:()=>void}) {
+  const [carWorking,setCarWorking]=useState(false),[carJob,setCarJob]=useState<TrackedJob<CarExportResult>|null>(null),[carResult,setCarResult]=useState<CarExportResult|null>(null),[carError,setCarError]=useState('');
   const [targetRepo,setTargetRepo]=useState(''),[isPrivate,setIsPrivate]=useState(false),[writeToken,setWriteToken]=useState('');
   const [hfReview,setHfReview]=useState<HfMirrorReview|null>(null),[hfAccepted,setHfAccepted]=useState(false);
-  const [hfWorking,setHfWorking]=useState(false),[hfPublished,setHfPublished]=useState<HfMirrorPublished|null>(null),[hfError,setHfError]=useState('');
+  const [hfWorking,setHfWorking]=useState(false),[hfJob,setHfJob]=useState<TrackedJob<HfMirrorPublished>|null>(null),[hfPublished,setHfPublished]=useState<HfMirrorPublished|null>(null),[hfError,setHfError]=useState('');
   const reviewSeq=useRef(0);
+  const onJobStartedRef=useRef(onJobStarted);
+  onJobStartedRef.current=onJobStarted;
+
+  useEffect(()=>{
+    if(!carJob||!isJobActive(carJob.state))return;
+    let live=true;
+    const jobId=carJob.job_id;
+    const poll=async()=>{
+      try{
+        const next=await api<TrackedJob<CarExportResult>>('desktop-job-read',{job_id:jobId});
+        if(!live)return;
+        setCarJob(next);
+        if(next.state==='succeeded'&&next.receipt){
+          setCarResult(next.receipt);
+          setCarWorking(false);
+          onJobStartedRef.current?.();
+        }else if(!isJobActive(next.state)){
+          setCarWorking(false);
+          setCarError(next.state==='cancelled'?'cancelled':(next.error_code??'car_verification_failed'));
+          onJobStartedRef.current?.();
+        }
+      }catch(err){
+        if(!live)return;
+        setCarWorking(false);
+        setCarError(err instanceof Error?err.message:'host_unavailable');
+      }
+    };
+    const timer=setInterval(()=>{void poll();},600);
+    void poll();
+    return()=>{live=false;clearInterval(timer);};
+  },[carJob?.job_id,carJob?.state]);
+
+  useEffect(()=>{
+    if(!hfJob||!isJobActive(hfJob.state))return;
+    let live=true;
+    const jobId=hfJob.job_id;
+    const poll=async()=>{
+      try{
+        const next=await api<TrackedJob<HfMirrorPublished>>('desktop-job-read',{job_id:jobId});
+        if(!live)return;
+        setHfJob(next);
+        if(next.state==='succeeded'&&next.receipt){
+          setHfPublished(next.receipt);
+          setHfWorking(false);
+          onJobStartedRef.current?.();
+        }else if(!isJobActive(next.state)){
+          setHfWorking(false);
+          setHfError(next.state==='cancelled'?'cancelled':(next.error_code??'hf_mirror_unavailable'));
+          onJobStartedRef.current?.();
+        }
+      }catch(err){
+        if(!live)return;
+        setHfWorking(false);
+        setHfError(err instanceof Error?err.message:'hf_mirror_unavailable');
+      }
+    };
+    const timer=setInterval(()=>{void poll();},600);
+    void poll();
+    return()=>{live=false;clearInterval(timer);};
+  },[hfJob?.job_id,hfJob?.state]);
 
   async function exportCar(){
-    setCarWorking(true);setCarError('');
+    setCarWorking(true);setCarError('');setCarResult(null);
     try{
-      const res=await api<CarExportResult>('desktop-car-export',{copy_id:copy.copy_id});
-      setCarResult(res);
-    }catch(err){setCarError(err instanceof Error?err.message:'host_unavailable');}
-    finally{setCarWorking(false);}
+      const job=await api<TrackedJob<CarExportResult>>('desktop-car-export',{
+        copy_id:copy.copy_id,
+        operation_id:crypto.randomUUID(),
+      });
+      setCarJob(job);
+      onJobStarted?.();
+      if(job.state==='succeeded'&&job.receipt){
+        setCarResult(job.receipt);
+        setCarWorking(false);
+      }else if(!isJobActive(job.state)){
+        setCarWorking(false);
+        setCarError(job.error_code??'car_verification_failed');
+      }
+    }catch(err){setCarWorking(false);setCarError(err instanceof Error?err.message:'host_unavailable');}
+  }
+
+  async function stopCar(){
+    if(!carJob)return;
+    try{await api('desktop-cancel',{job_id:carJob.job_id});}catch{undefined;}
   }
 
   async function reviewHf(){
@@ -127,23 +207,41 @@ export function BridgeMirrorSection({copy,busy,explainError}:{copy:CopySummary;b
     if(!hfReview||!hfAccepted)return;
     setHfWorking(true);setHfError('');
     try{
-      const res=await api<HfMirrorPublished>('desktop-hf-mirror-publish',{
+      const job=await api<TrackedJob<HfMirrorPublished>>('desktop-hf-mirror-publish',{
         copy_id:copy.copy_id,
         target_repository:hfReview.target_repository,
         private:hfReview.private,
         confirmed:true,
+        operation_id:crypto.randomUUID(),
         ...(writeToken.trim()?{token:writeToken.trim()}:{}),
       });
-      setHfPublished(res);
-    }catch(err){setHfError(err instanceof Error?err.message:'hf_mirror_unavailable');}
-    finally{setHfWorking(false);}
+      setHfJob(job);
+      onJobStarted?.();
+      if(job.state==='succeeded'&&job.receipt){
+        setHfPublished(job.receipt);
+        setHfWorking(false);
+      }else if(!isJobActive(job.state)){
+        setHfWorking(false);
+        setHfError(job.error_code??'hf_mirror_unavailable');
+      }
+    }catch(err){setHfWorking(false);setHfError(err instanceof Error?err.message:'hf_mirror_unavailable');}
+  }
+
+  async function stopHf(){
+    if(!hfJob)return;
+    try{await api('desktop-cancel',{job_id:hfJob.job_id});}catch{undefined;}
   }
 
   return <>
     <Step n={3} title="Export IPFS CAR archive">
       <p>Create a deterministic, self-verified IPFS CAR v1 file (<code>.car</code>) with its exact root CIDv1 so you can pin or share this copy on IPFS, Kubo, Storacha, or any IPFS gateway.</p>
-      {carError&&<Callout tone="bad" role="alert">{bridgeError(carError,explainError)}</Callout>}
-      {!carResult?<div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy||carWorking} onClick={()=>void exportCar()}><Icon name="download"/>{carWorking?'Building & verifying CAR…':'Export IPFS CAR v1'}</button></div>
+      {carError&&<Callout tone={carError==='cancelled'?'warn':'bad'} role="alert">{carError==='cancelled'?'CAR export stopped at your request.':bridgeError(carError,explainError)}</Callout>}
+      {carJob&&isJobActive(carJob.state)?<div className="sk-card">
+          <p role="status">{carStages[carJob.stage??carJob.state]??'Building & verifying CAR…'}</p>
+          <p className="sk-hint">Runs in the background. You can close this sheet and follow progress in Activity.</p>
+          <div className="sk-actions">{onOpenActivity&&<button className="sk-btn sk-outline" onClick={onOpenActivity}>View in Activity</button>}<button className="sk-btn sk-quiet" onClick={()=>void stopCar()}>Stop</button></div>
+        </div>
+        :!carResult?<div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy||carWorking} onClick={()=>void exportCar()}><Icon name="download"/>{carWorking?'Starting CAR export…':'Export IPFS CAR v1'}</button></div>
         :<><Callout tone="ok">CAR v1 exported and verified ({carResult.block_count} blocks, {bytes(carResult.car_bytes)}).</Callout>
           <Mono value={carResult.root_cid} label="IPFS root CIDv1"/>
           <Row k="CAR file"><span className="sk-wrap">{carResult.output_path}</span></Row>
@@ -152,11 +250,16 @@ export function BridgeMirrorSection({copy,busy,explainError}:{copy:CopySummary;b
     </Step>
     <Step n={4} title="Also mirror to your Hugging Face account">
       <p>Keep decentralized sharing on as your primary backup, and optionally publish an additional verified mirror to your own Hugging Face repository. Every mirror embeds <code>SOVEREIGN_PROVENANCE.md</code> and your exact Sovereign manifest ID so visitors can verify or recover the copy independently if Hugging Face ever removes it.</p>
-      {hfError&&<Callout tone="bad" role="alert">{bridgeError(hfError,explainError)}</Callout>}
-      {hfPublished?<Callout tone="ok">Published preserved mirror to <strong>{hfPublished.target_repository}</strong> ({hfPublished.uploaded_lfs_files} LFS + {hfPublished.uploaded_inline_files} inline files + Sovereign provenance card). Commit: <span className="sk-wrap">{hfPublished.commit_url}</span></Callout>
+      {hfError&&<Callout tone={hfError==='cancelled'?'warn':'bad'} role="alert">{hfError==='cancelled'?'Hugging Face mirror upload stopped at your request.':bridgeError(hfError,explainError)}</Callout>}
+      {hfJob&&isJobActive(hfJob.state)?<div className="sk-card">
+          <p role="status">{hfStages[hfJob.stage??hfJob.state]??'Uploading verified mirror…'}</p>
+          <p className="sk-hint">Runs in the background. You can close this sheet and follow progress in Activity.</p>
+          <div className="sk-actions">{onOpenActivity&&<button className="sk-btn sk-outline" onClick={onOpenActivity}>View in Activity</button>}<button className="sk-btn sk-quiet" onClick={()=>void stopHf()}>Stop</button></div>
+        </div>
+        :hfPublished?<Callout tone="ok">Published preserved mirror to <strong>{hfPublished.target_repository}</strong> ({hfPublished.uploaded_lfs_files} LFS + {hfPublished.uploaded_inline_files} inline files + Sovereign provenance card). Commit: <span className="sk-wrap">{hfPublished.commit_url}</span></Callout>
         :<>
-          <label className="sk-field">Target Hugging Face repository (your own namespace)<input className="sk-input" value={targetRepo} disabled={busy||hfWorking} placeholder="your-username/model-mirror" autoComplete="off" spellCheck={false} onChange={event=>{reviewSeq.current+=1;setTargetRepo(event.target.value);setHfReview(null);setHfAccepted(false);}}/></label>
-          <label className="sk-check"><input type="checkbox" checked={isPrivate} disabled={busy||hfWorking} onChange={event=>{reviewSeq.current+=1;setIsPrivate(event.target.checked);setHfReview(null);setHfAccepted(false);}}/> <span>Create as a private Hugging Face repository</span></label>
+          <label className="sk-field">Target Hugging Face repository (your own namespace)<input className="sk-input" value={targetRepo} disabled={busy||hfWorking} placeholder="your-username/model-mirror" autoComplete="off" spellCheck={false} onChange={event=>{reviewSeq.current+=1;setTargetRepo(event.target.value);setHfReview(null);setHfAccepted(false);setHfJob(null);}}/></label>
+          <label className="sk-check"><input type="checkbox" checked={isPrivate} disabled={busy||hfWorking} onChange={event=>{reviewSeq.current+=1;setIsPrivate(event.target.checked);setHfReview(null);setHfAccepted(false);setHfJob(null);}}/> <span>Create as a private Hugging Face repository</span></label>
           <div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy||hfWorking||!targetRepo.trim()} onClick={()=>void reviewHf()}>{hfWorking&&!hfReview?'Checking archive & licence…':'Review mirror & licence'}</button></div>
           {hfReview&&<div className="sk-card">
             <Row k="Detected licence">{hfReview.licence??'Not detected'}</Row>
@@ -165,7 +268,7 @@ export function BridgeMirrorSection({copy,busy,explainError}:{copy:CopySummary;b
             <Details summary="Preview SOVEREIGN_PROVENANCE.md"><pre className="sk-public-descriptor">{hfReview.provenance_preview}</pre></Details>
             <label className="sk-field">Hugging Face write token (optional if your Settings token has write scope)<input className="sk-input" type="password" value={writeToken} placeholder="hf_…" autoComplete="off" spellCheck={false} onChange={event=>setWriteToken(event.target.value)}/></label>
             <Consent checked={hfAccepted} onChange={setHfAccepted}>I reviewed the licence and provenance card, understand this publishes under my own Hugging Face account, and want to mirror this copy alongside decentralized preservation.</Consent>
-            <div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy||hfWorking||!hfAccepted} onClick={()=>void publishHf()}>{hfWorking?'Uploading verified mirror…':'Publish mirror to Hugging Face'}</button></div>
+            <div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy||hfWorking||!hfAccepted} onClick={()=>void publishHf()}>{hfWorking?'Starting mirror upload…':'Publish mirror to Hugging Face'}</button></div>
           </div>}
         </>}
     </Step>

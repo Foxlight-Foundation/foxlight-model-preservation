@@ -6,10 +6,13 @@ interface CopySummary {copy_id:string;manifest_id:string;name:string;size_bytes:
 interface CopyPage {results:CopySummary[];next_offset:number|null}
 
 interface PortableExportResult {destination:string;label:string;model_count:number;total_files:number;total_bytes:number;manifest_path:string;verifier_script:string;verifier_command?:string}
+interface TrackedJob<R> {job_id:string;kind:string;state:string;stage?:string;error_code:string|null;output:string|null;receipt?:R|null}
 interface CollectionCandidate {manifest_id:string;name:string;total_bytes:number;format:string;licence:string|null;tags:string[];rationale:string;copies_seen:number}
 interface CollectionPlanResult {collection_id:string;title:string;curator:string;strategy:string;budget_bytes:number;planned_bytes:number;remaining_budget_bytes:number;selected:CollectionCandidate[];already_saved:{manifest_id:string;name:string;total_bytes:number}[];skipped:{manifest_id:string;name:string;total_bytes:number;reason:string}[];trust_note:string}
 
 const quoteShellPath=(value:string)=>`"${value.replace(/\\/g,'\\\\').replace(/"/g,'\\"')}"`;
+const isJobActive=(state:string)=>state==='queued'||state==='running';
+const portableStages:Record<string,string>={queued:'Waiting for earlier work…',starting:'Starting portable export…',copying:'Copying verified model files to drive…',checking:'Verifying every exported file by SHA-256…',publishing:'Finishing portable offline folder…'};
 
 const missionError=(code:string,explainError?:(code:string)=>string)=>({
   portable_destination_exists:'That destination folder already exists. Choose a new folder name or leave it blank.',
@@ -22,14 +25,16 @@ const missionError=(code:string,explainError?:(code:string)=>string)=>({
 } as Record<string,string>)[code]??(explainError?explainError(code):errorText(code));
 
 /** Save one or more verified Library copies into a self-contained offline USB / external drive kit. */
-export function PortableDriveSheet({copies,busy,explainError,onClose}:{copies:CopySummary[];busy:boolean;explainError?:(code:string)=>string;onClose:()=>void}) {
+export function PortableDriveSheet({copies,busy,explainError,onClose,onJobStarted,onOpenActivity}:{copies:CopySummary[];busy:boolean;explainError?:(code:string)=>string;onClose:()=>void;onJobStarted?:()=>void;onOpenActivity?:()=>void}) {
   const [allCopies,setAllCopies]=useState<CopySummary[]>(copies);
   const [loadingCopies,setLoadingCopies]=useState(false);
   const [selected,setSelected]=useState<Set<string>>(()=>new Set(copies.map(c=>c.copy_id)));
   const selectionTouched=useRef(false);
   const [label,setLabel]=useState('Sovereign Portable Offline Library');
   const [destination,setDestination]=useState('');
-  const [working,setWorking]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<PortableExportResult|null>(null);
+  const [working,setWorking]=useState(false),[job,setJob]=useState<TrackedJob<PortableExportResult>|null>(null),[error,setError]=useState(''),[result,setResult]=useState<PortableExportResult|null>(null);
+  const onJobStartedRef=useRef(onJobStarted);
+  onJobStartedRef.current=onJobStarted;
 
   useEffect(()=>{
     let live=true;
@@ -61,34 +66,82 @@ export function PortableDriveSheet({copies,busy,explainError,onClose}:{copies:Co
     return()=>{live=false;};
   },[]);
 
+  useEffect(()=>{
+    if(!job||!isJobActive(job.state))return;
+    let live=true;
+    const jobId=job.job_id;
+    const poll=async()=>{
+      try{
+        const next=await api<TrackedJob<PortableExportResult>>('desktop-job-read',{job_id:jobId});
+        if(!live)return;
+        setJob(next);
+        if(next.state==='succeeded'&&next.receipt){
+          setResult(next.receipt);
+          setWorking(false);
+          onJobStartedRef.current?.();
+        }else if(!isJobActive(next.state)){
+          setWorking(false);
+          setError(next.state==='cancelled'?'cancelled':(next.error_code??'portable_verification_failed'));
+          onJobStartedRef.current?.();
+        }
+      }catch(err){
+        if(!live)return;
+        setWorking(false);
+        setError(err instanceof Error?err.message:'host_unavailable');
+      }
+    };
+    const timer=setInterval(()=>{void poll();},600);
+    void poll();
+    return()=>{live=false;clearInterval(timer);};
+  },[job?.job_id,job?.state]);
+
   const toggle=(id:string)=>{selectionTouched.current=true;setSelected(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;});};
   const totalBytes=allCopies.filter(c=>selected.has(c.copy_id)).reduce((sum,c)=>sum+c.size_bytes,0);
 
   async function runExport(){
     if(selected.size===0)return;
-    setWorking(true);setError('');
+    setWorking(true);setError('');setResult(null);
     try{
-      const res=await api<PortableExportResult>('desktop-portable-drive-export',{
+      const started=await api<TrackedJob<PortableExportResult>>('desktop-portable-drive-export',{
         copy_ids:[...selected],
         label:label.trim()||'Sovereign Portable Offline Library',
+        operation_id:crypto.randomUUID(),
         ...(destination.trim()?{destination:destination.trim()}:{}),
       });
-      setResult(res);
-    }catch(err){setError(err instanceof Error?err.message:'host_unavailable');}
-    finally{setWorking(false);}
+      setJob(started);
+      onJobStarted?.();
+      if(started.state==='succeeded'&&started.receipt){
+        setResult(started.receipt);
+        setWorking(false);
+      }else if(!isJobActive(started.state)){
+        setWorking(false);
+        setError(started.error_code??'portable_verification_failed');
+      }
+    }catch(err){setWorking(false);setError(err instanceof Error?err.message:'host_unavailable');}
   }
 
-  return <Sheet kicker="Offline portability" title="Save to USB / Offline Drive" back="Close portable drive export" onClose={onClose} footer={!result?<button className="sk-btn sk-solid" disabled={busy||working||selected.size===0} onClick={()=>void runExport()}>{working?'Exporting & verifying…':`Export ${selected.size} ${selected.size===1?'model':'models'} · ${bytes(totalBytes)}`}</button>:<button className="sk-btn sk-solid" onClick={onClose}>Done</button>}>
-    {error&&<Callout tone="bad" role="alert">{missionError(error,explainError)}</Callout>}
-    {!result?<>
+  async function stopExport(){
+    if(!job)return;
+    try{await api('desktop-cancel',{job_id:job.job_id});}catch{undefined;}
+  }
+
+  const activeJob=Boolean(job&&isJobActive(job.state));
+
+  return <Sheet kicker="Offline portability" title="Save to USB / Offline Drive" back="Close portable drive export" onClose={onClose} footer={activeJob?<div className="sk-actions">{onOpenActivity&&<button className="sk-btn sk-solid" onClick={onOpenActivity}>Track in Activity</button>}<button className="sk-btn sk-quiet" onClick={()=>void stopExport()}>Stop export</button></div>:!result?<button className="sk-btn sk-solid" disabled={busy||working||selected.size===0} onClick={()=>void runExport()}>{working?'Starting export…':`Export ${selected.size} ${selected.size===1?'model':'models'} · ${bytes(totalBytes)}`}</button>:<button className="sk-btn sk-solid" onClick={onClose}>Done</button>}>
+    {error&&<Callout tone={error==='cancelled'?'warn':'bad'} role="alert">{error==='cancelled'?'Portable drive export stopped at your request. Nothing partial was kept.':missionError(error,explainError)}</Callout>}
+    {activeJob&&job?<div className="sk-card">
+      <p role="status"><strong>{portableStages[job.stage??job.state]??'Exporting and verifying files…'}</strong></p>
+      <p className="sk-hint">This export runs as a tracked background job in Activity. You can close this sheet while large models copy to a slow USB drive, and the finished folder path and verification command will stay saved in Activity.</p>
+    </div>
+    :!result?<>
       <Step n={1} title="Select verified models to carry offline">
         <p>Sovereign verifies every byte and writes a self-contained portable folder with <code>SHA256SUMS</code>, plain-English instructions (Skulk, Ollama, llama.cpp, LM Studio, MLX), and a zero-dependency <code>verify_offline.py</code> script that checks every file offline without requiring Sovereign to be installed.</p>
         {loadingCopies&&<p className="sk-meta">Loading full Library list…</p>}
         <ul className="sk-list">{allCopies.map(copy=><li className="sk-list-row" key={copy.copy_id}><label className="sk-check"><input type="checkbox" checked={selected.has(copy.copy_id)} disabled={working||busy} onChange={()=>toggle(copy.copy_id)}/> <span><strong>{copy.name}</strong></span></label><span className="sk-meta">{bytes(copy.size_bytes)}</span></li>)}</ul>
       </Step>
       <Step n={2} title="Drive folder & label">
-        <label className="sk-field">Kit label<input className="sk-input" value={label} maxLength={120} onChange={event=>setLabel(event.target.value)}/></label>
-        <label className="sk-field">Destination folder on USB or external drive (optional)<input className="sk-input" value={destination} placeholder="/Volumes/MY-USB/sovereign-offline" autoComplete="off" spellCheck={false} onChange={event=>setDestination(event.target.value)}/></label>
+        <label className="sk-field">Kit label<input className="sk-input" value={label} maxLength={120} disabled={working||busy} onChange={event=>setLabel(event.target.value)}/></label>
+        <label className="sk-field">Destination folder on USB or external drive (optional)<input className="sk-input" value={destination} disabled={working||busy} placeholder="/Volumes/MY-USB/sovereign-offline" autoComplete="off" spellCheck={false} onChange={event=>setDestination(event.target.value)}/></label>
         <Callout tone="warn">Portable drive folders are unencrypted so they can be verified and used offline with standard tools. Use OS disk encryption (FileVault, LUKS, BitLocker) if you need physical drive confidentiality.</Callout>
       </Step>
     </>:<>

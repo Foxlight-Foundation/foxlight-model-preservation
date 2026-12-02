@@ -18,7 +18,8 @@ test('Library exports a verified portable offline USB drive kit',async({page})=>
     }
   });
   await page.route('**/api/desktop-impact-read',r=>r.fulfill({json:{saved_copies:2,saved_bytes:sampleCopy.size_bytes+secondCopy.size_bytes,sharing_copies:0,rare_saved_copies:2,uploaded_today_bytes:0,uploaded_this_month_bytes:0,sharing_running:false,scope_note:'Local only.',by_copy:{}}}));
-  await page.route('**/api/desktop-portable-drive-export',r=>r.fulfill({json:{
+  const portableJobId='5'.repeat(64);
+  const portableReceipt={
     destination:'/Volumes/USB/sovereign-offline',
     label:'Clinic Offline Kit',
     model_count:2,
@@ -27,6 +28,24 @@ test('Library exports a verified portable offline USB drive kit',async({page})=>
     manifest_path:'/Volumes/USB/sovereign-offline/PORTABLE_MANIFEST.json',
     verifier_script:'/Volumes/USB/sovereign-offline/verify_offline.py',
     verifier_command:'python3 /Volumes/USB/sovereign-offline/verify_offline.py',
+  };
+  await page.route('**/api/desktop-portable-drive-export',r=>r.fulfill({json:{
+    job_id:portableJobId,
+    kind:'portable_export',
+    state:'running',
+    stage:'copying',
+    error_code:null,
+    output:null,
+    receipt:null,
+  }}));
+  await page.route('**/api/desktop-job-read',r=>r.fulfill({json:{
+    job_id:portableJobId,
+    kind:'portable_export',
+    state:'succeeded',
+    stage:'succeeded',
+    error_code:null,
+    output:portableReceipt.destination,
+    receipt:portableReceipt,
   }}));
 
   await page.goto('/');
