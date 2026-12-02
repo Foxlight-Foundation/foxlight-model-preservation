@@ -179,6 +179,7 @@ class DesktopClient(CoreClient):
             "hf_mirror_confirmation_required",
             "hf_mirror_unavailable",
             "hf_mirror_repo_create_failed",
+            "hf_mirror_visibility_mismatch",
             "hf_mirror_upload_failed",
             "hf_mirror_commit_failed",
             "plan_changed",

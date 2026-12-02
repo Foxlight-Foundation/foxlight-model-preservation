@@ -149,21 +149,58 @@ def _encode_car_header(root_cid: bytes) -> bytes:
 
 
 class _CarWriter:
-    """Deduplicating block collector that streams CAR v1 blocks to a file."""
+    """Deduplicating block collector that spools CAR v1 block frames to disk.
 
-    def __init__(self) -> None:
-        self._blocks: list[tuple[bytes, bytes]] = []
+    Retains only seen 36-byte CIDs in memory so exporting multi-gigabyte models
+    uses O(block_count) RAM rather than holding raw model payloads in memory.
+    """
+
+    def __init__(self, spool_path: Path) -> None:
+        self._spool_path = spool_path
+        self._spool: BinaryIO | None = None
         self._seen: set[bytes] = set()
+        self._block_count = 0
+
+    def __enter__(self) -> _CarWriter:
+        fd = os.open(
+            self._spool_path,
+            os.O_RDWR | os.O_CREAT | os.O_EXCL,
+            0o600,
+        )
+        try:
+            self._spool = os.fdopen(fd, "w+b")
+        except BaseException:
+            os.close(fd)
+            self._spool_path.unlink(missing_ok=True)
+            raise
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc_value: BaseException | None,
+        _exc_tb: object,
+    ) -> None:
+        if self._spool is not None:
+            self._spool.close()
+            self._spool = None
+        self._spool_path.unlink(missing_ok=True)
 
     @property
     def block_count(self) -> int:
-        return len(self._blocks)
+        return self._block_count
 
     def add_block(self, codec: int, payload: bytes) -> tuple[bytes, int]:
+        if self._spool is None:
+            raise RuntimeError("_CarWriter must be used as a context manager")
         cid = cid_v1_bytes(codec, payload)
         if cid not in self._seen:
             self._seen.add(cid)
-            self._blocks.append((cid, payload))
+            section_len = len(cid) + len(payload)
+            self._spool.write(_uvarint(section_len))
+            self._spool.write(cid)
+            self._spool.write(payload)
+            self._block_count += 1
         return cid, len(payload)
 
     def add_file_stream(
@@ -203,18 +240,31 @@ class _CarWriter:
             current = next_level
         return current[0]
 
-    def write_car(self, destination: Path, root_cid: bytes) -> int:
+    def write_car(
+        self,
+        destination: Path,
+        root_cid: bytes,
+        *,
+        control: OperationControl | None = None,
+    ) -> int:
+        if self._spool is None:
+            raise RuntimeError("_CarWriter must be used as a context manager")
         header = _encode_car_header(root_cid)
+        self._spool.flush()
+        self._spool.seek(0)
         total_written = 0
         with destination.open("wb") as out:
             header_frame = _uvarint(len(header)) + header
             out.write(header_frame)
             total_written += len(header_frame)
-            for cid, payload in self._blocks:
-                section = cid + payload
-                frame = _uvarint(len(section)) + section
-                out.write(frame)
-                total_written += len(frame)
+            while True:
+                if control is not None:
+                    control.checkpoint()
+                chunk = self._spool.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                total_written += len(chunk)
             out.flush()
             os.fsync(out.fileno())
         return total_written
@@ -278,59 +328,61 @@ def export_car_v1(
 
     with (control or OperationControl()).operation("kit_export") as active:
         manifest = verify_archive_contents(store, manifest_id, trust, active)
-        writer = _CarWriter()
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        spool_path = output_path.parent / f".sovereign-car-spool-{uuid.uuid4().hex}.tmp"
+        temp_path = output_path.parent / f".sovereign-car-{uuid.uuid4().hex}.tmp"
         tree: dict[str, object] = {}
         single_member = len(manifest.members) == 1
         file_count = 0
 
-        active.phase("copying")
-        with directory(store) as source_fd:
-            for member in manifest.members:
-                for item in member.files:
-                    rel = (
-                        canonical_path(item.path)
-                        if single_member
-                        else canonical_path(f"{member.member_id}/{item.path}")
-                    )
-                    with open_file(source_fd, object_path(item.sha256)) as stream:
-                        cid, _size, tsize = writer.add_file_stream(
-                            stream, control=active
+        with _CarWriter(spool_path) as writer:
+            active.phase("copying")
+            with directory(store) as source_fd:
+                for member in manifest.members:
+                    for item in member.files:
+                        rel = (
+                            canonical_path(item.path)
+                            if single_member
+                            else canonical_path(f"{member.member_id}/{item.path}")
                         )
-                    _insert_tree(tree, rel, (cid, tsize))
-                    file_count += 1
+                        with open_file(source_fd, object_path(item.sha256)) as stream:
+                            cid, _size, tsize = writer.add_file_stream(
+                                stream, control=active
+                            )
+                        _insert_tree(tree, rel, (cid, tsize))
+                        file_count += 1
 
-        provenance_bytes = (
-            json.dumps(
-                {
-                    "schema_version": "foxlight.sovereign.ipfs-car.v1",
-                    "manifest_id": manifest_id,
-                    "name": manifest.name,
-                    "file_count": file_count,
-                },
-                indent=2,
-                sort_keys=True,
-            )
-            + "\n"
-        ).encode("utf-8")
-        prov_cid, prov_len = writer.add_block(CODEC_RAW, provenance_bytes)
-        _insert_tree(tree, "sovereign-manifest.json", (prov_cid, prov_len))
+            provenance_bytes = (
+                json.dumps(
+                    {
+                        "schema_version": "foxlight.sovereign.ipfs-car.v1",
+                        "manifest_id": manifest_id,
+                        "name": manifest.name,
+                        "file_count": file_count,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n"
+            ).encode("utf-8")
+            prov_cid, prov_len = writer.add_block(CODEC_RAW, provenance_bytes)
+            _insert_tree(tree, "sovereign-manifest.json", (prov_cid, prov_len))
 
-        root_cid, _root_tsize = _build_directory_node(writer, tree)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        temp_path = output_path.parent / f".sovereign-car-{uuid.uuid4().hex}.tmp"
-        try:
-            car_bytes = writer.write_car(temp_path, root_cid)
-            active.phase("checking")
-            verified = verify_car_v1(temp_path)
-            if verified["root_cid"] != cid_to_base32(root_cid):
-                raise PreservationError("car_verification_failed")
-            if output_path.exists() or output_path.is_symlink():
-                raise PreservationError("car_output_exists")
-            temp_path.rename(output_path)
-            active.mark_committed()
-        except BaseException:
-            temp_path.unlink(missing_ok=True)
-            raise
+            root_cid, _root_tsize = _build_directory_node(writer, tree)
+            block_count = writer.block_count
+            try:
+                car_bytes = writer.write_car(temp_path, root_cid, control=active)
+                active.phase("checking")
+                verified = verify_car_v1(temp_path)
+                if verified["root_cid"] != cid_to_base32(root_cid):
+                    raise PreservationError("car_verification_failed")
+                if output_path.exists() or output_path.is_symlink():
+                    raise PreservationError("car_output_exists")
+                temp_path.rename(output_path)
+                active.mark_committed()
+            except BaseException:
+                temp_path.unlink(missing_ok=True)
+                raise
 
     root_b32 = cid_to_base32(root_cid)
     return {
@@ -340,7 +392,7 @@ def export_car_v1(
         "root_cid": root_b32,
         "ipfs_uri": f"ipfs://{root_b32}",
         "car_bytes": car_bytes,
-        "block_count": writer.block_count,
+        "block_count": block_count,
         "file_count": file_count,
     }
 

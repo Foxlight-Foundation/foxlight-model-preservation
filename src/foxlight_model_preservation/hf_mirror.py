@@ -422,7 +422,32 @@ def publish_hf_mirror(
         )
         if create_res.status in {401, 403}:
             raise PreservationError("hub_token_invalid")
-        if create_res.status >= 400 and create_res.status != 409:
+        if create_res.status == 409:
+            meta_res = transport(
+                "GET",
+                f"{api_base}/api/models/{clean_repo}",
+                auth_headers,
+                None,
+                timeout,
+            )
+            if meta_res.status in {401, 403}:
+                raise PreservationError("hub_token_invalid")
+            if meta_res.status >= 400:
+                raise PreservationError("hf_mirror_repo_create_failed")
+            try:
+                meta = json.loads(meta_res.body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise PreservationError("hf_mirror_repo_create_failed") from exc
+            existing_private: object = (
+                cast(dict[object, object], meta).get("private")
+                if isinstance(meta, dict)
+                else None
+            )
+            if not isinstance(existing_private, bool) or existing_private != bool(
+                private
+            ):
+                raise PreservationError("hf_mirror_visibility_mismatch")
+        elif create_res.status >= 400:
             raise PreservationError("hf_mirror_repo_create_failed")
 
         # 2. Build NDJSON commit operations (LFS for files >= LFS_THRESHOLD_BYTES).

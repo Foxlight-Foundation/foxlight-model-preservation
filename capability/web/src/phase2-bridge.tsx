@@ -17,6 +17,7 @@ const bridgeError=(code:string,explainError?:(code:string)=>string)=>({
   hf_mirror_confirmation_required:'Confirm the licence and responsibility review before publishing to Hugging Face.',
   hf_mirror_unavailable:'Hugging Face could not be reached. Check your connection and try again.',
   hf_mirror_repo_create_failed:'Hugging Face rejected creating that repository. Check the namespace and token write permissions.',
+  hf_mirror_visibility_mismatch:'That Hugging Face repository already exists with a different public or private setting than you selected. Match its visibility or choose a new repository name.',
   hf_mirror_upload_failed:'Uploading model files to Hugging Face LFS failed. Try again or check token write permissions.',
   hf_mirror_commit_failed:'Committing the mirrored files to Hugging Face failed. Your local Sovereign copy is unchanged.',
 } as Record<string,string>)[code]??(explainError?explainError(code):errorText(code));

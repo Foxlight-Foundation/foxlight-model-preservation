@@ -264,3 +264,138 @@ def test_hf_mirror_review_and_publish_offline_with_provenance(tmp_path: Path) ->
         assert direct_review["file_count"] == 3
     finally:
         owner.close()
+
+
+def test_car_writer_spools_blocks_to_disk_and_cleans_up(tmp_path: Path) -> None:
+    from foxlight_model_preservation.ipfs_car import CODEC_RAW, _CarWriter
+
+    spool = tmp_path / "spool.tmp"
+    car_out = tmp_path / "streamed.car"
+    payload = b"SOVEREIGN-BLOCK-" * 4096
+    with _CarWriter(spool) as writer:
+        cid, size = writer.add_block(CODEC_RAW, payload)
+        assert size == len(payload)
+        assert writer.block_count == 1
+        # Spool file holds raw bytes on disk; writer keeps no in-memory payload list.
+        assert spool.is_file()
+        assert not hasattr(writer, "_blocks")
+        writer.write_car(car_out, cid)
+    assert not spool.exists()
+    verified = verify_car_v1(car_out)
+    assert verified["valid"] is True
+    assert verified["block_count"] == 1
+
+
+def test_hf_mirror_verifies_existing_repo_visibility_on_409(tmp_path: Path) -> None:
+    owner = LocalOwner(tmp_path / "sovereign-home")
+    try:
+        copy_id, manifest_id, store = _adopt_sample_copy(owner, tmp_path)
+        copy = owner._copy(copy_id)
+
+        # Existing public repo must refuse a private=True mirror before uploading.
+        public_calls: list[tuple[str, str]] = []
+
+        def _existing_public(
+            method: str,
+            url: str,
+            _headers: dict[str, str],
+            _body: object,
+            _timeout: float,
+        ) -> HTTPResult:
+            public_calls.append((method, url))
+            if url.endswith("/api/repos/create"):
+                return HTTPResult(status=409, body=b'{"error":"already exists"}')
+            if url.endswith("/api/models/my-user/existing-repo"):
+                return HTTPResult(status=200, body=b'{"private": false}')
+            raise AssertionError(f"should not upload or commit on mismatch: {url}")
+
+        with pytest.raises(PreservationError, match="hf_mirror_visibility_mismatch"):
+            publish_hf_mirror(
+                store,
+                manifest_id,
+                copy.trust,
+                target_repository="my-user/existing-repo",
+                token="hf_" + "A" * 30,
+                confirmed=True,
+                private=True,
+                transport=_existing_public,
+            )
+        assert len(public_calls) == 2
+
+        # Existing private repo succeeds when private=True matches.
+        def _existing_private(
+            method: str,
+            url: str,
+            _headers: dict[str, str],
+            _body: object,
+            _timeout: float,
+        ) -> HTTPResult:
+            if url.endswith("/api/repos/create"):
+                return HTTPResult(status=409, body=b'{"error":"already exists"}')
+            if url.endswith("/api/models/my-user/existing-private"):
+                return HTTPResult(status=200, body=b'{"private": true}')
+            if "/commit/main" in url:
+                return HTTPResult(
+                    status=200,
+                    body=b'{"commitUrl":"https://huggingface.co/my-user/existing-private/commit/ok1"}',
+                )
+            raise AssertionError(f"unexpected URL: {method} {url}")
+
+        published = publish_hf_mirror(
+            store,
+            manifest_id,
+            copy.trust,
+            target_repository="my-user/existing-private",
+            token="hf_" + "A" * 30,
+            confirmed=True,
+            private=True,
+            transport=_existing_private,
+        )
+        assert published["published"] is True
+        assert published["private"] is True
+    finally:
+        owner.close()
+
+
+def test_runtime_handoff_preserves_captured_modelfile_and_descriptor(
+    tmp_path: Path,
+) -> None:
+    owner = LocalOwner(tmp_path / "sovereign-home")
+    try:
+        src = tmp_path / "captured-with-helpers"
+        src.mkdir()
+        original_modelfile = (
+            "FROM ./tiny-q4.gguf\nPARAMETER temperature 0.2\nTEMPLATE {{ .Prompt }}\n"
+        )
+        original_descriptor = '{"captured": "keep-me-intact"}\n'
+        (src / "tiny-q4.gguf").write_bytes(b"GGUF-DATA" * 100)
+        (src / "Modelfile").write_text(original_modelfile)
+        (src / ".sovereign-handoff.json").write_text(original_descriptor)
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "receive",
+                "origin": "local",
+                "path": str(src),
+                "name": "Custom Modelfile Model",
+                "repository": "acme/custom-modelfile",
+                "licence": "Apache-2.0",
+                "format": "gguf",
+                "files": [".sovereign-handoff.json", "Modelfile", "tiny-q4.gguf"],
+            },
+        )
+        job = finish(owner, submit(owner, plan), seconds=60)
+        assert job["state"] == "succeeded", job
+        copy_id = str(owner.read()["copies"][0]["copy_id"])
+
+        dest = tmp_path / "handoff-preserve"
+        res = owner.control(
+            "runtime-handoff",
+            {"copy_id": copy_id, "runtime": "ollama", "destination": str(dest)},
+        )
+        assert (dest / "Modelfile").read_text() == original_modelfile
+        assert (dest / ".sovereign-handoff.json").read_text() == original_descriptor
+        assert res["helper_files"] == []
+        assert "ollama create custom-modelfile-model -f" in str(res["command"])
+    finally:
+        owner.close()
