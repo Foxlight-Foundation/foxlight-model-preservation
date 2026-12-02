@@ -28,7 +28,9 @@ from pydantic import Field, JsonValue
 from .. import hub, pirateface_find, safefs, sovereign_listing
 from ..archives import ArchiveManifest, published_archive_manifest, verify_archive
 from ..cards import ArtifactFile, ModelCardEnvelope, identity_json
+from ..hf_mirror import publish_hf_mirror, review_hf_mirror
 from ..input_resolver import DedupFile, preview_deduplication, resolve_input
+from ..ipfs_car import export_car_v1
 from ..kits import export_kit, import_kit, inspect_kit, read_kit_envelope
 from ..ledger import TransferBudget
 from ..licences import (
@@ -61,6 +63,11 @@ from ..operations import (
 from ..pmf import restore_pmf
 from ..pmf_models import PMFManifest
 from ..pmf_preservation import import_preservation
+from ..runtime_handoff import (
+    SUPPORTED_RUNTIMES,
+    detect_local_runtimes,
+    export_for_runtime,
+)
 from ..signing import (
     create_key,
     digest,
@@ -1380,6 +1387,148 @@ class LocalOwner:
                     result["matching_copy_id"] = match.copy_id
                     result["matching_copy_name"] = match.name
             return result
+        if action == "runtimes-detect" and not body:
+            with self._backup_call():
+                return {
+                    "runtimes": cast(JsonValue, detect_local_runtimes()),
+                }
+        if action == "runtime-handoff":
+            if (
+                set(body) - {"destination"} != {"copy_id", "runtime"}
+                or not isinstance(body.get("copy_id"), str)
+                or not isinstance(body.get("runtime"), str)
+                or (
+                    body.get("destination") is not None
+                    and not isinstance(body.get("destination"), str)
+                )
+            ):
+                raise PreservationError("invalid_control")
+            runtime_str = str(body["runtime"])
+            if runtime_str not in SUPPORTED_RUNTIMES:
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                copy = self._copy(str(body["copy_id"]))
+                store = self._copy_store(copy.copy_id)
+                data_root = self._data()
+            dest_raw = body.get("destination")
+            if isinstance(dest_raw, str) and dest_raw.strip():
+                if "\0" in dest_raw or len(dest_raw) > 2048:
+                    raise PreservationError("invalid_control")
+                dest_path = Path(dest_raw.strip()).expanduser()
+            else:
+                slug = (
+                    re.sub(r"[^A-Za-z0-9._-]+", "-", copy.name.strip()).strip("-.")[:60]
+                    or "model"
+                )
+                dest_path = (
+                    data_root
+                    / "handoffs"
+                    / runtime_str
+                    / f"{slug}-{uuid.uuid4().hex[:8]}"
+                )
+            with self._backup_call():
+                return export_for_runtime(
+                    store,
+                    copy.manifest_id,
+                    copy.trust,
+                    dest_path,
+                    runtime=runtime_str,
+                    model_name=copy.name,
+                )
+        if action == "car-export":
+            if (
+                set(body) - {"output_path"} != {"copy_id"}
+                or not isinstance(body.get("copy_id"), str)
+                or (
+                    body.get("output_path") is not None
+                    and not isinstance(body.get("output_path"), str)
+                )
+            ):
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                copy = self._copy(str(body["copy_id"]))
+                store = self._copy_store(copy.copy_id)
+                data_root = self._data()
+            out_raw = body.get("output_path")
+            if isinstance(out_raw, str) and out_raw.strip():
+                if "\0" in out_raw or len(out_raw) > 2048:
+                    raise PreservationError("invalid_control")
+                out_path = Path(out_raw.strip()).expanduser()
+            else:
+                slug = (
+                    re.sub(r"[^A-Za-z0-9._-]+", "-", copy.name.strip()).strip("-.")[:60]
+                    or "model"
+                )
+                out_path = (
+                    data_root
+                    / "exports"
+                    / "ipfs"
+                    / f"{slug}-{copy.manifest_id[:12]}-{uuid.uuid4().hex[:6]}.car"
+                )
+            with self._backup_call():
+                return export_car_v1(store, copy.manifest_id, copy.trust, out_path)
+        if action == "hf-mirror-review":
+            if (
+                set(body) - {"private"} != {"copy_id", "target_repository"}
+                or not isinstance(body.get("copy_id"), str)
+                or not isinstance(body.get("target_repository"), str)
+                or (
+                    body.get("private") is not None
+                    and not isinstance(body.get("private"), bool)
+                )
+            ):
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                copy = self._copy(str(body["copy_id"]))
+                store = self._copy_store(copy.copy_id)
+            with self._backup_call():
+                return review_hf_mirror(
+                    store,
+                    copy.manifest_id,
+                    copy.trust,
+                    target_repository=str(body["target_repository"]),
+                    private=bool(body.get("private", False)),
+                )
+        if action == "hf-mirror-publish":
+            if (
+                set(body) - {"private", "token"}
+                != {"copy_id", "target_repository", "confirmed"}
+                or not isinstance(body.get("copy_id"), str)
+                or not isinstance(body.get("target_repository"), str)
+                or body.get("confirmed") is not True
+                or (
+                    body.get("private") is not None
+                    and not isinstance(body.get("private"), bool)
+                )
+                or (
+                    body.get("token") is not None
+                    and not isinstance(body.get("token"), str)
+                )
+            ):
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                copy = self._copy(str(body["copy_id"]))
+                store = self._copy_store(copy.copy_id)
+            token_raw = body.get("token")
+            token_val = (
+                str(token_raw).strip()
+                if isinstance(token_raw, str) and token_raw.strip()
+                else (self._hub_token() or "")
+            )
+            with self._backup_call():
+                return publish_hf_mirror(
+                    store,
+                    copy.manifest_id,
+                    copy.trust,
+                    target_repository=str(body["target_repository"]),
+                    token=token_val,
+                    confirmed=True,
+                    private=bool(body.get("private", False)),
+                )
         if action == "impact-read" and not body:
             with self._lock:
                 self._check()
