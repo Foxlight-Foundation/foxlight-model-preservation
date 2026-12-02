@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Guided Linux setup 0.1.19 and graphical setup 0.1.21 install revision 21
+  (core 0.41.0 / Library 0.37.0), now served by the signed apt channel; package
+  pins amd64 `901bef7c…` and arm64 `32d3016b…`, documented bootstrap hash
+  `99abf508…`.
+
 - Pin Sovereign Mac build 26, Linux revision 21 and Windows build 4 to the
   authenticated Library 0.37.0 installation archive (sha256 `5057ff42…`,
   source `d10a64f2`; its desktop lock carries core 0.41.0 and libtorrent

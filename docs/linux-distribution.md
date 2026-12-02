@@ -8,7 +8,7 @@ It requires no Skulk Core, capability SDK, account or GPU.
 
 The native recipe produces reproducible Debian packages. Public packages are
 published by the reviewed `linux-release.yml` workflow at
-`sovereign-linux-v0.1.0-20`, with exact source/input receipts, qualification evidence,
+`sovereign-linux-v0.1.0-21`, with exact source/input receipts, qualification evidence,
 checksums and detached GitHub build provenance. The signed APT repository is a
 separate publication step; CI artifacts alone are not that channel.
 
@@ -19,9 +19,8 @@ runtime handoffs (Skulk first), deterministic IPFS CAR v1 export, opt-in
 **Also mirror to Hugging Face** with provenance cards, decentralized signed
 collections with budget planning, portable offline USB drive kits with
 `verify_offline.py`, and tracked background Activity export jobs. Its packages,
-signed apt indexes and qualification are published separately; until then the
-channel and guided setup remain **0.1.0-20** (core 0.40.0 / Library 0.36.0),
-which added system tray support, optional **Start Sovereign when I sign in**,
+signed apt indexes and guided setup are published. Revision 20 (core 0.40.0 /
+Library 0.36.0) added system tray support, optional **Start Sovereign when I sign in**,
 explicit **Settings → Updates** checking, native GTK folder pickers,
 active-download quit protection, and backend/UI stability polish. Revision 19 (core 0.39.0 / Library 0.35.0) turned **Also share on Pirate Face** on by
 default inside desktop sharing consent (with complete and partial-repository
@@ -71,8 +70,8 @@ on the Sharing screen to revision 3's first-launch choices, Getting started help
 working-space reviews, separate kit/public-mirror sharing and recovery instructions.
 Revision 3's [fresh public apt qualification](https://github.com/Foxlight-Foundation/foxlight-model-preservation/actions/runs/40722090639)
 passed on native Ubuntu 24.04 amd64 and arm64, including offline GUI recovery and
-restart; `apt-install.yml` repeats it against revision 20, and the skulk-desktop
-real-model GUI recovery lane qualifies revision 20 on both architectures. These installed-app checks
+restart; `apt-install.yml` repeats it against revision 21, and the skulk-desktop
+real-model GUI recovery lane qualifies revision 21 on both architectures. These installed-app checks
 are separate from package build provenance.
 
 ## Requirements and tested systems
@@ -101,7 +100,7 @@ support.
 ## Graphical setup (recommended)
 
 On a compatible **Linux desktop using APT**, download the small
-[**Install Sovereign (.deb)**](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/sovereign-graphical-setup-v0.1.20/foxlight-sovereign-setup_0.1.20-1_all.deb).
+[**Install Sovereign (.deb)**](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/sovereign-graphical-setup-v0.1.21/foxlight-sovereign-setup_0.1.21-1_all.deb).
 The same file supports 64-bit Intel/AMD and ARM computers. No terminal commands,
 Skulk, account or GPU are required.
 
@@ -140,7 +139,7 @@ App updates arrive through the system’s normal signed software updates. The se
 setup utility may be removed through your package installer after installation; this retains
 Sovereign, its update source, your Library, keys, models and recovery files.
 Installing the setup package alone makes no source/key changes and runs no setup
-or app automatically. It installs the **0.1.0-20** app package.
+or app automatically. It installs the **0.1.0-21** app package.
 
 **Initial download trust:** a downloaded `.deb` can install software as administrator.
 App Center's prompt does **not** independently authenticate Foxlight as publisher.
@@ -150,11 +149,11 @@ the package and use GitHub CLI:
 
 ```sh
 sha256sum --ignore-missing --check SHA256SUMS
-gh attestation verify foxlight-sovereign-setup_0.1.20-1_all.deb \
+gh attestation verify foxlight-sovereign-setup_0.1.21-1_all.deb \
   --repo Foxlight-Foundation/foxlight-model-preservation \
   --bundle linux-graphical-setup.sigstore.json \
   --signer-workflow Foxlight-Foundation/foxlight-model-preservation/.github/workflows/linux-graphical-setup-release.yml \
-  --source-ref refs/tags/sovereign-graphical-setup-v0.1.20 --deny-self-hosted-runners
+  --source-ref refs/tags/sovereign-graphical-setup-v0.1.21 --deny-self-hosted-runners
 ```
 
 That optional advanced verification uses a terminal; the graphical installation
@@ -185,8 +184,8 @@ or edit software-source files.
 ```sh
 python3 -I -c '
 import hashlib, subprocess, sys, urllib.request
-url = "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/sovereign-setup-v0.1.18/Install-Sovereign.py"
-expected = "eff8c6bd100f8994796971df1835968a1744f2609e0feb60e0975750393c0497"
+url = "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/sovereign-setup-v0.1.19/Install-Sovereign.py"
+expected = "99abf508f5b80858a0e6e186d5d524817ea8357aef947db08de8d72b2d89b53b"
 with urllib.request.urlopen(url, timeout=60) as response:
     data = response.read(131073)
 if len(data) > 131072 or hashlib.sha256(data).hexdigest() != expected:
@@ -206,13 +205,13 @@ raise SystemExit(subprocess.call([sys.executable, "-I", "-c", data.decode("utf-8
 
 Setup detects amd64/arm64 and checks the actual installer requirements. It adds only the scoped
 Foxlight software source, retains apt signature and expiry checks, and installs
-the pinned 0.1.0-20 package plus any required desktop libraries. Future
+the pinned 0.1.0-21 package plus any required desktop libraries. Future
 Sovereign releases arrive through normal software updates. It grants no model
 trust and starts no service, sharing or model download. Cancellation happens
 before downloads or system changes. Existing custom key/source files are
 preserved; setup stops and directs those operators to the manual route below.
 
-The [setup release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-setup-v0.1.18)
+The [setup release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-setup-v0.1.19)
 also contains the standalone installer, instructions, checksums and detached
 GitHub provenance. The command above independently pins the installer bytes;
 the installer in turn pins the reviewed software key and both app packages.
@@ -281,7 +280,7 @@ loss of the original machine.
 ## Verify and install the public package
 
 On a compatible Linux APT desktop, choose the `.deb` matching `dpkg --print-architecture` (`amd64`
-or `arm64`) from the [Linux release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-linux-v0.1.0-20).
+or `arm64`) from the [Linux release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-linux-v0.1.0-21).
 Download `SHA256SUMS` and `linux-release.sigstore.json` alongside it. With GitHub CLI
 installed, verify the downloaded package before installing:
 
@@ -289,13 +288,13 @@ installed, verify the downloaded package before installing:
 (
   set -e
   architecture=$(dpkg --print-architecture)
-  package="foxlight-sovereign_0.1.0-20_${architecture}.deb"
+  package="foxlight-sovereign_0.1.0-21_${architecture}.deb"
   sha256sum --ignore-missing --check SHA256SUMS
   gh attestation verify "$package" \
     --repo Foxlight-Foundation/foxlight-model-preservation \
     --bundle linux-release.sigstore.json \
     --signer-workflow Foxlight-Foundation/foxlight-model-preservation/.github/workflows/linux-release.yml \
-    --source-ref refs/tags/sovereign-linux-v0.1.0-20 --deny-self-hosted-runners
+    --source-ref refs/tags/sovereign-linux-v0.1.0-21 --deny-self-hosted-runners
   sudo apt install "./$package"
   sovereign
 )
@@ -310,12 +309,18 @@ Skulk, capability SDK, model runtime, GPU or hosted account. Sharing is opt-in.
 To remove the software, use `sudo apt remove foxlight-sovereign`. The Library,
 models, provenance and saved recovery files remain under your control.
 
-The current recipe is **0.1.0 revision 20**, paired with the authenticated public
-core 0.40.0 / Library 0.36.0 cohort, adding system tray support, optional
+The current recipe is **0.1.0 revision 21**, paired with the authenticated public
+core 0.41.0 / Library 0.37.0 cohort, adding universal paste-anything intake,
+zero-copy local runtime discovery and adoption, explicit **Use this model**
+runtime handoffs (Skulk first), deterministic IPFS CAR v1 export, opt-in
+**Also mirror to Hugging Face** with provenance cards, decentralized signed
+collections with budget planning, portable offline USB drive kits with
+`verify_offline.py`, and tracked background Activity export jobs. Its packages,
+signed apt indexes and guided setup are published.
+Revision 20 (core 0.40.0 / Library 0.36.0) added system tray support, optional
 **Start Sovereign when I sign in**, explicit **Settings → Updates** checking,
 native GTK folder pickers, active-download quit protection, and backend/UI
-stability polish. Its packages, signed apt indexes and guided setup are
-published.
+stability polish.
 Revision 19 (core 0.39.0 / Library 0.35.0) turned **Also share on Pirate Face** on
 by default inside desktop sharing consent (supporting complete and
 partial-repository sharing in the unified BitTorrent session), streamlined
@@ -470,7 +475,7 @@ ambient Python. A final package purge must retain exact user file hashes and
 leave the system-wide user-namespace restriction unchanged.
 
 The public `apt-install.yml` workflow additionally qualifies the full native GUI
-recovery journey against the published `foxlight-sovereign=0.1.0-20` package on
+recovery journey against the published `foxlight-sovereign=0.1.0-21` package on
 both native architectures. `scripts/qualify_linux_recovery.py` uses AT-SPI and
 GTK's actual Open/Save dialogs to import the public two-member PMF vector,
 require explicit acceptance of independently pinned capture keys, restart after
