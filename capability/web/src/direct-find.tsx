@@ -81,7 +81,7 @@ const KIND_LABELS:Record<ResolvedInput['kind'],string>={
 export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainError,onEnableHub,onEnablePirate,onSwarm,onPlan,onAdoptPath,onOpenLibrary}:{query:string;hubEnabled:boolean;pirateEnabled:boolean;swarm:boolean;busy:boolean;explainError:(code:string)=>string;onEnableHub:()=>Promise<boolean>;onEnablePirate:()=>Promise<boolean>;onSwarm:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onAdoptPath?:(path:string)=>void;onOpenLibrary?:()=>void}) {
   const trimmed=query.trim();
   const quickRepo=parseDirectRepository(trimmed);
-  const [resolved,setResolved]=useState<ResolvedInput|null>(null);
+  const [resolved,setResolved]=useState<{query:string;value:ResolvedInput}|null>(null);
   const [mode,setMode]=useState<null|'hub'|'pirate'>(null);
   const seq=useRef(0);
 
@@ -91,13 +91,14 @@ export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainErr
     const id=++seq.current;
     const timer=setTimeout(()=>{
       void api<ResolvedInput>('desktop-resolve-input',{query:trimmed})
-        .then(value=>{if(seq.current===id)setResolved(value);})
+        .then(value=>{if(seq.current===id)setResolved({query:trimmed,value});})
         .catch(()=>{if(seq.current===id)setResolved(null);});
     },quickRepo?60:180);
     return()=>{clearTimeout(timer);seq.current++;};
   },[trimmed,quickRepo]);
 
-  const effective:ResolvedInput|null=resolved??(quickRepo?{
+  const matchedResolved=resolved?.query===trimmed?resolved.value:null;
+  const effective:ResolvedInput|null=matchedResolved??(quickRepo?{
     kind:'huggingface',
     normalized:quickRepo,
     display_name:quickRepo.split('/',2)[1]??quickRepo,
