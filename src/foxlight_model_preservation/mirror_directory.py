@@ -860,6 +860,32 @@ class MirrorDirectory:
         )
         return rows[:limit]
 
+    def held_counts(
+        self,
+        manifests: Iterable[str],
+        *,
+        policy: TransferPolicy = DEFAULT_POLICY,
+        now: int | None = None,
+    ) -> dict[str, int]:
+        """Count distinct live mirrors plus listing computers for exact manifests."""
+        wanted = {m.lower() for m in manifests}
+        if not wanted:
+            return {}
+        instant = int(time.time()) if now is None else now
+        mirrors: dict[str, set[str]] = {m: set() for m in wanted}
+        computers: dict[str, int] = {m: 0 for m in wanted}
+        for addresses, _score, held in self._live_holdings(policy, instant):
+            for entry in held.entries:
+                key = entry.manifest.lower()
+                if key in mirrors:
+                    mirrors[key].update(addresses)
+        for _card, held, _folder in self._read_listings(instant):
+            for entry in held.entries:
+                key = entry.manifest.lower()
+                if key in computers:
+                    computers[key] += 1
+        return {m: len(mirrors[m]) + computers[m] for m in wanted}
+
     def holders(
         self,
         manifest: str,

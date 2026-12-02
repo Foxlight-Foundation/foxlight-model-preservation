@@ -195,6 +195,7 @@ def test_portable_drive_export_offline_verifier_and_tamper_detection(
         )
         assert exported["model_count"] == 1
         assert exported["total_files"] == 2
+        assert "verify_offline.py" in str(exported["verifier_command"])
         assert (usb_dir / "SHA256SUMS").is_file()
         assert (usb_dir / "README.txt").is_file()
         assert "Skulk" in (usb_dir / "README.txt").read_text()
@@ -239,3 +240,14 @@ def test_portable_drive_export_offline_verifier_and_tamper_detection(
             )
     finally:
         owner.close()
+
+
+def test_mirror_directory_held_counts_does_not_truncate_requested_manifests(
+    tmp_path: Path,
+) -> None:
+    from foxlight_model_preservation.mirror_directory import MirrorDirectory
+
+    directory = MirrorDirectory(tmp_path / "dir")
+    counts = directory.held_counts(["a" * 64, "b" * 64])
+    assert counts == {"a" * 64: 0, "b" * 64: 0}
+    assert directory.held_counts([]) == {}

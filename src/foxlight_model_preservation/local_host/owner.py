@@ -1432,18 +1432,9 @@ class LocalOwner:
                 _digest, collection = verify_collection(
                     body["envelope_json"].encode("utf-8"), trust
                 )
-                held_rows = self.community.directory.held_models(
-                    "", policy=self._held_policy, limit=500
-                )
-            copies_seen: dict[str, int] = {}
-            for row in held_rows:
-                m_id = row.get("manifest")
-                if not isinstance(m_id, str):
-                    continue
-                m_c = row.get("mirror_count")
-                c_c = row.get("computers")
-                copies_seen[m_id] = (m_c if isinstance(m_c, int) else 0) + (
-                    c_c if isinstance(c_c, int) else 0
+                copies_seen = self.community.directory.held_counts(
+                    [entry.manifest_id for entry in collection.entries],
+                    policy=self._held_policy,
                 )
             return plan_collection_budget(
                 collection,

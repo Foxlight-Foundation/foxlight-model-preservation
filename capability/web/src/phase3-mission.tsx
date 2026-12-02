@@ -1,12 +1,15 @@
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {api,bytes,errorText} from './client';
 import {Callout,CopyButton,Icon,Mono,Pill,Row,Sheet,Step} from './ui';
 
 interface CopySummary {copy_id:string;manifest_id:string;name:string;size_bytes:number}
+interface CopyPage {results:CopySummary[];next_offset:number|null}
 
-interface PortableExportResult {destination:string;label:string;model_count:number;total_files:number;total_bytes:number;manifest_path:string;verifier_script:string}
+interface PortableExportResult {destination:string;label:string;model_count:number;total_files:number;total_bytes:number;manifest_path:string;verifier_script:string;verifier_command?:string}
 interface CollectionCandidate {manifest_id:string;name:string;total_bytes:number;format:string;licence:string|null;tags:string[];rationale:string;copies_seen:number}
 interface CollectionPlanResult {collection_id:string;title:string;curator:string;strategy:string;budget_bytes:number;planned_bytes:number;remaining_budget_bytes:number;selected:CollectionCandidate[];already_saved:{manifest_id:string;name:string;total_bytes:number}[];skipped:{manifest_id:string;name:string;total_bytes:number;reason:string}[];trust_note:string}
+
+const quoteShellPath=(value:string)=>`"${value.replace(/\\/g,'\\\\').replace(/"/g,'\\"')}"`;
 
 const missionError=(code:string,explainError?:(code:string)=>string)=>({
   portable_destination_exists:'That destination folder already exists. Choose a new folder name or leave it blank.',
@@ -20,13 +23,46 @@ const missionError=(code:string,explainError?:(code:string)=>string)=>({
 
 /** Save one or more verified Library copies into a self-contained offline USB / external drive kit. */
 export function PortableDriveSheet({copies,busy,explainError,onClose}:{copies:CopySummary[];busy:boolean;explainError?:(code:string)=>string;onClose:()=>void}) {
+  const [allCopies,setAllCopies]=useState<CopySummary[]>(copies);
+  const [loadingCopies,setLoadingCopies]=useState(false);
   const [selected,setSelected]=useState<Set<string>>(()=>new Set(copies.map(c=>c.copy_id)));
+  const selectionTouched=useRef(false);
   const [label,setLabel]=useState('Sovereign Portable Offline Library');
   const [destination,setDestination]=useState('');
   const [working,setWorking]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<PortableExportResult|null>(null);
 
-  const toggle=(id:string)=>setSelected(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;});
-  const totalBytes=copies.filter(c=>selected.has(c.copy_id)).reduce((sum,c)=>sum+c.size_bytes,0);
+  useEffect(()=>{
+    let live=true;
+    async function loadAll(){
+      setLoadingCopies(true);
+      try{
+        const collected:CopySummary[]=[];
+        const seen=new Set<string>();
+        let offset:number|null=0;
+        for(let page=0;page<50&&offset!==null;page++){
+          const batch:CopyPage=await api<CopyPage>('desktop-copy-search',{query:'',purpose:'',offset});
+          for(const item of batch.results){
+            if(!seen.has(item.copy_id)){seen.add(item.copy_id);collected.push(item);}
+          }
+          offset=batch.next_offset;
+        }
+        if(!live||collected.length===0)return;
+        setAllCopies(collected);
+        if(!selectionTouched.current){
+          setSelected(new Set(collected.map(item=>item.copy_id)));
+        }
+      }catch{
+        /* Keep initial dashboard preview copies if pagination is unavailable. */
+      }finally{
+        if(live)setLoadingCopies(false);
+      }
+    }
+    void loadAll();
+    return()=>{live=false;};
+  },[]);
+
+  const toggle=(id:string)=>{selectionTouched.current=true;setSelected(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;});};
+  const totalBytes=allCopies.filter(c=>selected.has(c.copy_id)).reduce((sum,c)=>sum+c.size_bytes,0);
 
   async function runExport(){
     if(selected.size===0)return;
@@ -47,7 +83,8 @@ export function PortableDriveSheet({copies,busy,explainError,onClose}:{copies:Co
     {!result?<>
       <Step n={1} title="Select verified models to carry offline">
         <p>Sovereign verifies every byte and writes a self-contained portable folder with <code>SHA256SUMS</code>, plain-English instructions (Skulk, Ollama, llama.cpp, LM Studio, MLX), and a zero-dependency <code>verify_offline.py</code> script that checks every file offline without requiring Sovereign to be installed.</p>
-        <ul className="sk-list">{copies.map(copy=><li className="sk-list-row" key={copy.copy_id}><label className="sk-check"><input type="checkbox" checked={selected.has(copy.copy_id)} disabled={working||busy} onChange={()=>toggle(copy.copy_id)}/> <span><strong>{copy.name}</strong></span></label><span className="sk-meta">{bytes(copy.size_bytes)}</span></li>)}</ul>
+        {loadingCopies&&<p className="sk-meta">Loading full Library list…</p>}
+        <ul className="sk-list">{allCopies.map(copy=><li className="sk-list-row" key={copy.copy_id}><label className="sk-check"><input type="checkbox" checked={selected.has(copy.copy_id)} disabled={working||busy} onChange={()=>toggle(copy.copy_id)}/> <span><strong>{copy.name}</strong></span></label><span className="sk-meta">{bytes(copy.size_bytes)}</span></li>)}</ul>
       </Step>
       <Step n={2} title="Drive folder & label">
         <label className="sk-field">Kit label<input className="sk-input" value={label} maxLength={120} onChange={event=>setLabel(event.target.value)}/></label>
@@ -58,7 +95,7 @@ export function PortableDriveSheet({copies,busy,explainError,onClose}:{copies:Co
       <Callout tone="ok">Exported and verified {result.model_count} {result.model_count===1?'model':'models'} ({result.total_files} files, {bytes(result.total_bytes)}).</Callout>
       <Row k="Portable folder"><span className="sk-wrap">{result.destination}</span></Row>
       <div className="sk-actions"><CopyButton value={result.destination} label="portable folder path"/></div>
-      <Mono value={`python3 "${result.verifier_script.replace(/"/g,'\\"')}"`} label="offline verification command"/>
+      <Mono value={result.verifier_command??`python3 ${quoteShellPath(result.verifier_script)}`} label="offline verification command"/>
     </>}
   </Sheet>;
 }

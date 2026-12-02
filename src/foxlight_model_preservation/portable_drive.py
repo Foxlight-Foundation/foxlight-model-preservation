@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shlex
 import shutil
 import stat
 import uuid
@@ -352,6 +353,9 @@ def export_portable_drive(
         "total_bytes": total_bytes,
         "manifest_path": str(destination / "PORTABLE_MANIFEST.json"),
         "verifier_script": str(destination / "verify_offline.py"),
+        "verifier_command": (
+            f"python3 {shlex.quote(str(destination / 'verify_offline.py'))}"
+        ),
     }
 
 
