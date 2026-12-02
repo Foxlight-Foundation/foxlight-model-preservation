@@ -460,6 +460,7 @@ def copy_verified_object(
     verify_reused_source: bool = False,
     link: bool = False,
     move: bool = False,
+    clone: bool = False,
 ) -> None:
     """Copy a checked object; optionally verify each input even when deduplicated.
 
@@ -479,6 +480,11 @@ def copy_verified_object(
     is written or hashed here, and the caller must hash every object before it
     publishes anything that names them. Across filesystems it falls back to an
     ordinary checked copy. Never move a user's own source files.
+
+    ``clone`` attempts an isolated copy-on-write clone (APFS ``fclonefileat``
+    on macOS, ``FICLONE`` on Linux Btrfs/XFS) into pending work before falling
+    back to an ordinary copy. The clone gets a distinct inode and is still
+    hashed before and after publication.
     """
     control.phase("checking")
     try:
@@ -500,13 +506,21 @@ def copy_verified_object(
     # temporary replacement while any old object remains in place.
     pending = ".pending/" + uuid.uuid4().hex
     try:
-        # The link is created inside the cleanup-protected region, so a
+        # The link/clone is created inside the cleanup-protected region, so a
         # cancellation at any later checkpoint never leaves it behind.
         moved = move and _move_object(source, source_path, target, pending, file)
         linked = (
             not moved and link and _link_object(source, source_path, target, pending)
         )
-        placed = moved or linked
+        cloned = (
+            not moved
+            and not linked
+            and clone
+            and _clone_object(source, source_path, target, pending)
+        )
+        placed = moved or linked or cloned
+        if cloned and safefs.free_bytes(target) < 16 * CHUNK_SIZE:
+            raise PreservationError("destination has insufficient free space")
         if not placed and safefs.free_bytes(target) < file.size + 16 * CHUNK_SIZE:
             raise PreservationError("destination has insufficient free space")
         control.phase("copying")
@@ -516,6 +530,8 @@ def copy_verified_object(
                 open_file(target, pending, write=True) as output,
             ):
                 copy_exact(origin, output, file.size, control=control)
+        elif cloned:
+            control.advance(copied=file.size)
         control.phase("checking")
         if not moved:
             observed = file_identity(target, pending, control=control)
@@ -584,6 +600,19 @@ def _link_object(source: int, source_path: str, target: int, pending: str) -> bo
         return False
 
 
+def _clone_object(source: int, source_path: str, target: int, pending: str) -> bool:
+    """Create an isolated CoW clone into pending work, or report False."""
+    try:
+        with open_file(source, source_path) as origin:
+            with parent_directory(target, pending, create=True) as (parent, name):
+                if safefs.clone_file_at(origin.fileno(), parent, name):
+                    os.fsync(parent)
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def pack(
     recipe: Recipe,
     sources: dict[str, Path],
@@ -593,6 +622,7 @@ def pack(
     control: OperationControl | None = None,
     expected_manifest_id: str | None = None,
     consume: bool = False,
+    clone: bool = False,
 ) -> str:
     """Capture selected complete members and publish the signed manifest last.
 
@@ -601,6 +631,9 @@ def pack(
     which the manifest takes after checking the file's size, and the files are
     moved into the store instead of copied. Every stored object is still
     hashed before the manifest is published.
+
+    ``clone`` attempts isolated copy-on-write cloning (distinct inode, zero
+    extra disk blocks on APFS/Btrfs/XFS) before falling back to a regular copy.
     """
     with (control or OperationControl()).operation("pack") as active:
         manifest = _capture_manifest(recipe, sources, active, declared=consume)
@@ -621,7 +654,13 @@ def pack(
                 with directory(sources[member.member_id]) as source:
                     for file in member.files:
                         copy_verified_object(
-                            source, file.path, target, file, active, move=consume
+                            source,
+                            file.path,
+                            target,
+                            file,
+                            active,
+                            move=consume,
+                            clone=clone,
                         )
             active.phase("checking")
             for file in unique_objects(manifest):

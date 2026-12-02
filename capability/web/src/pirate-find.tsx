@@ -1,12 +1,12 @@
 import {useEffect,useRef,useState} from 'react';
 import {api,bytes} from './client';
-import {HubFiles} from './hub-find';
+import {DedupPreview,HubFiles} from './hub-find';
 import {Callout,Details,Help,Icon,Mono,Monogram,initials} from './ui';
 import {Select} from './select';
 
 export interface PirateResult {repository:string;name:string;owner:string;size_bytes:number;seeds:number;infohash:string;revision:string|null}
 interface PirateFile {path:string;size_bytes:number;weight:boolean}
-interface PirateReview {listed:boolean;repository:string;revision?:string|null;on_hub?:boolean;seeders?:number;infohash?:string;files?:PirateFile[];variants?:string[];default_files?:string[]}
+interface PirateReview {listed:boolean;repository:string;revision?:string|null;on_hub?:boolean;seeders?:number;infohash?:string;files?:PirateFile[];variants?:string[];default_files?:string[];dedup?:DedupPreview}
 
 const fileName=(path:string)=>path.split('/').at(-1)??path;
 
@@ -43,16 +43,21 @@ export function PirateFiles({result,swarm,busy,explainError,onSwarm,onClose,onPl
   if(review.on_hub)return <HubFiles repository={result.repository} revision={review.revision??result.revision} busy={busy} pirateFace explainError={explainError} onClose={onClose} onPlan={onPlan}/>;
   const files=review.files??[];
   const total=files.filter(file=>selected.has(file.path)).reduce((sum,file)=>sum+file.size_bytes,0);
+  const reusedSet=new Set(review.dedup?.reused_paths??[]);
+  const reusedFiles=files.filter(file=>selected.has(file.path)&&reusedSet.has(file.path));
+  const reusedBytes=reusedFiles.reduce((sum,file)=>sum+file.size_bytes,0);
+  const toDownload=Math.max(0,total-reusedBytes);
   const toggle=(path:string)=>setSelected(current=>{const next=new Set(current);if(next.has(path))next.delete(path);else next.add(path);return next;});
   const planBody=()=>({kind:'receive',origin:'pirateface',repository:result.repository,files:[...selected].sort()});
   const controlsBusy=busy||loading;
   return <div className="sk-hub-files">
     <Callout tone="warn">Rescued: Hugging Face no longer has this model. It can be kept from the Pirate Face swarm, where peers still share it. Nothing independent can confirm where it came from, so you’ll be asked to acknowledge that before keeping it.</Callout>
     <p className="sk-meta">{review.seeders??0} {review.seeders===1?'computer':'computers'} sharing · version <span className="sk-num">{(review.revision??'').slice(0,10)}</span>{loading&&' · loading version…'}</p>
+    {reusedFiles.length>0&&<p className="sk-hint">Already on this device: <strong>{reusedFiles.length} of {selected.size}</strong> selected files ({bytes(reusedBytes)}) match your Library and will be reused locally.</p>}
     {(review.variants?.length??0)>1&&<div className="sk-field"><span>Version</span><Select label="Version" value={activeVariant??review.variants?.find(name=>review.default_files?.includes(name))??''} disabled={controlsBusy} onChange={name=>setVariant({repo:result.repository,name})} options={(review.variants??[]).map(name=>({value:name,label:fileName(name).replace(/\.gguf$/i,'')}))}/></div>}
-    <Details summary={`Files · ${selected.size} of ${files.length} selected`}><ul className="sk-list">{files.map(file=><li className="sk-list-row" key={file.path}><label className="sk-check"><input type="checkbox" checked={selected.has(file.path)} disabled={controlsBusy} onChange={()=>toggle(file.path)}/> <span className="sk-wrap">{file.path}</span></label><span className="sk-meta">{bytes(file.size_bytes)}</span></li>)}</ul><p className="sk-hint">Only files Pirate Face recorded a Hugging Face fingerprint for are listed, so each one can be checked.</p></Details>
-    {swarm?<div className="sk-actions"><button className="sk-btn sk-solid" disabled={controlsBusy||selected.size===0} onClick={()=>void onPlan(planBody())}>Keep a copy · {bytes(total)}</button><button className="sk-btn sk-quiet" onClick={onClose}>Cancel</button></div>
-      :<div className="sk-card"><h4>Turn on swarm downloads?</h4><p>Downloading from a public swarm shows this computer’s address to the other peers in it. Sovereign only downloads: it doesn’t share these files with the swarm, and nothing keeps running after the save. You choose this once.</p><div className="sk-actions"><button className="sk-btn sk-solid" disabled={controlsBusy||selected.size===0} onClick={()=>void onSwarm().then(ok=>{if(ok)return onPlan(planBody());})}>Turn on swarm downloads &amp; review · {bytes(total)}</button><button className="sk-btn sk-quiet" onClick={onClose}>Cancel</button></div></div>}
+    <Details summary={`Files · ${selected.size} of ${files.length} selected`}><ul className="sk-list">{files.map(file=><li className="sk-list-row" key={file.path}><label className="sk-check"><input type="checkbox" checked={selected.has(file.path)} disabled={controlsBusy} onChange={()=>toggle(file.path)}/> <span className="sk-wrap">{file.path}</span></label><span className="sk-meta">{reusedSet.has(file.path)?'On disk · ':''}{bytes(file.size_bytes)}</span></li>)}</ul><p className="sk-hint">Only files Pirate Face recorded a Hugging Face fingerprint for are listed, so each one can be checked.</p></Details>
+    {swarm?<div className="sk-actions"><button className="sk-btn sk-solid" disabled={controlsBusy||selected.size===0} onClick={()=>void onPlan(planBody())}>Keep a copy · {reusedBytes>0?`${bytes(toDownload)} to download`:bytes(total)}</button><button className="sk-btn sk-quiet" onClick={onClose}>Cancel</button></div>
+      :<div className="sk-card"><h4>Turn on swarm downloads?</h4><p>Downloading from a public swarm shows this computer’s address to the other peers in it. Sovereign only downloads: it doesn’t share these files with the swarm, and nothing keeps running after the save. You choose this once.</p><div className="sk-actions"><button className="sk-btn sk-solid" disabled={controlsBusy||selected.size===0} onClick={()=>void onSwarm().then(ok=>{if(ok)return onPlan(planBody());})}>Turn on swarm downloads &amp; review · {reusedBytes>0?`${bytes(toDownload)} to download`:bytes(total)}</button><button className="sk-btn sk-quiet" onClick={onClose}>Cancel</button></div></div>}
     <Details summary="Verification details"><p>Files come from Pirate Face peers and are each checked against the SHA-256 Pirate Face recorded from Hugging Face before they’re kept. The copy records that its origin couldn’t be confirmed.</p>{review.infohash&&<Mono value={review.infohash} label="torrent"/>}{review.revision&&<Mono value={review.revision} label="exact version"/>}</Details>
   </div>;
 }
