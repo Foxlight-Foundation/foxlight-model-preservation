@@ -12,16 +12,16 @@ on:
         default: rehearse
         required: true
       confirmation:
-        description: Type "verify Sovereign for Windows 0.1.0 build 3"
+        description: Type "verify Sovereign for Windows 0.1.0 build 4"
         type: string
         required: true
 permissions: {}
 concurrency:
-  group: sovereign-windows-v0.1.0-build3
+  group: sovereign-windows-v0.1.0-build4
   cancel-in-progress: false
 env:
-  NATIVE_TAG: sovereign-windows-v0.1.0-build3
-  VERIFIER_TAG: sovereign-windows-publisher-v0.1.0-build3
+  NATIVE_TAG: sovereign-windows-v0.1.0-build4
+  VERIFIER_TAG: sovereign-windows-publisher-v0.1.0-build4
   PREDICATE_TYPE: https://foxlight.ai/attestations/windows-verification/v1
 jobs:
   intake:
@@ -46,10 +46,10 @@ jobs:
         run: |
           test "$GITHUB_REPOSITORY" = Foxlight-Foundation/foxlight-model-preservation
           test "$GITHUB_REF" = "refs/tags/$VERIFIER_TAG"
-          test "$CONFIRMATION" = 'verify Sovereign for Windows 0.1.0 build 3'
+          test "$CONFIRMATION" = 'verify Sovereign for Windows 0.1.0 build 4'
           test "$MODE" = rehearse -o "$MODE" = publish
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          test "$(git rev-parse "refs/tags/$NATIVE_TAG^{commit}")" = 3bea3af7860966402c29fb35065cbef002d41698
+          test "$(git rev-parse "refs/tags/$NATIVE_TAG^{commit}")" = 7cf8cb60db244f4f315a1705e23f91838680cd2a
           git merge-base --is-ancestor "refs/tags/$NATIVE_TAG" "$GITHUB_SHA"
       - name: Download the fixed draft without replacing assets
         id: intake
@@ -63,14 +63,14 @@ jobs:
           python - <<'PY'
           import json, os
           release = json.load(open('draft.json'))
-          manifest = json.load(open('desktop/windows/releases/0.1.0-build3.json'))
+          manifest = json.load(open('desktop/windows/releases/0.1.0-build4.json'))
           assert release['isDraft'] is True and release['tagName'] == manifest['tag']
           assert {a['name'] for a in release['assets']} == set(manifest['artifacts'])
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f"release-id={release['databaseId']}\n")
           PY
           gh release download "$NATIVE_TAG" --repo "$GITHUB_REPOSITORY" --dir incoming \
-            --pattern 'Sovereign-0.1.0-build3-windows-x64.msi'
+            --pattern 'Sovereign-0.1.0-build4-windows-x64.msi'
           python3 scripts/verify_windows_release.py --directory incoming --hash-only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

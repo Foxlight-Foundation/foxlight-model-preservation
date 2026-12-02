@@ -79,18 +79,18 @@ executes the incoming app. The Mac verification job has contents read only.
 
 [`windows-release.yml`](.github/workflows/windows-release.yml) accepts only the
 signed MSI named and SHA-256 pinned in
-[`0.1.0-build3.json`](desktop/windows/releases/0.1.0-build3.json). That record
+[`0.1.0-build4.json`](desktop/windows/releases/0.1.0-build4.json). That record
 binds the recipe revision, the public inputs, the validated Azure Artifact
-Signing publisher and the [signing record](desktop/windows/releases/0.1.0-build3-signing-record.json)
+Signing publisher and the [signing record](desktop/windows/releases/0.1.0-build4-signing-record.json)
 from skulk-desktop's approved `sovereign-signed-windows` run. No signing
 credential enters this workflow. Changing the MSI requires a new reviewed record
 and a distinct release identity. See [Windows distribution](docs/windows-distribution.md).
 
 After this lane is reviewed and merged:
 
-1. Create the native tag `sovereign-windows-v0.1.0-build3` at the recipe
-   `3bea3af7860966402c29fb35065cbef002d41698`, and
-   `sovereign-windows-publisher-v0.1.0-build3` at the reviewed publisher commit
+1. Create the native tag `sovereign-windows-v0.1.0-build4` at the recipe
+   `7cf8cb60db244f4f315a1705e23f91838680cd2a`, and
+   `sovereign-windows-publisher-v0.1.0-build4` at the reviewed publisher commit
    on `main`. Never replace either tag; a repaired publisher gets a new
    publisher tag.
 2. Create a **draft** pre-release at the native tag with release notes stating
@@ -100,7 +100,7 @@ After this lane is reviewed and merged:
    Upload **only** the MSI whose hash matches the record, downloaded from the
    signing run's artifact and checked against it.
 3. Dispatch `windows-release.yml` **at the publisher tag**, `mode=rehearse`,
-   confirmation `verify Sovereign for Windows 0.1.0 build 3`. Intake checks the
+   confirmation `verify Sovereign for Windows 0.1.0 build 4`. Intake checks the
    closed one-file inventory. A fresh hosted Windows runner checks the MSI's
    signature and publisher, every program file inside it against the signing
    record, the build receipt, then installs it per user, runs the bundled
