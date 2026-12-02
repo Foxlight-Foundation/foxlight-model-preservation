@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Pin Sovereign Mac build 26, Linux revision 21 and Windows build 4 to the
+  authenticated Library 0.37.0 installation archive (sha256 `5057ff42…`,
+  source `d10a64f2`; its desktop lock carries core 0.41.0 and libtorrent
+  2.0.14). Native signing, notarization, apt publication and qualification
+  remain separate gates.
+
 ## 0.41.0
 
 - Portable drive, IPFS CAR and Hugging Face mirror exports run as durable,

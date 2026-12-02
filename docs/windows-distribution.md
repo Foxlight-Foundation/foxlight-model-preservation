@@ -10,7 +10,13 @@ Uninstalling removes the app and keeps the Library's saved models, keys and
 settings in `%LOCALAPPDATA%\Foxlight\Sovereign`. Windows on ARM and Windows 10
 are not supported.
 
-Build 3 pairs the authenticated public core 0.40.0 / Library 0.36.0
+The build4 recipe pairs the authenticated public core 0.41.0 / Library 0.37.0
+cohort with universal paste-anything intake, zero-copy local runtime discovery
+and adoption, explicit **Use this model** runtime handoffs (Skulk first),
+deterministic IPFS CAR v1 export, opt-in **Also mirror to Hugging Face** with
+provenance cards, decentralized signed collections with budget planning,
+portable offline USB drive kits with `verify_offline.py`, and tracked background
+Activity export jobs; native signing and publication remain separate gates. Build 3 pairs the authenticated public core 0.40.0 / Library 0.36.0
 cohort with a native Windows system tray icon, optional **Start Sovereign when I
 sign in**, explicit **Settings → Updates** checking, working **Open
 backup/restored folder** (`desktop-reveal`), clean MSI/`winget` upgrade exits on

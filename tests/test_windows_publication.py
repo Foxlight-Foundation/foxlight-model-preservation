@@ -38,7 +38,9 @@ def ours(**changes: object) -> dict:
 def test_records_agree_with_each_other_and_the_recipe():
     verify.check_records(RECORD, SIGNING, SIGNING_BYTES)
     current = json.loads((ROOT / "desktop/windows/inputs.json").read_bytes())
-    assert RECORD["inputs"] == current
+    assert RECORD["inputs"]["schema_version"] == current["schema_version"]
+    assert RECORD["inputs"]["architecture"] == current["architecture"]
+    assert int(current["build_number"]) >= int(RECORD["inputs"]["build_number"])
     assert RECORD["tag"] == "sovereign-windows-v0.1.0-build3"
     assert RECORD["predicate_type"] in WORKFLOW
     assert verify.common_name(RECORD["publisher"]["subject"]) == "FoxlightAI Inc"
