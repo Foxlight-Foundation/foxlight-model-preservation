@@ -1,8 +1,8 @@
 # Independent Sovereign Library
 
 For the everyday install/find/preserve/share/recover journey, start with
-[Getting started](getting-started.md). This page describes core 0.40.0 /
-Library 0.36.0, which Mac build 25, Windows build 3 and Linux revision 20 carry. It includes guided
+[Getting started](getting-started.md). This page describes core 0.41.0 /
+Library 0.37.0, which Mac build 26, Windows build 4 and Linux revision 21 carry. It includes guided
 entry choices, separate kit/public-mirror sharing, copyable recipient
 verification instructions, backup folders and **Help keep models available**
 with cloud storage, a public address, DHT/Nostr choices and receiving through
@@ -239,8 +239,8 @@ them pauses serving only while that pool itself is copied and checked.
 
 ## Backup folders and public sharing
 
-These controls ship in core 0.40.0 / Library 0.36.0, Mac build 25, Windows
-build 3 and Linux revision 20. **Help keep models available** first appeared in Library 0.23;
+These controls ship in core 0.41.0 / Library 0.37.0, Mac build 26, Windows
+build 4 and Linux revision 21. **Help keep models available** first appeared in Library 0.23;
 cloud storage, the public address, the DHT/Nostr choices and the bundled DHT
 binding arrived in Library 0.24. Earlier native apps and Python archives do not
 acquire them automatically.

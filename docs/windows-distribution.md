@@ -10,27 +10,22 @@ Uninstalling removes the app and keeps the Library's saved models, keys and
 settings in `%LOCALAPPDATA%\Foxlight\Sovereign`. Windows on ARM and Windows 10
 are not supported.
 
-The build4 recipe pairs the authenticated public core 0.41.0 / Library 0.37.0
+Build 4 pairs the authenticated public core 0.41.0 / Library 0.37.0
 cohort with universal paste-anything intake, zero-copy local runtime discovery
 and adoption, explicit **Use this model** runtime handoffs (Skulk first),
 deterministic IPFS CAR v1 export, opt-in **Also mirror to Hugging Face** with
 provenance cards, decentralized signed collections with budget planning,
 portable offline USB drive kits with `verify_offline.py`, and tracked background
-Activity export jobs; native signing and publication remain separate gates. Build 3 pairs the authenticated public core 0.40.0 / Library 0.36.0
-cohort with a native Windows system tray icon, optional **Start Sovereign when I
-sign in**, explicit **Settings → Updates** checking, working **Open
-backup/restored folder** (`desktop-reveal`), clean MSI/`winget` upgrade exits on
-`WM_ENDSESSION`, native **Add from folder** picking, and backend/UI stability
-polish, the same Library as Mac build 25 and Linux revision 20. The
-[build3 publication record](../desktop/windows/releases/0.1.0-build3.json)
+Activity export jobs, the same Library as Mac build 26 and Linux revision 21.
+The [build4 publication record](../desktop/windows/releases/0.1.0-build4.json)
 binds the signed MSI to the exact recipe revision, the public inputs and the
-[signing record](../desktop/windows/releases/0.1.0-build3-signing-record.json),
+[signing record](../desktop/windows/releases/0.1.0-build4-signing-record.json),
 which lists every program file in the app with its digest and signer.
-Build 3 is published as the
-[`sovereign-windows-v0.1.0-build3` pre-release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v0.1.0-build3),
-verified and attested by the workflow below. Build 2 (core 0.39.0 / Library
-0.35.0), build 1 (core 0.38.1 / Library 0.34.1) and their tags remain unchanged
-for historical verification.
+Build 4 is published as the
+[`sovereign-windows-v0.1.0-build4` pre-release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v0.1.0-build4),
+verified and attested by the workflow below. Build 3 (core 0.40.0 / Library
+0.36.0), build 2 (core 0.39.0 / Library 0.35.0), build 1 (core 0.38.1 / Library
+0.34.1) and their tags remain unchanged for historical verification.
 
 ## How it is built and signed
 
@@ -69,7 +64,7 @@ pre-release. Download the MSI and the neighboring `SHA256SUMS`,
 In PowerShell, check the MSI's checksum and Windows' own view of its signature:
 
 ```powershell
-$File = 'Sovereign-0.1.0-build3-windows-x64.msi'
+$File = 'Sovereign-0.1.0-build4-windows-x64.msi'
 (Get-FileHash $File -Algorithm SHA256).Hash.ToLower()  # compare SHA256SUMS
 $Signature = Get-AuthenticodeSignature $File
 $Signature.Status                       # Valid
@@ -80,8 +75,8 @@ $Signature.SignerCertificate.Subject    # CN=FoxlightAI Inc, O=FoxlightAI Inc, .
 Then authenticate it with GitHub CLI:
 
 ```sh
-PUBLISHER_TAG=sovereign-windows-publisher-v0.1.0-build3
-FILE=Sovereign-0.1.0-build3-windows-x64.msi
+PUBLISHER_TAG=sovereign-windows-publisher-v0.1.0-build4
+FILE=Sovereign-0.1.0-build4-windows-x64.msi
 gh attestation verify "$FILE" \
   --repo Foxlight-Foundation/foxlight-model-preservation \
   --signer-workflow Foxlight-Foundation/foxlight-model-preservation/.github/workflows/windows-release.yml \

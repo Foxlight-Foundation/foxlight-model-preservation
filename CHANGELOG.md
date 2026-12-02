@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Install docs point at the public 0.41.0 cohort: core 0.41.0, Library 0.37.0,
+  Mac build 26, Windows build 4, Linux revision 21 (guided setup 0.1.19,
+  graphical setup 0.1.21) and `sovereign-mirror:0.41.0`.
+
 - Guided Linux setup 0.1.19 and graphical setup 0.1.21 install revision 21
   (core 0.41.0 / Library 0.37.0), now served by the signed apt channel; package
   pins amd64 `901bef7c…` and arm64 `32d3016b…`, documented bootstrap hash
