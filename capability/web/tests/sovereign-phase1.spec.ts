@@ -176,3 +176,40 @@ test('Library surfaces local impact summary and per-copy scarcity badges',async(
   await expect(page.getByText(/shared this month/)).toBeVisible();
   await expect(page.getByText('Rare · 1 copy seen')).toBeVisible();
 });
+
+test('named Hugging Face branch URL does not forward non-hex revision to hub review',async({page})=>{
+  const seenBodies:Record<string,unknown>[]=[];
+  await page.route('**/api/library*',r=>r.fulfill({json:baseLibrary}));
+  await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:'c'.repeat(64),results:[],total:0,next_offset:null}}));
+  await page.route('**/api/desktop-source-read',r=>r.fulfill({json:{sources:[]}}));
+  await page.route('**/api/desktop-source-search',r=>r.fulfill({json:{results:[],total:0,next_offset:null}}));
+  await page.route('**/api/desktop-held-refresh',r=>r.fulfill({json:{mirrors:0}}));
+  await page.route('**/api/desktop-held-search',r=>r.fulfill({json:{source:'mirrors',results:[]}}));
+  await page.route('**/api/desktop-hub-search',r=>r.fulfill({json:{source:'huggingface',results:[]}}));
+  await page.route('**/api/desktop-resolve-input',r=>r.fulfill({json:{
+    kind:'huggingface',
+    normalized:'https://huggingface.co/acme/tiny/tree/main',
+    display_name:'tiny',
+    repository:'acme/tiny',
+    revision:'main',
+  }}));
+  await page.route('**/api/desktop-hub-review',r=>{
+    seenBodies.push(r.request().postDataJSON() as Record<string,unknown>);
+    return r.fulfill({json:{
+      repository:'acme/tiny',
+      revision:'b'.repeat(40),
+      licence:'apache-2.0',
+      gated:false,
+      task:'text-generation',
+      library:'gguf',
+      variants:[],
+      files:[{path:'model.gguf',size_bytes:1024,weight:true}],
+      default_files:['model.gguf'],
+    }});
+  });
+  await page.goto('/');
+  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('https://huggingface.co/acme/tiny/tree/main');
+  await page.getByRole('button',{name:'Choose files on Hugging Face'}).click();
+  await expect.poll(()=>seenBodies.length).toBe(1);
+  expect(seenBodies[0]).toEqual({repository:'acme/tiny'});
+});

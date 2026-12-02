@@ -109,14 +109,17 @@ export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainErr
   if((effective.kind==='huggingface'||effective.kind==='pirateface')&&effective.repository){
     const repository=effective.repository;
     const [owner,name]=repository.split('/',2);
+    // hub.snapshot only accepts an exact 40-hex commit hash; named branches
+    // like "main" resolve to the repository's current default revision.
+    const pinnedRevision=effective.revision&&/^[0-9a-f]{40}$/i.test(effective.revision)?effective.revision.toLowerCase():null;
     async function openHub(){if(!hubEnabled&&!(await onEnableHub()))return;setMode('hub');}
     async function openPirate(){if(!pirateEnabled&&!(await onEnablePirate()))return;setMode('pirate');}
     return <section className="sk-hub" aria-label="Direct model link">
       <h2 className="sk-section-title">Direct model</h2>
       <div className="sk-cards"><article className="sk-card sk-result" aria-label={`Direct ${repository}`}>
         <div className="sk-model-head"><Monogram text={initials(name)}/><div className="sk-model-title"><h3>{name}</h3><p className="sk-meta">{owner} · {repository}{effective.revision?` · @${effective.revision.slice(0,12)}`:''}</p></div><span className="sk-tag">{KIND_LABELS[effective.kind]}</span></div>
-        {mode==='hub'?<HubFiles repository={repository} revision={effective.revision??null} busy={busy} pirateFace={pirateEnabled} explainError={explainError} onClose={()=>setMode(null)} onPlan={onPlan} onCheckPirate={()=>void openPirate()}/>
-          :mode==='pirate'?<PirateFiles result={{repository,revision:effective.revision??null}} swarm={swarm} busy={busy} explainError={explainError} onSwarm={onSwarm} onClose={()=>setMode(null)} onPlan={onPlan}/>
+        {mode==='hub'?<HubFiles repository={repository} revision={pinnedRevision} busy={busy} pirateFace={pirateEnabled} explainError={explainError} onClose={()=>setMode(null)} onPlan={onPlan} onCheckPirate={()=>void openPirate()}/>
+          :mode==='pirate'?<PirateFiles result={{repository,revision:pinnedRevision}} swarm={swarm} busy={busy} explainError={explainError} onSwarm={onSwarm} onClose={()=>setMode(null)} onPlan={onPlan}/>
           :<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>void openHub()}>Choose files on Hugging Face</button><button className="sk-btn sk-outline" disabled={busy} onClick={()=>void openPirate()}>Check Pirate Face</button></div>}
       </article></div>
     </section>;

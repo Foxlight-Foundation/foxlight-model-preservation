@@ -325,3 +325,65 @@ def test_pack_clone_keeps_isolated_inode_when_source_mutates(tmp_path: Path) -> 
     src_file.write_bytes(b"corrupted" * 10)
     src_file.unlink()
     verify_store(store, identity, trust)
+
+
+def test_adopt_single_gguf_file_and_reuse_local_object_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import time
+
+    from foxlight_model_preservation.cards import ArtifactFile
+    from foxlight_model_preservation.local_host import owner as owner_mod
+    from foxlight_model_preservation.operations import OperationControl
+
+    payload = b"single-gguf-reusable-weights" * 200
+    payload_sha = hashlib.sha256(payload).hexdigest()
+    gguf_file = tmp_path / "tiny-q4.gguf"
+    gguf_file.write_bytes(payload)
+
+    owner = LocalOwner(tmp_path / "home")
+    try:
+        review = owner.control("adopt-review", {"path": str(gguf_file)})
+        assert review["name"] == "tiny-q4"
+        assert review["format"] == "gguf"
+        assert [row["path"] for row in review["files"]] == ["tiny-q4.gguf"]
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "receive",
+                "origin": "local",
+                "path": str(gguf_file),
+                "name": "tiny-q4",
+                "licence": "Apache-2.0",
+                "format": "gguf",
+                "files": ["tiny-q4.gguf"],
+            },
+        )
+        job = finish(owner, submit(owner, plan), seconds=60)
+        assert job["state"] == "succeeded", job
+
+        # Prove _save_file reuses this verified local object with zero network calls.
+        def _forbid_download(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("network download must not run when cached locally")
+
+        monkeypatch.setattr(owner_mod, "download_file", _forbid_download)
+        reused_dest = tmp_path / "reused" / "tiny-q4.gguf"
+        control = OperationControl()
+        source = owner._save_file(
+            "acme/other",
+            "a" * 40,
+            ArtifactFile(
+                path="tiny-q4.gguf",
+                size_bytes=len(payload),
+                object_id=f"sha256:{payload_sha}",
+            ),
+            reused_dest,
+            tmp_path / "staging",
+            control,
+            deadline=time.monotonic() + 30,
+        )
+        assert source == "local"
+        assert reused_dest.read_bytes() == payload
+    finally:
+        owner.close()

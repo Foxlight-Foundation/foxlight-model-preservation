@@ -2552,6 +2552,73 @@ class LocalOwner:
             result["local_files"] = counts["local"]
         return result
 
+    def _reuse_local_object(
+        self,
+        expected_sha256: str,
+        expected_size: int,
+        destination: Path,
+        control: OperationControl,
+    ) -> bool:
+        """Stage and SHA-256-verify an already-stored local object into ``destination``.
+
+        Prefers an isolated copy-on-write clone (APFS/Btrfs/XFS) and falls back
+        to a regular copy. Always verifies actual bytes against ``expected_sha256``
+        and ``expected_size`` before returning True; corrupt candidates are
+        discarded so normal network download proceeds.
+        """
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+            return False
+        import hashlib
+
+        from ..storage import parent_directory
+
+        for root in self._local_store_roots():
+            candidate = root / "objects" / "sha256" / expected_sha256
+            try:
+                info = os.lstat(candidate)
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_size != expected_size:
+                continue
+            control.checkpoint()
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with contextlib.suppress(FileNotFoundError):
+                destination.unlink()
+            try:
+                cloned = False
+                with candidate.open("rb") as origin_stream:
+                    with directory(destination.parent) as target_dir:
+                        with parent_directory(target_dir, destination.name) as (
+                            parent_fd,
+                            leaf_name,
+                        ):
+                            cloned = safefs.clone_file_at(
+                                origin_stream.fileno(), parent_fd, leaf_name
+                            )
+                    if not cloned:
+                        with destination.open("wb") as out_stream:
+                            while chunk := origin_stream.read(1024 * 1024):
+                                control.checkpoint()
+                                out_stream.write(chunk)
+                hasher = hashlib.sha256()
+                actual_size = 0
+                with destination.open("rb") as verify_stream:
+                    while chunk := verify_stream.read(1024 * 1024):
+                        control.checkpoint()
+                        hasher.update(chunk)
+                        actual_size += len(chunk)
+                if (
+                    actual_size == expected_size
+                    and hasher.hexdigest() == expected_sha256
+                ):
+                    control.advance(reused=expected_size)
+                    return True
+            except OSError:
+                pass
+            with contextlib.suppress(OSError):
+                destination.unlink()
+        return False
+
     def _save_file(
         self,
         repository: str,
@@ -2569,15 +2636,10 @@ class LocalOwner:
     ) -> str:
         """Download one signed catalog file, falling back to mirrors by its hash.
 
-        The origin is always tried first; a dropped or failing transfer resumes
-        once from its verified prefix. If the origin still fails, or refuses the
-        file outright, the same bytes are fetched by SHA-256 from the starter
-        (seed) mirrors and mirrors this owner already knows, over HTTPS to
-        public addresses only, and accepted only if they match the signed card.
-        ``pack`` re-checks every file. When the person turned on swarm
-        downloads and the save has a Pirate Face torrent with this exact file,
-        the swarm is tried last. Returns ``"origin"``, the mirror used, or
-        ``"swarm"``.
+        If an already-saved Library store holds a verified object matching the
+        signed SHA-256 and byte length, it is cloned/copied and re-verified
+        locally with zero network transfer, returning ``"local"``. Otherwise the
+        origin is tried first, then mirrors, then an opt-in Pirate Face swarm.
         """
         # A file with a signed hash resumes from a buffer kept in the library
         # folder under that hash, so saving again after a failure continues
@@ -2585,6 +2647,9 @@ class LocalOwner:
         key = (file.object_id or "").removeprefix("sha256:") or digest(
             file.path.encode()
         )
+        if file.object_id is not None and file.object_id.startswith("sha256:"):
+            if self._reuse_local_object(key, file.size_bytes, destination, control):
+                return "local"
         with contextlib.ExitStack() as held:
             partial = staging / "partial" / (key + ".partial")
             if file.object_id is not None and file.object_id.startswith("sha256:"):

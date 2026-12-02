@@ -279,6 +279,12 @@ def scan_folder(path_text: str) -> tuple[Path, dict[str, tuple[Path, int]]]:
             ollama = _scan_ollama_manifest(root)
             if ollama is not None:
                 return ollama[0], ollama[1]
+            if root.name.lower().endswith(WEIGHT_SUFFIXES):
+                info = root.lstat()
+                if stat.S_ISREG(info.st_mode) and info.st_size >= 0:
+                    resolved_file = root.resolve(strict=True)
+                    clean = canonical_path(resolved_file.name)
+                    return resolved_file, {clean: (resolved_file, info.st_size)}
             raise PreservationError("adopt_folder_unavailable")
         if not root.is_dir():
             raise PreservationError("adopt_folder_unavailable")
@@ -350,6 +356,8 @@ def inspect_local_folder(
         )
     if ollama_info is not None:
         name = ollama_info[1]
+    elif resolved.is_file():
+        name = resolved.stem or resolved.name or "Local model"
     elif detected_repo:
         name = detected_repo.split("/", 1)[1]
     else:
@@ -642,7 +650,12 @@ def confirm_local_hf_origin(
     """
     _resolved, scanned = scan_folder(path_text)
     clean_repo = repository_id(repository.strip())
-    pinned = hub.snapshot(clean_repo, revision, token=token)
+    pinned_rev = (
+        revision.strip().lower()
+        if revision and _REVISION.fullmatch(revision.strip().lower())
+        else None
+    )
+    pinned = hub.snapshot(clean_repo, pinned_rev, token=token)
     upstream = {item.path: item for item in pinned.files}
     matched: list[str] = []
     mismatched: list[str] = []
