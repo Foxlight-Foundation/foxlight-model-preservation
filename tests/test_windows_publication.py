@@ -37,11 +37,10 @@ def ours(**changes: object) -> dict:
 
 def test_records_agree_with_each_other_and_the_recipe():
     verify.check_records(RECORD, SIGNING, SIGNING_BYTES)
-    current = json.loads((ROOT / "desktop/windows/inputs.json").read_bytes())
-    assert RECORD["inputs"]["schema_version"] == current["schema_version"]
-    assert RECORD["inputs"]["architecture"] == current["architecture"]
-    assert int(current["build_number"]) >= int(RECORD["inputs"]["build_number"])
-    assert RECORD["tag"] == "sovereign-windows-v0.1.0-build3"
+    assert RECORD["inputs"] == json.loads(
+        (ROOT / "desktop/windows/inputs.json").read_bytes()
+    )
+    assert RECORD["tag"] == "sovereign-windows-v0.1.0-build4"
     assert RECORD["predicate_type"] in WORKFLOW
     assert verify.common_name(RECORD["publisher"]["subject"]) == "FoxlightAI Inc"
     with pytest.raises(ValueError, match="signing record"):
@@ -127,7 +126,7 @@ def test_inventory_requires_exactly_the_signed_files(tmp_path):
             }
             for name in ("Sovereign.exe", "python/python.exe")
         ]
-        + [{"path": "Sovereign-0.1.0-build3-windows-x64.msi", "sha256": "0" * 64}]
+        + [{"path": "Sovereign-0.1.0-build4-windows-x64.msi", "sha256": "0" * 64}]
     }
     assert set(verify.check_inventory(app, signing)) == {
         "Sovereign/Sovereign.exe",
@@ -167,11 +166,11 @@ def test_receipt_binds_recipe_and_inputs(tmp_path):
 
 def test_workflow_publishes_only_from_the_publisher_tag_with_the_phrase():
     assert (
-        "test \"$CONFIRMATION\" = 'verify Sovereign for Windows 0.1.0 build 3'"
+        "test \"$CONFIRMATION\" = 'verify Sovereign for Windows 0.1.0 build 4'"
         in WORKFLOW
     )
-    assert "NATIVE_TAG: sovereign-windows-v0.1.0-build3" in WORKFLOW
-    assert "VERIFIER_TAG: sovereign-windows-publisher-v0.1.0-build3" in WORKFLOW
+    assert "NATIVE_TAG: sovereign-windows-v0.1.0-build4" in WORKFLOW
+    assert "VERIFIER_TAG: sovereign-windows-publisher-v0.1.0-build4" in WORKFLOW
     assert f"desktop/windows/releases/{verify.RECORD.name}" in WORKFLOW
     assert next(iter(RECORD["artifacts"])) in WORKFLOW
     assert f"= {RECORD['source_revision']}" in WORKFLOW
