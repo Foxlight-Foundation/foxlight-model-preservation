@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {api,bytes,errorText} from './client';
 import {Callout,Consent,CopyButton,Details,Icon,Mono,Pill,Row,Sheet,Step} from './ui';
 
@@ -94,6 +94,7 @@ export function BridgeMirrorSection({copy,busy,explainError}:{copy:CopySummary;b
   const [targetRepo,setTargetRepo]=useState(''),[isPrivate,setIsPrivate]=useState(false),[writeToken,setWriteToken]=useState('');
   const [hfReview,setHfReview]=useState<HfMirrorReview|null>(null),[hfAccepted,setHfAccepted]=useState(false);
   const [hfWorking,setHfWorking]=useState(false),[hfPublished,setHfPublished]=useState<HfMirrorPublished|null>(null),[hfError,setHfError]=useState('');
+  const reviewSeq=useRef(0);
 
   async function exportCar(){
     setCarWorking(true);setCarError('');
@@ -105,17 +106,21 @@ export function BridgeMirrorSection({copy,busy,explainError}:{copy:CopySummary;b
   }
 
   async function reviewHf(){
-    if(!targetRepo.trim())return;
+    const requestedRepo=targetRepo.trim();
+    const requestedPrivate=isPrivate;
+    if(!requestedRepo)return;
+    const seq=++reviewSeq.current;
     setHfWorking(true);setHfError('');setHfPublished(null);setHfAccepted(false);
     try{
       const res=await api<HfMirrorReview>('desktop-hf-mirror-review',{
         copy_id:copy.copy_id,
-        target_repository:targetRepo.trim(),
-        private:isPrivate,
+        target_repository:requestedRepo,
+        private:requestedPrivate,
       });
+      if(seq!==reviewSeq.current)return;
       setHfReview(res);
-    }catch(err){setHfError(err instanceof Error?err.message:'host_unavailable');}
-    finally{setHfWorking(false);}
+    }catch(err){if(seq===reviewSeq.current)setHfError(err instanceof Error?err.message:'host_unavailable');}
+    finally{if(seq===reviewSeq.current)setHfWorking(false);}
   }
 
   async function publishHf(){
@@ -150,8 +155,8 @@ export function BridgeMirrorSection({copy,busy,explainError}:{copy:CopySummary;b
       {hfError&&<Callout tone="bad" role="alert">{bridgeError(hfError,explainError)}</Callout>}
       {hfPublished?<Callout tone="ok">Published preserved mirror to <strong>{hfPublished.target_repository}</strong> ({hfPublished.uploaded_lfs_files} LFS + {hfPublished.uploaded_inline_files} inline files + Sovereign provenance card). Commit: <span className="sk-wrap">{hfPublished.commit_url}</span></Callout>
         :<>
-          <label className="sk-field">Target Hugging Face repository (your own namespace)<input className="sk-input" value={targetRepo} placeholder="your-username/model-mirror" autoComplete="off" spellCheck={false} onChange={event=>{setTargetRepo(event.target.value);setHfReview(null);setHfAccepted(false);}}/></label>
-          <label className="sk-check"><input type="checkbox" checked={isPrivate} onChange={event=>{setIsPrivate(event.target.checked);setHfReview(null);}}/> <span>Create as a private Hugging Face repository</span></label>
+          <label className="sk-field">Target Hugging Face repository (your own namespace)<input className="sk-input" value={targetRepo} disabled={busy||hfWorking} placeholder="your-username/model-mirror" autoComplete="off" spellCheck={false} onChange={event=>{reviewSeq.current+=1;setTargetRepo(event.target.value);setHfReview(null);setHfAccepted(false);}}/></label>
+          <label className="sk-check"><input type="checkbox" checked={isPrivate} disabled={busy||hfWorking} onChange={event=>{reviewSeq.current+=1;setIsPrivate(event.target.checked);setHfReview(null);setHfAccepted(false);}}/> <span>Create as a private Hugging Face repository</span></label>
           <div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy||hfWorking||!targetRepo.trim()} onClick={()=>void reviewHf()}>{hfWorking&&!hfReview?'Checking archive & licence…':'Review mirror & licence'}</button></div>
           {hfReview&&<div className="sk-card">
             <Row k="Detected licence">{hfReview.licence??'Not detected'}</Row>

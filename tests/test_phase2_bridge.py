@@ -399,3 +399,104 @@ def test_runtime_handoff_preserves_captured_modelfile_and_descriptor(
         assert "ollama create custom-modelfile-model -f" in str(res["command"])
     finally:
         owner.close()
+
+
+def test_car_and_hf_mirror_preserve_captured_provenance_files(tmp_path: Path) -> None:
+    owner = LocalOwner(tmp_path / "sovereign-home")
+    try:
+        src = tmp_path / "re-mirrored-model"
+        src.mkdir()
+        captured_manifest = '{"captured_manifest": true}\n'
+        captured_prov = "# Original captured provenance\n"
+        (src / "tiny.gguf").write_bytes(b"GGUF-WEIGHTS" * 100)
+        (src / "sovereign-manifest.json").write_text(captured_manifest)
+        (src / "SOVEREIGN_PROVENANCE.md").write_text(captured_prov)
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "receive",
+                "origin": "local",
+                "path": str(src),
+                "name": "Re-Mirrored Model",
+                "repository": "acme/re-mirrored",
+                "licence": "Apache-2.0",
+                "format": "gguf",
+                "files": [
+                    "SOVEREIGN_PROVENANCE.md",
+                    "sovereign-manifest.json",
+                    "tiny.gguf",
+                ],
+            },
+        )
+        job = finish(owner, submit(owner, plan), seconds=60)
+        assert job["state"] == "succeeded", job
+        copy_id = str(owner.read()["copies"][0]["copy_id"])
+        copy = owner._copy(copy_id)
+        store = owner._copy_store(copy_id)
+
+        # 1. CAR export uses collision-free provenance path and keeps captured file.
+        car_out = tmp_path / "re-mirrored.car"
+        car_res = export_car_v1(store, copy.manifest_id, copy.trust, car_out)
+        assert car_res["provenance_path"] == ".sovereign-car-provenance.json"
+        assert verify_car_v1(car_out)["valid"] is True
+        raw_car = car_out.read_bytes()
+        assert captured_manifest.encode("utf-8") in raw_car
+        assert b".sovereign-car-provenance.json" in raw_car
+
+        # 2. HF mirror commit emits each captured provenance path once with
+        # its original captured bytes.
+        commit_bodies: list[bytes] = []
+
+        def _transport(
+            _method: str,
+            url: str,
+            _headers: dict[str, str],
+            body: object,
+            _timeout: float,
+        ) -> HTTPResult:
+            if url.endswith("/api/repos/create"):
+                return HTTPResult(
+                    status=200, body=b'{"url":"https://huggingface.co/u/m"}'
+                )
+            if "/commit/main" in url:
+                assert isinstance(body, bytes)
+                commit_bodies.append(body)
+                return HTTPResult(
+                    status=200,
+                    body=b'{"commitUrl":"https://huggingface.co/u/m/commit/1"}',
+                )
+            raise AssertionError(f"unexpected URL: {url}")
+
+        published = publish_hf_mirror(
+            store,
+            copy.manifest_id,
+            copy.trust,
+            target_repository="u/m",
+            token="hf_" + "A" * 30,
+            confirmed=True,
+            transport=_transport,
+        )
+        assert published["embedded_files"] == []
+        entries = [
+            json.loads(line)
+            for line in commit_bodies[0].decode("utf-8").strip().splitlines()
+            if json.loads(line)["key"] == "file"
+        ]
+        paths = [entry["value"]["path"] for entry in entries]
+        assert paths.count("sovereign-manifest.json") == 1
+        assert paths.count("SOVEREIGN_PROVENANCE.md") == 1
+        by_path = {
+            entry["value"]["path"]: entry["value"]["content"] for entry in entries
+        }
+        import base64
+
+        assert (
+            base64.b64decode(by_path["sovereign-manifest.json"]).decode("utf-8")
+            == captured_manifest
+        )
+        assert (
+            base64.b64decode(by_path["SOVEREIGN_PROVENANCE.md"]).decode("utf-8")
+            == captured_prov
+        )
+    finally:
+        owner.close()

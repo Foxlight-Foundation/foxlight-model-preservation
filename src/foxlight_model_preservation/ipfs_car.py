@@ -291,6 +291,19 @@ def _build_directory_node(
     return node_cid, cumulative
 
 
+def _choose_provenance_path(tree: dict[str, object]) -> str:
+    """Pick a collision-free root path for CAR provenance metadata."""
+    existing_lower = {key.lower() for key in tree}
+    if "sovereign-manifest.json" not in existing_lower:
+        return "sovereign-manifest.json"
+    candidate = ".sovereign-car-provenance.json"
+    suffix = 2
+    while candidate.lower() in existing_lower:
+        candidate = f".sovereign-car-provenance-{suffix}.json"
+        suffix += 1
+    return candidate
+
+
 def _insert_tree(
     tree: dict[str, object], relative_path: str, leaf: tuple[bytes, int]
 ) -> None:
@@ -365,8 +378,9 @@ def export_car_v1(
                 )
                 + "\n"
             ).encode("utf-8")
+            provenance_path = _choose_provenance_path(tree)
             prov_cid, prov_len = writer.add_block(CODEC_RAW, provenance_bytes)
-            _insert_tree(tree, "sovereign-manifest.json", (prov_cid, prov_len))
+            _insert_tree(tree, provenance_path, (prov_cid, prov_len))
 
             root_cid, _root_tsize = _build_directory_node(writer, tree)
             block_count = writer.block_count
@@ -394,6 +408,7 @@ def export_car_v1(
         "car_bytes": car_bytes,
         "block_count": block_count,
         "file_count": file_count,
+        "provenance_path": provenance_path,
     }
 
 

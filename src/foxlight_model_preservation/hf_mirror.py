@@ -519,11 +519,20 @@ def publish_hf_mirror(
                         )
                         uploaded_inline += 1
 
-        # Always embed provenance markdown and machine-readable Sovereign manifest.
+        # Embed provenance markdown and machine-readable Sovereign manifest
+        # without ever colliding with or overwriting captured archive files.
+        captured_lower = {rel.lower() for rel, _s, _sz in files}
+        captured_top_dirs = {
+            rel.split("/", 1)[0].lower() for rel, _s, _sz in files if "/" in rel
+        }
+        embedded_files: list[str] = []
         for extra_path, extra_bytes in (
             ("SOVEREIGN_PROVENANCE.md", provenance_md),
             ("sovereign-manifest.json", manifest_json),
         ):
+            key = extra_path.lower()
+            if key in captured_lower or key in captured_top_dirs:
+                continue
             ndjson_lines.append(
                 json.dumps(
                     {
@@ -536,6 +545,7 @@ def publish_hf_mirror(
                     }
                 )
             )
+            embedded_files.append(extra_path)
 
         commit_body = ("\n".join(ndjson_lines) + "\n").encode("utf-8")
         commit_res = transport(
@@ -569,5 +579,5 @@ def publish_hf_mirror(
         "private": bool(private),
         "uploaded_lfs_files": uploaded_lfs,
         "uploaded_inline_files": uploaded_inline,
-        "embedded_files": ["SOVEREIGN_PROVENANCE.md", "sovereign-manifest.json"],
+        "embedded_files": cast(list[JsonValue], embedded_files),
     }
