@@ -369,8 +369,10 @@ def test_runtime_handoff_preserves_captured_modelfile_and_descriptor(
         )
         original_descriptor = '{"captured": "keep-me-intact"}\n'
         (src / "tiny-q4.gguf").write_bytes(b"GGUF-DATA" * 100)
-        (src / "Modelfile").write_text(original_modelfile)
-        (src / ".sovereign-handoff.json").write_text(original_descriptor)
+        (src / "Modelfile").write_bytes(original_modelfile.encode("utf-8"))
+        (src / ".sovereign-handoff.json").write_bytes(
+            original_descriptor.encode("utf-8")
+        )
         plan = owner.control(
             "plan",
             {
@@ -393,8 +395,10 @@ def test_runtime_handoff_preserves_captured_modelfile_and_descriptor(
             "runtime-handoff",
             {"copy_id": copy_id, "runtime": "ollama", "destination": str(dest)},
         )
-        assert (dest / "Modelfile").read_text() == original_modelfile
-        assert (dest / ".sovereign-handoff.json").read_text() == original_descriptor
+        assert (dest / "Modelfile").read_bytes().decode("utf-8") == original_modelfile
+        assert (dest / ".sovereign-handoff.json").read_bytes().decode(
+            "utf-8"
+        ) == original_descriptor
         assert res["helper_files"] == []
         assert "ollama create custom-modelfile-model -f" in str(res["command"])
     finally:
@@ -409,8 +413,8 @@ def test_car_and_hf_mirror_preserve_captured_provenance_files(tmp_path: Path) ->
         captured_manifest = '{"captured_manifest": true}\n'
         captured_prov = "# Original captured provenance\n"
         (src / "tiny.gguf").write_bytes(b"GGUF-WEIGHTS" * 100)
-        (src / "sovereign-manifest.json").write_text(captured_manifest)
-        (src / "SOVEREIGN_PROVENANCE.md").write_text(captured_prov)
+        (src / "sovereign-manifest.json").write_bytes(captured_manifest.encode("utf-8"))
+        (src / "SOVEREIGN_PROVENANCE.md").write_bytes(captured_prov.encode("utf-8"))
         plan = owner.control(
             "plan",
             {
