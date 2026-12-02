@@ -171,6 +171,8 @@ class DesktopClient(CoreClient):
             "adopt_folder_empty",
             "adopt_too_many_files",
             "adopt_file_missing",
+            "input_invalid",
+            "input_unrecognized",
             "plan_changed",
             "plan_missing_or_expired",
             "request_changed",

@@ -114,3 +114,214 @@ def test_adopt_licence_detection_bounds_read_to_max_header_bytes(
     assert len(_read_header(readme)) == MAX_HEADER_BYTES
     info = inspect_local_folder(str(folder))
     assert info["licence"] == "mit"
+
+
+def _write_ollama_model(
+    ollama_root: Path,
+    *,
+    namespace: str = "library",
+    model: str = "llama3.2",
+    tag: str = "latest",
+    weights: bytes = b"GGUF-ollama-weights-payload",
+    license_text: bytes = b"Apache License\nVersion 2.0\n",
+) -> Path:
+    import hashlib
+    import json
+
+    blobs = ollama_root / "blobs"
+    blobs.mkdir(parents=True, exist_ok=True)
+    w_hash = hashlib.sha256(weights).hexdigest()
+    l_hash = hashlib.sha256(license_text).hexdigest()
+    (blobs / f"sha256-{w_hash}").write_bytes(weights)
+    (blobs / f"sha256-{l_hash}").write_bytes(license_text)
+
+    manifest_path = (
+        ollama_root / "manifests" / "registry.ollama.ai" / namespace / model / tag
+    )
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 2,
+                "layers": [
+                    {
+                        "mediaType": "application/vnd.ollama.image.model",
+                        "digest": f"sha256:{w_hash}",
+                        "size": len(weights),
+                    },
+                    {
+                        "mediaType": "application/vnd.ollama.image.license",
+                        "digest": f"sha256:{l_hash}",
+                        "size": len(license_text),
+                    },
+                ],
+            }
+        )
+    )
+    return manifest_path
+
+
+def test_discover_local_models_finds_skulk_hf_lmstudio_ollama_and_marks_saved(
+    tmp_path: Path,
+) -> None:
+    from foxlight_model_preservation.local_host.adopt import discover_local_models
+
+    home = tmp_path / "user-home"
+    # 1. Skulk model
+    skulk_model = home / ".skulk" / "models" / "qwen-skulk"
+    skulk_model.mkdir(parents=True)
+    (skulk_model / "qwen.gguf").write_bytes(b"skulk-weights" * 50)
+    # 2. HF cache model
+    commit = "c" * 40
+    hf_cache = home / ".cache" / "huggingface" / "hub" / "models--org--hf-model"
+    (hf_cache / "blobs").mkdir(parents=True)
+    blob = hf_cache / "blobs" / ("d" * 64)
+    blob.write_bytes(b"hf-weights" * 40)
+    snap = hf_cache / "snapshots" / commit
+    snap.mkdir(parents=True)
+    (snap / "model.safetensors").symlink_to(blob)
+    # 3. LM Studio model
+    lms = home / ".lmstudio" / "models" / "bartowski" / "tiny-lm"
+    lms.mkdir(parents=True)
+    (lms / "tiny.gguf").write_bytes(b"lms-weights" * 20)
+    # 4. Ollama model
+    ollama_manifest = _write_ollama_model(home / ".ollama" / "models")
+
+    result = discover_local_models(
+        home=home,
+        library_root=tmp_path,
+        saved_names={"qwen-skulk"},
+    )
+    models = result["models"]
+    assert isinstance(models, list)
+    by_runtime = {row["source_runtime"]: row for row in models}
+    assert set(by_runtime) == {"skulk", "huggingface", "lmstudio", "ollama"}
+    assert by_runtime["skulk"]["already_saved"] is True
+    assert by_runtime["huggingface"]["detected_repository"] == "org/hf-model"
+    assert by_runtime["huggingface"]["detected_revision"] == commit
+    assert by_runtime["huggingface"]["already_saved"] is False
+    assert by_runtime["ollama"]["name"] == "llama3.2:latest"
+    assert by_runtime["ollama"]["licence"] == "apache-2.0"
+    assert by_runtime["ollama"]["path"] == str(ollama_manifest.resolve())
+    assert by_runtime["lmstudio"]["same_volume"] is True
+
+
+def test_adopt_ollama_manifest_end_to_end(tmp_path: Path) -> None:
+    manifest = _write_ollama_model(tmp_path / "ollama" / "models")
+    owner = LocalOwner(tmp_path / "home")
+    try:
+        review = owner.control("adopt-review", {"path": str(manifest)})
+        assert review["source_runtime"] == "ollama"
+        assert review["format"] == "gguf"
+        assert review["licence"] == "apache-2.0"
+        files = [row["path"] for row in review["files"]]
+        assert "llama3.2-latest.gguf" in files
+        assert "LICENSE" in files
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "receive",
+                "origin": "local",
+                "path": str(manifest),
+                "name": str(review["name"]),
+                "licence": "Apache-2.0",
+                "format": "gguf",
+                "files": files,
+            },
+        )
+        job = finish(owner, submit(owner, plan), seconds=60)
+        assert job["state"] == "succeeded", job
+        page = owner.read()
+        assert len(page["copies"]) == 1
+        assert page["copies"][0]["name"] == "llama3.2:latest"
+    finally:
+        owner.close()
+
+
+def test_confirm_local_hf_origin_verifies_lfs_and_git_blobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    from foxlight_model_preservation import hub
+    from foxlight_model_preservation.local_host.adopt import confirm_local_hf_origin
+
+    folder = tmp_path / "hf-local"
+    folder.mkdir()
+    weight_bytes = b"verified-weight-payload"
+    config_bytes = b'{"model_type": "qwen2"}\n'
+    (folder / "model.gguf").write_bytes(weight_bytes)
+    (folder / "config.json").write_bytes(config_bytes)
+
+    snapshot = hub.HubSnapshot(
+        repository="acme/tiny",
+        revision="f" * 40,
+        files=(
+            hub.HubFile(
+                path="model.gguf",
+                size_bytes=len(weight_bytes),
+                sha256=hashlib.sha256(weight_bytes).hexdigest(),
+                blob_id=None,
+            ),
+            hub.HubFile(
+                path="config.json",
+                size_bytes=len(config_bytes),
+                sha256=None,
+                blob_id=hub.git_blob_id(config_bytes),
+            ),
+        ),
+        licence="apache-2.0",
+        gated=False,
+        task="text-generation",
+        library="gguf",
+    )
+    monkeypatch.setattr(hub, "snapshot", lambda repo, rev=None, token=None: snapshot)
+
+    ok = confirm_local_hf_origin(str(folder), repository="acme/tiny", revision="f" * 40)
+    assert ok["confirmed"] is True
+    assert ok["matched_files"] == 2
+    assert ok["mismatched_files"] == []
+
+    # Mutate weight file -> confirmation must fail cleanly.
+    (folder / "model.gguf").write_bytes(b"tampered-weight-payload")
+    bad = confirm_local_hf_origin(str(folder), repository="acme/tiny")
+    assert bad["confirmed"] is False
+    assert bad["mismatched_files"] == ["model.gguf"]
+
+
+def test_pack_clone_keeps_isolated_inode_when_source_mutates(tmp_path: Path) -> None:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from foxlight_model_preservation.local_host.adopt import local_recipe
+    from foxlight_model_preservation.models import TrustProfile
+    from foxlight_model_preservation.signing import public_record
+    from foxlight_model_preservation.storage import pack, verify_store
+
+    src = tmp_path / "src"
+    src.mkdir()
+    payload = b"cow-clone-isolation-payload" * 500
+    src_file = src / "model.gguf"
+    src_file.write_bytes(payload)
+    (src / "LICENSE").write_text("Apache-2.0\n")
+    store = tmp_path / "store"
+    key = Ed25519PrivateKey.generate()
+    trust = TrustProfile(
+        schema_version="foxlight.model-preservation.trust.v1",
+        keys=(public_record(key),),
+        threshold=1,
+        as_of="2026-12-01T00:00:00Z",
+    )
+    recipe = local_recipe(
+        name="Clone Test",
+        repository=None,
+        revision=None,
+        licence="Apache-2.0",
+        format_name="gguf",
+        files=["LICENSE", "model.gguf"],
+        notice_paths=["LICENSE"],
+    )
+    identity = pack(recipe, {"weights": src}, store, (key,), clone=True)
+    # Mutating and deleting the original source must never corrupt the store.
+    src_file.write_bytes(b"corrupted" * 10)
+    src_file.unlink()
+    verify_store(store, identity, trust)

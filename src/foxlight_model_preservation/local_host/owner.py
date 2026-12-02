@@ -28,6 +28,7 @@ from pydantic import Field, JsonValue
 from .. import hub, pirateface_find, safefs, sovereign_listing
 from ..archives import ArchiveManifest, published_archive_manifest, verify_archive
 from ..cards import ArtifactFile, ModelCardEnvelope, identity_json
+from ..input_resolver import DedupFile, preview_deduplication, resolve_input
 from ..kits import export_kit, import_kit, inspect_kit, read_kit_envelope
 from ..ledger import TransferBudget
 from ..licences import (
@@ -77,10 +78,17 @@ from ..storage import (
 )
 from ..swarm import SwarmReceiver
 from ..transfer import SourcesExhausted, TransferPolicy, fetch_object
-from .adopt import inspect_local_folder, local_recipe, scan_folder
+from .adopt import (
+    confirm_local_hf_origin,
+    discover_local_models,
+    inspect_local_folder,
+    local_recipe,
+    scan_folder,
+)
 from .backups import Backups
 from .catalog import RegistryCatalog, with_licence
 from .community import CommunityMirror
+from .impact import build_impact_summary, scarcity_info
 from .library import Library, move_tree
 from .presentation import (
     PURPOSE_WORDS,
@@ -1350,11 +1358,97 @@ class LocalOwner:
         """Validate explicit view controls; never accept arbitrary API forwarding."""
         # An unavailable NAS can block OS filesystem calls. Do not hold the
         # owner's receipt/search lock while inspecting an explicitly chosen path.
+        if action == "resolve-input" and set(body) == {"query"}:
+            if not isinstance(body["query"], str):
+                raise PreservationError("invalid_control")
+            with self._backup_call():
+                resolved = resolve_input(body["query"], check_filesystem=True)
+            result = resolved.view()
+            if resolved.kind == "manifest_id" and resolved.manifest_id is not None:
+                with self._lock:
+                    self._check()
+                    match = next(
+                        (
+                            item
+                            for item in self._journal.copies
+                            if item.manifest_id == resolved.manifest_id
+                        ),
+                        None,
+                    )
+                result["already_saved"] = match is not None
+                if match is not None:
+                    result["matching_copy_id"] = match.copy_id
+                    result["matching_copy_name"] = match.name
+            return result
+        if action == "impact-read" and not body:
+            with self._lock:
+                self._check()
+                copies = tuple(self._journal.copies)
+            with self._backup_call():
+                community_view = self.community.read(copies)
+                held_rows = self.community.directory.held_models(
+                    "", policy=self._held_policy, limit=500
+                )
+            pf_raw = community_view.get("pirate_face")
+            pf_seeding = pf_raw.get("seeding") if isinstance(pf_raw, dict) else None
+            pf_sharing = pf_seeding if isinstance(pf_seeding, int) else 0
+            today_raw = community_view.get("uploaded_today_bytes")
+            month_raw = community_view.get("uploaded_this_month_bytes")
+            community_copies_raw = community_view.get("copies")
+            return build_impact_summary(
+                copies,
+                community_copies=(
+                    cast(list[dict[str, JsonValue]], community_copies_raw)
+                    if isinstance(community_copies_raw, list)
+                    else ()
+                ),
+                held_rows=held_rows,
+                uploaded_today_bytes=int(today_raw)
+                if isinstance(today_raw, int)
+                else 0,
+                uploaded_this_month_bytes=int(month_raw)
+                if isinstance(month_raw, int)
+                else 0,
+                sharing_running=bool(community_view.get("running")),
+                pirate_face_sharing_count=pf_sharing,
+            )
+        if action == "adopt-discover" and not body:
+            with self._lock:
+                self._check()
+                saved_names = {item.name for item in self._journal.copies}
+                library_root = self._data()
+            with self._backup_call():
+                return discover_local_models(
+                    library_root=library_root, saved_names=saved_names
+                )
         if action == "adopt-review" and set(body) == {"path"}:
             if not isinstance(body["path"], str):
                 raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                library_root = self._data()
             with self._backup_call():
-                return inspect_local_folder(body["path"])
+                return inspect_local_folder(body["path"], library_root=library_root)
+        if action == "adopt-confirm-origin":
+            if (
+                set(body) - {"revision"} != {"path", "repository"}
+                or not isinstance(body.get("path"), str)
+                or not isinstance(body.get("repository"), str)
+                or (
+                    body.get("revision") is not None
+                    and not isinstance(body.get("revision"), str)
+                )
+            ):
+                raise PreservationError("invalid_control")
+            self._open_check()
+            rev_val = body.get("revision")
+            with self._backup_call():
+                return confirm_local_hf_origin(
+                    str(body["path"]),
+                    repository=str(body["repository"]),
+                    revision=str(rev_val) if isinstance(rev_val, str) else None,
+                    token=self._hub_token(),
+                )
         if action == "backup-review" and set(body) == {"path", "label"}:
             if not isinstance(body["path"], str) or not isinstance(body["label"], str):
                 raise PreservationError("invalid_control")
@@ -2787,6 +2881,7 @@ class LocalOwner:
                 (key,),
                 control=control.fork(),
                 consume=False,
+                clone=True,
             )
             destination = self._data() / "copies" / job.job_id
             with directory(destination.parent, create=True):
@@ -3067,6 +3162,7 @@ class LocalOwner:
                 "default_files": cast(
                     JsonValue, pinned.default_selection(variant or None)
                 ),
+                "dedup": self._dedup_preview(pinned.files),
             }
         if action == "pirate-face-rescue":
             # Sent only when the person clicks "Ask Pirate Face to rescue this".
@@ -3077,6 +3173,27 @@ class LocalOwner:
             pirateface_find.request_rescue(repository)
             return {"requested": True}
         return None
+
+    def _local_store_roots(self) -> list[Path]:
+        """Existing local PMF object store roots for read-only dedup previews."""
+        with self._lock:
+            self._check()
+            copy_ids = [item.copy_id for item in self._journal.copies]
+        roots: list[Path] = []
+        for copy_id in copy_ids:
+            with contextlib.suppress(OSError, ValueError):
+                candidate = self._copy_store(copy_id)
+                if candidate.is_dir():
+                    roots.append(candidate)
+        return roots
+
+    def _dedup_preview(self, files: tuple[hub.HubFile, ...]) -> dict[str, JsonValue]:
+        """Compute local content-addressed byte reuse for a planned file list."""
+        planned = (
+            DedupFile(path=item.path, size_bytes=item.size_bytes, sha256=item.sha256)
+            for item in files
+        )
+        return preview_deduplication(self._local_store_roots(), planned).view()
 
     @staticmethod
     def _rescued_snapshot(
@@ -3314,14 +3431,23 @@ class LocalOwner:
             if set(body) - {"query"} or not isinstance(query, str) or len(query) > 200:
                 raise PreservationError("invalid_control")
             self._open_check()
+            rows = self.community.directory.held_models(query, policy=self._held_policy)
+            enriched: list[JsonValue] = []
+            for row in rows:
+                m_raw = row.get("mirror_count")
+                c_raw = row.get("computers")
+                enriched.append(
+                    {
+                        **row,
+                        "scarcity": scarcity_info(
+                            int(m_raw) if isinstance(m_raw, int) else 0,
+                            int(c_raw) if isinstance(c_raw, int) else 0,
+                        ),
+                    }
+                )
             return {
                 "source": "mirrors",
-                "results": cast(
-                    JsonValue,
-                    self.community.directory.held_models(
-                        query, policy=self._held_policy
-                    ),
-                ),
+                "results": enriched,
             }
         if action == "hub-search":
             query = body.get("query")
@@ -3354,7 +3480,11 @@ class LocalOwner:
             )
             return cast(
                 dict[str, JsonValue],
-                {**pinned.view(), "default_files": pinned.default_selection(variant)},
+                {
+                    **pinned.view(),
+                    "default_files": pinned.default_selection(variant),
+                    "dedup": self._dedup_preview(pinned.files),
+                },
             )
         if action != "plan":
             return None
