@@ -17,7 +17,13 @@ rebuilding or signing them. Developer ID signing, Apple notarization and an
 installed-app journey remain separate checks. A locally passing Gatekeeper
 check does not establish clean-host acceptance, model compatibility or anonymity.
 
-Build 25 pairs the authenticated public core 0.40.0 / Library 0.36.0
+The build26 recipe pairs the authenticated public core 0.41.0 / Library 0.37.0
+cohort with universal paste-anything intake, zero-copy local runtime discovery
+and adoption, explicit **Use this model** runtime handoffs (Skulk first),
+deterministic IPFS CAR v1 export, opt-in **Also mirror to Hugging Face** with
+provenance cards, decentralized signed collections with budget planning,
+portable offline USB drive kits with `verify_offline.py`, and tracked background
+Activity export jobs; signing and notarization remain separate gates. Build 25 paired the authenticated public core 0.40.0 / Library 0.36.0
 cohort with optional **Start Sovereign when I sign in** (macOS Login Items),
 explicit **Settings → Updates** checking, external link opening, overwrite-safe
 kit saves with active-download quit prompts, native **Add from folder** picking,

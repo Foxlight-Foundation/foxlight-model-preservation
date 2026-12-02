@@ -12,12 +12,18 @@ published by the reviewed `linux-release.yml` workflow at
 checksums and detached GitHub build provenance. The signed APT repository is a
 separate publication step; CI artifacts alone are not that channel.
 
-The current recipe is **0.1.0 revision 20**, paired with the authenticated public
-core 0.40.0 / Library 0.36.0 cohort, adding system tray support, optional
-**Start Sovereign when I sign in**, explicit **Settings → Updates** checking,
-native GTK folder pickers, active-download quit protection, and backend/UI
-stability polish. Its packages, signed apt indexes and guided setup are
-published. Revision 19 (core 0.39.0 / Library 0.35.0) turned **Also share on Pirate Face** on by
+The current recipe is **0.1.0 revision 21**, paired with the authenticated public
+core 0.41.0 / Library 0.37.0 cohort, adding universal paste-anything intake,
+zero-copy local runtime discovery and adoption, explicit **Use this model**
+runtime handoffs (Skulk first), deterministic IPFS CAR v1 export, opt-in
+**Also mirror to Hugging Face** with provenance cards, decentralized signed
+collections with budget planning, portable offline USB drive kits with
+`verify_offline.py`, and tracked background Activity export jobs. Its packages,
+signed apt indexes and qualification are published separately; until then the
+channel and guided setup remain **0.1.0-20** (core 0.40.0 / Library 0.36.0),
+which added system tray support, optional **Start Sovereign when I sign in**,
+explicit **Settings → Updates** checking, native GTK folder pickers,
+active-download quit protection, and backend/UI stability polish. Revision 19 (core 0.39.0 / Library 0.35.0) turned **Also share on Pirate Face** on by
 default inside desktop sharing consent (with complete and partial-repository
 sharing in the unified BitTorrent session), streamlined sharing to a single
 setup screen, added direct Hugging Face / Pirate Face URL paste in Find, added
