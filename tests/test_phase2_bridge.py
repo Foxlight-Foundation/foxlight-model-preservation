@@ -135,9 +135,33 @@ def test_ipfs_car_v1_export_is_deterministic_verifiable_and_rejects_tampering(
         car_a = tmp_path / "export-a.car"
         car_b = tmp_path / "export-b.car"
 
-        res_a = owner.control(
-            "car-export", {"copy_id": copy_id, "output_path": str(car_a)}
+        car_op = "car-export-op-1234567890"
+        car_job = owner.control(
+            "car-export",
+            {
+                "copy_id": copy_id,
+                "output_path": str(car_a),
+                "operation_id": car_op,
+            },
         )
+        assert car_job["kind"] == "car_export"
+        finished_car = finish(owner, car_job, seconds=60)
+        assert finished_car["state"] == "succeeded", finished_car
+        res_a = finished_car["receipt"]
+        assert isinstance(res_a, dict)
+        # Replaying the same operation_id returns the completed receipt cleanly.
+        replayed_car = owner.control(
+            "car-export",
+            {
+                "copy_id": copy_id,
+                "output_path": str(car_a),
+                "operation_id": car_op,
+            },
+        )
+        assert replayed_car["job_id"] == car_job["job_id"]
+        assert replayed_car["state"] == "succeeded"
+        assert owner.artifact_directory(str(car_job["job_id"])) == car_a.parent
+
         res_b = export_car_v1(store, manifest_id, copy.trust, car_b)
 
         # Deterministic root CID and exact byte-for-byte CAR output.
@@ -502,5 +526,73 @@ def test_car_and_hf_mirror_preserve_captured_provenance_files(tmp_path: Path) ->
             base64.b64decode(by_path["SOVEREIGN_PROVENANCE.md"]).decode("utf-8")
             == captured_prov
         )
+    finally:
+        owner.close()
+
+
+def test_hf_mirror_tracked_job_never_persists_write_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import foxlight_model_preservation.local_host.owner as owner_mod
+
+    owner = LocalOwner(tmp_path / "sovereign-home")
+    try:
+        copy_id, manifest_id, _store = _adopt_sample_copy(owner, tmp_path)
+        secret_token = "hf_" + "Z" * 32
+
+        def _fake_publish(
+            _store_path: Path,
+            m_id: str,
+            _trust: object,
+            *,
+            target_repository: str,
+            token: str,
+            confirmed: bool,
+            private: bool = False,
+            control: object = None,
+        ) -> dict[str, object]:
+            assert m_id == manifest_id
+            assert token == secret_token
+            assert confirmed is True
+            assert private is True
+            assert control is not None
+            return {
+                "published": True,
+                "manifest_id": m_id,
+                "target_repository": target_repository,
+                "repository_url": f"https://huggingface.co/{target_repository}",
+                "commit_url": f"https://huggingface.co/{target_repository}/commit/abc9",
+                "private": private,
+                "uploaded_lfs_files": 1,
+                "uploaded_inline_files": 2,
+                "embedded_files": [
+                    "SOVEREIGN_PROVENANCE.md",
+                    "sovereign-manifest.json",
+                ],
+            }
+
+        monkeypatch.setattr(owner_mod, "publish_hf_mirror", _fake_publish)
+        started = owner.control(
+            "hf-mirror-publish",
+            {
+                "copy_id": copy_id,
+                "target_repository": "my-user/tiny-private",
+                "private": True,
+                "confirmed": True,
+                "token": secret_token,
+            },
+        )
+        assert started["kind"] == "hf_mirror"
+        done = finish(owner, started, seconds=60)
+        assert done["state"] == "succeeded", done
+        receipt = done["receipt"]
+        assert isinstance(receipt, dict)
+        assert receipt["commit_url"] == (
+            "https://huggingface.co/my-user/tiny-private/commit/abc9"
+        )
+        # Ensure the secret token was never written anywhere inside sovereign-home.
+        for path in (tmp_path / "sovereign-home").rglob("*"):
+            if path.is_file():
+                assert secret_token.encode("utf-8") not in path.read_bytes(), path
     finally:
         owner.close()

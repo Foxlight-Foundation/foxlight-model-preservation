@@ -59,7 +59,9 @@ test('Use this model lists Skulk first and prepares a verified zero-copy runtime
 test('Share sheet supports IPFS CAR v1 export and opt-in Also mirror to Hugging Face with review gate',async({page})=>{
   await mountLibrary(page);
   const cid='bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi';
-  await page.route('**/api/desktop-car-export',r=>r.fulfill({json:{
+  const carJobId='a'.repeat(64);
+  const hfJobId='b'.repeat(64);
+  const carReceipt={
     manifest_id:manifestId,
     name:sampleCopy.name,
     output_path:'/tmp/exports/tiny-qwen.car',
@@ -68,6 +70,26 @@ test('Share sheet supports IPFS CAR v1 export and opt-in Also mirror to Hugging 
     car_bytes:4*1024**3+4096,
     block_count:42,
     file_count:3,
+  };
+  const hfReceipt={
+    published:true,
+    manifest_id:manifestId,
+    target_repository:'tom/tiny-qwen-mirror',
+    repository_url:'https://huggingface.co/tom/tiny-qwen-mirror',
+    commit_url:'https://huggingface.co/tom/tiny-qwen-mirror/commit/deadbeef',
+    private:false,
+    uploaded_lfs_files:1,
+    uploaded_inline_files:2,
+    embedded_files:['SOVEREIGN_PROVENANCE.md','sovereign-manifest.json'],
+  };
+  await page.route('**/api/desktop-car-export',r=>r.fulfill({json:{
+    job_id:carJobId,
+    kind:'car_export',
+    state:'running',
+    stage:'copying',
+    error_code:null,
+    output:null,
+    receipt:null,
   }}));
   await page.route('**/api/desktop-hf-mirror-review',r=>r.fulfill({json:{
     manifest_id:manifestId,
@@ -82,16 +104,22 @@ test('Share sheet supports IPFS CAR v1 export and opt-in Also mirror to Hugging 
     provenance_preview:`# Preserved Mirror: Tiny Qwen 4B\nManifest: ${manifestId}`,
   }}));
   await page.route('**/api/desktop-hf-mirror-publish',r=>r.fulfill({json:{
-    published:true,
-    manifest_id:manifestId,
-    target_repository:'tom/tiny-qwen-mirror',
-    repository_url:'https://huggingface.co/tom/tiny-qwen-mirror',
-    commit_url:'https://huggingface.co/tom/tiny-qwen-mirror/commit/deadbeef',
-    private:false,
-    uploaded_lfs_files:1,
-    uploaded_inline_files:2,
-    embedded_files:['SOVEREIGN_PROVENANCE.md','sovereign-manifest.json'],
+    job_id:hfJobId,
+    kind:'hf_mirror',
+    state:'running',
+    stage:'copying',
+    error_code:null,
+    output:null,
+    receipt:null,
   }}));
+  await page.route('**/api/desktop-job-read',async r=>{
+    const body=r.request().postDataJSON() as {job_id:string};
+    if(body.job_id===carJobId){
+      await r.fulfill({json:{job_id:carJobId,kind:'car_export',state:'succeeded',stage:'succeeded',error_code:null,output:carReceipt.output_path,receipt:carReceipt}});
+    }else{
+      await r.fulfill({json:{job_id:hfJobId,kind:'hf_mirror',state:'succeeded',stage:'succeeded',error_code:null,output:hfReceipt.commit_url,receipt:hfReceipt}});
+    }
+  });
 
   await page.goto('/');
   await page.getByRole('button',{name:'Share',exact:true}).click();

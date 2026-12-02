@@ -255,13 +255,17 @@ def review_hf_mirror(
     }
 
 
-def _validate_write_token(token: str) -> str:
+def validate_write_token(token: str) -> str:
+    """Validate that an explicit Hugging Face write token is well-formed."""
     cleaned = token.strip()
     if not cleaned.startswith("hf_") or len(cleaned) < 20 or len(cleaned) > 256:
         raise PreservationError("hub_token_invalid")
     if any(ord(ch) <= 32 or ord(ch) >= 127 for ch in cleaned):
         raise PreservationError("hub_token_invalid")
     return cleaned
+
+
+_validate_write_token = validate_write_token
 
 
 def _upload_lfs_object(
@@ -468,6 +472,7 @@ def publish_hf_mirror(
 
         uploaded_lfs = 0
         uploaded_inline = 0
+        active.phase("copying")
         with directory(store) as source_fd:
             for rel, sha256, size in files:
                 active.checkpoint()
@@ -547,6 +552,7 @@ def publish_hf_mirror(
             )
             embedded_files.append(extra_path)
 
+        active.phase("publishing")
         commit_body = ("\n".join(ndjson_lines) + "\n").encode("utf-8")
         commit_res = transport(
             "POST",
