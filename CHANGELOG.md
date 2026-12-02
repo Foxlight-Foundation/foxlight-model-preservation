@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+## 0.41.0
+
+- Portable drive, IPFS CAR and Hugging Face mirror exports run as durable,
+  cancellable Activity jobs (`portable_export`, `car_export`, `hf_mirror`)
+  with receipts and idempotent `operation_id` replays instead of long
+  synchronous requests. A Hugging Face write token stays in memory only, and
+  a copy in use by an active portable export cannot be removed (#294).
+
+- Decentralized signed collections and portable offline drive kits (#292):
+  - Signed collection manifests in their own DSSE domain
+    (`collections.py`: `sign_collection`, `verify_collection`) and a
+    budget planner that picks models strictly within a disk budget
+    (`rarest_first`, `compact_first`, `listed_order`), never evicts saved
+    copies and keeps exact manifest and origin checks (`collection-plan`).
+  - `export_portable_drive` writes a self-contained, readback-verified folder
+    with `PORTABLE_MANIFEST.json`, `SHA256SUMS`, a plain-English `README.txt`
+    and a dependency-free `verify_offline.py`; `verify_portable_drive` checks
+    one offline (`portable-drive-export`, `portable-drive-verify`).
+
+- Explicit runtime handoff and network bridges (#291):
+  - **Use this model** detects installed runtimes (Skulk first, then Ollama,
+    llama.cpp, LM Studio, MLX, plain folder) and materializes a verified,
+    isolated copy-on-write handoff folder with `.sovereign-handoff.json` and
+    exact run commands (`runtime_handoff`, `desktop-runtimes-detect`,
+    `desktop-runtime-handoff`). It never starts inference or overwrites a
+    folder.
+  - Deterministic IPFS CAR v1 export with readback verification (`ipfs_car`,
+    `desktop-car-export`) and an opt-in, owner-confirmed **Also mirror to
+    Hugging Face** with licence review and embedded Sovereign provenance
+    (`hf_mirror`), alongside decentralized sharing rather than instead of it.
+
+- Paste-anything resolver, zero-copy local adoption and local impact (#290):
+  - `input_resolver` classifies Hugging Face, Pirate Face, BitTorrent, IPFS,
+    bucket, mirror, manifest and local-path references offline
+    (`desktop-resolve-input`), and Hugging Face and Pirate Face reviews show
+    the bytes already on disk.
+  - Opt-in copy-on-write fast path in `storage.copy_verified_object` and
+    `storage.pack` with full SHA-256 readback; read-only discovery of local
+    runtime model folders (`discover_local_models`, native Ollama manifests);
+    explicit Hugging Face origin confirmation without downloading weights
+    (`desktop-adopt-confirm-origin`).
+  - Strictly local impact counters and scarcity cues (`local_host/impact.py`,
+    `desktop-impact-read`), with no telemetry.
+
+- A kit, invitation, publication or source upload no longer fails when one
+  chunk's connection drops (#277). The page asks the host how far the
+  transfer got (`upload-status`, now also answered by the local owner) and
+  continues from there, retrying a dropped chunk up to five times with
+  backoff; a chunk the host refuses is not sent again.
+
 - Install docs point at the public 0.40.0 cohort: core 0.40.0, Library 0.36.0,
   Mac build 25, Windows build 3, Linux revision 20 (guided setup 0.1.18,
   graphical setup 0.1.20) and `sovereign-mirror:0.40.0`.
