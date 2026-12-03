@@ -106,11 +106,14 @@ public BitTorrent swarms. Other people in a swarm can see your computer's
 address. Swarm downloads only download: they share nothing, and nothing keeps
 running after the save.
 
-You can also paste almost any reference straight into **Find** (a Hugging Face
-URL or `owner/model`, a Pirate Face URL, a magnet link, an IPFS/mirror URL, or
-a local folder path on this computer). Sovereign classifies the reference
-offline, shows how many bytes are already on disk, and opens the matching review
-or local adoption screen.
+You can also paste references straight into **Find**. Sovereign classifies the
+input offline: Hugging Face URLs or `owner/model` names, Pirate Face URLs, exact
+manifest IDs, and local folder or file paths open the matching file picker,
+community-mirror lookup, Library entry, or local adoption screen directly.
+BitTorrent magnet links, IPFS CIDs, cloud bucket URIs, and raw mirror URLs are
+shown as recognized-reference cards (displaying their parsed infohash or CID and
+pointing you to the matching verified flow, since Sovereign requires exact
+manifest and SHA-256 verification before downloading weights).
 
 Already have models downloaded for Ollama, LM Studio, llama.cpp, or the Hugging
 Face cache? Open **Library → Add from folder** and choose **Scan this computer**
@@ -269,8 +272,10 @@ decentralized sharing, both running as tracked cancellable background jobs in
   namespace while keeping decentralized sharing as your primary safeguard. Enter
   your target `username/repo` and choose public or private, click **Review
   mirror & licence** to inspect the detected licence, warnings, and
-  `SOVEREIGN_PROVENANCE.md` preview, paste a Hugging Face **write** token (kept
-  strictly in memory only and never written to disk or job receipts), confirm
+  `SOVEREIGN_PROVENANCE.md` preview, paste a Hugging Face **write** token (a
+  token entered in the mirror sheet stays strictly in memory and is never
+  written to disk or job receipts; or leave it blank to reuse a Settings token
+  stored in your OS keychain), confirm
   responsibility, and choose **Publish mirror to Hugging Face**. Every mirror
   embeds `SOVEREIGN_PROVENANCE.md` and `sovereign-manifest.json` so visitors
   clearly see it is an independent preserved mirror and can recover the exact
@@ -371,7 +376,7 @@ it there.
 | Pirate Face sharing | People in that Pirate Face torrent's swarm see your computer's address | Yes, inside the sharing consent (when BitTorrent is included) | **Also share on Pirate Face** under **Change what's shared** |
 | Router port mapping | Your router opens ports so people outside can reach this computer | Yes, inside the sharing consent, when no public address is entered | **Ask my router to open port …** under **Change what's shared** |
 | One-hour public copy | Anyone who can reach the address can download that copy and sees your computer's address | No | **Stop** in Activity; it also ends on its own after one hour |
-| Also mirror to Hugging Face | huggingface.co receives the mirrored model files, `SOVEREIGN_PROVENANCE.md`, and `sovereign-manifest.json` under your account (public or private, as you choose); your write token stays in memory only | No | Opt-in per copy inside **Share**; **Stop** cancels an active upload, and you control or delete the repo on Hugging Face |
+| Also mirror to Hugging Face | huggingface.co receives the mirrored model files, `SOVEREIGN_PROVENANCE.md`, and `sovereign-manifest.json` under your account (public or private, as you choose); a token entered in the mirror sheet stays in memory only (a reused Settings token stays in your OS keychain) | No | Opt-in per copy inside **Share**; **Stop** cancels an active upload, and you control or delete the repo on Hugging Face |
 
 Some contacts happen whatever you choose: updating listings contacts
 registry.foxlight.ai, reading community mirror lists shows your address to those

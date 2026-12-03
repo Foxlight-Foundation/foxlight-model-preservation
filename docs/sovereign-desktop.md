@@ -716,10 +716,17 @@ briefly. Peers in the public swarm see this computer's address.
 
 ### Adopting existing local models and restoring without doubling disk space
 
-In **Find**, pasting a Hugging Face URL or `owner/model`, a Pirate Face URL, a
-magnet URI, an IPFS or mirror URL, a manifest ID, or a local folder path is
-resolved offline (`desktop-resolve-input`) and opens the matching review or
-adoption flow immediately, showing how many bytes are already stored on disk.
+In **Find**, pasting a reference is classified offline (`desktop-resolve-input`):
+
+- A Hugging Face URL or `owner/model`, a Pirate Face URL, an exact manifest ID
+  (jumping straight to Library if already safeguarded or looking up community
+  mirrors otherwise), or a local folder or file path opens the matching file
+  picker, community-mirror review, or local adoption flow directly.
+- A BitTorrent magnet URI or `.torrent` reference, an IPFS CID/URI, a cloud
+  bucket URI, or a raw mirror URL displays a recognized-reference card with its
+  parsed infohash or CID and guides you to the matching verified flow (searching
+  by model name, Pirate Face, a signed sharing file, or a signed peer source)
+  rather than starting an unverified download.
 
 In **Library → Add from folder**, you can choose **Scan this computer** (which
 discovers local model folders read-only across common runtime locations and
@@ -779,10 +786,13 @@ protection:
   2. Choose **Review mirror & licence**. Sovereign verifies the archive offline,
      checks the detected licence against its default open-redistribution list,
      surfaces responsibility warnings, and previews `SOVEREIGN_PROVENANCE.md`.
-  3. Supply a scoped Hugging Face **write** token (`hf_…`, or reuse a Settings
-     token with write scope) and tick the explicit confirmation checkbox. The
-     write token stays strictly in memory for the active job and is never
-     written to disk, logs, or Activity job receipts.
+  3. Supply a scoped Hugging Face **write** token (`hf_…`) in the mirror sheet,
+     or leave the field blank to reuse a Hugging Face token with write scope
+     already saved under **Settings → Search sources and privacy**, and tick the
+     explicit confirmation checkbox. A token entered in the mirror sheet stays
+     strictly in memory for the active job and is never written to disk; a
+     reused Settings token remains stored in your computer's OS keychain. In
+     either case, the token is never written to logs or Activity job receipts.
   4. Choose **Publish mirror to Hugging Face**. Sovereign talks directly to
      `https://huggingface.co` over HTTPS (zero `huggingface_hub` dependency),
      refuses to publish if an existing target repository's public/private
