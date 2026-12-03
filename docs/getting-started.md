@@ -106,6 +106,27 @@ public BitTorrent swarms. Other people in a swarm can see your computer's
 address. Swarm downloads only download: they share nothing, and nothing keeps
 running after the save.
 
+You can also paste references straight into **Find**. Sovereign classifies the
+input offline: Hugging Face URLs or `owner/model` names, Pirate Face URLs, exact
+manifest IDs, and local folder or file paths open the matching file picker,
+community-mirror lookup, Library entry, or local adoption screen directly.
+BitTorrent magnet links, IPFS CIDs, cloud bucket URIs, and raw mirror URLs are
+shown as recognized-reference cards (displaying their parsed infohash or CID and
+pointing you to the matching verified flow, since Sovereign requires exact
+manifest and SHA-256 verification before downloading weights).
+
+Already have models downloaded for Ollama, LM Studio, llama.cpp, or the Hugging
+Face cache? Open **Library → Add from folder** and choose **Scan this computer**
+(or pick a folder directly) to adopt existing weights into verified Library
+copies without re-downloading or modifying the original files.
+
+To save a curated set within a fixed disk limit, open **Plan a collection** in
+Find or Library, paste a DSSE-signed collection document alongside the curator's
+independent trust profile, choose your GiB budget and priority rule
+(**Prioritize rarest copies seen**, **Compact models first**, or **Curator's
+listed order**), and review each model before saving. Sovereign never evicts
+existing copies and still verifies every model by its exact manifest ID.
+
 Choose **Choose files** on a Hugging Face result. Sovereign pins the model to
 its current exact version and shows its licence and files. For a GGUF model, pick a version
 (Q4_K_M is a good balance of size and quality); otherwise Sovereign selects the
@@ -161,8 +182,38 @@ saved model and review that destination. A completed backup is read back and
 verified. Remembering a folder does not schedule backups automatically. A missing
 drive stops the operation; it does not redirect it somewhere else.
 
-A kit is not encrypted. A second file on the same device does not protect against
-losing that device. Original files and older backups remain under your control.
+To carry one or more models on a USB stick or external drive that anyone can
+verify without installing Sovereign, open **Library → Portable drive** (**Save
+to USB / Offline Drive**). Choose the verified copies to include, give the kit a
+label and an optional new folder path on your drive, and start the export.
+Sovereign writes a self-contained, readback-verified folder containing the model
+files, `PORTABLE_MANIFEST.json`, `SHA256SUMS`, plain-English `README.txt`
+instructions (Skulk, Ollama, llama.cpp, LM Studio, MLX), and a zero-dependency
+`verify_offline.py` script. Large exports run in the background in **Activity**
+with **Stop** and a saved folder path and verification command once complete.
+
+A kit or portable drive folder is not encrypted. Use OS disk encryption
+(FileVault, LUKS, or BitLocker) if you need confidentiality on a physical drive.
+A second file on the same device does not protect against losing that device.
+Original files and older backups remain under your control.
+
+## Use a saved model in a local runner
+
+Sovereign keeps models as verified files and never installs or starts inference
+on its own. When you are ready to run a model, open **Library** and choose
+**Use this model** on a saved copy:
+
+1. Sovereign detects installed local runtimes and lists **Skulk** first,
+   followed by **Ollama**, **llama.cpp**, **LM Studio**, **MLX**, or **Any
+   inference platform (plain folder)**.
+2. Choose a target platform and an optional new destination folder (leave it
+   blank to create a fresh folder inside Sovereign's handoffs directory;
+   existing folders are never overwritten).
+3. Sovereign verifies every byte and materializes an isolated handoff folder
+   with `.sovereign-handoff.json`, helper files (such as a `Modelfile` for
+   Ollama), and copyable run commands. On APFS (macOS) and Btrfs/XFS (Linux) on
+   the same filesystem, files are cloned with copy-on-write so no extra disk
+   blocks are used while your Library stays completely isolated.
 
 ## Your Library and Settings
 
@@ -208,6 +259,27 @@ external reachability. (**Help keep models available**, below, is different: it
 can ask your router to open a port.) A `.foxhandoff` sharing file refers to a
 supplier; it does not contain model files and cannot replace an offline
 recovery kit.
+
+Inside **Share**, Sovereign also offers two optional bridge exports below
+decentralized sharing, both running as tracked cancellable background jobs in
+**Activity**:
+
+- **Export IPFS CAR v1:** writes a deterministic, readback-verified `.car`
+  archive and gives you its exact root CIDv1 and `ipfs://` URI so you can pin or
+  share the copy on Kubo, Storacha, or any IPFS node.
+- **Also mirror to your Hugging Face account:** optionally publishes an
+  additional verified mirror to a repository under your own Hugging Face
+  namespace while keeping decentralized sharing as your primary safeguard. Enter
+  your target `username/repo` and choose public or private, click **Review
+  mirror & licence** to inspect the detected licence, warnings, and
+  `SOVEREIGN_PROVENANCE.md` preview, paste a Hugging Face **write** token (a
+  token entered in the mirror sheet stays strictly in memory and is never
+  written to disk or job receipts; or leave it blank to reuse a Settings token
+  stored in your OS keychain), confirm
+  responsibility, and choose **Publish mirror to Hugging Face**. Every mirror
+  embeds `SOVEREIGN_PROVENANCE.md` and `sovereign-manifest.json` so visitors
+  clearly see it is an independent preserved mirror and can recover the exact
+  manifest ID on Sovereign or Pirate Face if Hugging Face ever removes the repo.
 
 ## Help keep models available
 
@@ -304,6 +376,7 @@ it there.
 | Pirate Face sharing | People in that Pirate Face torrent's swarm see your computer's address | Yes, inside the sharing consent (when BitTorrent is included) | **Also share on Pirate Face** under **Change what's shared** |
 | Router port mapping | Your router opens ports so people outside can reach this computer | Yes, inside the sharing consent, when no public address is entered | **Ask my router to open port …** under **Change what's shared** |
 | One-hour public copy | Anyone who can reach the address can download that copy and sees your computer's address | No | **Stop** in Activity; it also ends on its own after one hour |
+| Also mirror to Hugging Face | huggingface.co receives the mirrored model files, `SOVEREIGN_PROVENANCE.md`, and `sovereign-manifest.json` under your account (public or private, as you choose); a token entered in the mirror sheet stays in memory only (a reused Settings token stays in your OS keychain) | No | Opt-in per copy inside **Share**; **Stop** cancels an active upload, and you control or delete the repo on Hugging Face |
 
 Some contacts happen whatever you choose: updating listings contacts
 registry.foxlight.ai, reading community mirror lists shows your address to those
