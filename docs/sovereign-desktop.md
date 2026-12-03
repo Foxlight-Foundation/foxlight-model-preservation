@@ -716,24 +716,114 @@ briefly. Peers in the public swarm see this computer's address.
 
 ### Adopting existing local models and restoring without doubling disk space
 
-In **Library → Add from folder**, you can point Sovereign at a model folder you
-already downloaded (such as a GGUF directory, LM Studio / llama.cpp folder, or a
-Hugging Face cache snapshot under `~/.cache/huggingface/hub/models--…/snapshots/…`).
-Sovereign scans regular files locally with no network call, detects format,
-repository/commit (for HF snapshots) and licence hints, hashes every selected
-file, and stores a verified Library copy without modifying or deleting your
-original files. If **Help keep models available** is on and the licence allows
-sharing, the adopted copy joins Sovereign and Pirate Face sharing automatically
-with zero re-download.
+In **Find**, pasting a Hugging Face URL or `owner/model`, a Pirate Face URL, a
+magnet URI, an IPFS or mirror URL, a manifest ID, or a local folder path is
+resolved offline (`desktop-resolve-input`) and opens the matching review or
+adoption flow immediately, showing how many bytes are already stored on disk.
+
+In **Library → Add from folder**, you can choose **Scan this computer** (which
+discovers local model folders read-only across common runtime locations and
+native Ollama manifests without contacting the network) or point Sovereign at a
+folder you already downloaded (such as a GGUF directory, LM Studio / llama.cpp
+folder, or a Hugging Face cache snapshot under
+`~/.cache/huggingface/hub/models--…/snapshots/…`). Sovereign hashes every
+selected file locally, optionally confirms origin hashes against Hugging Face
+without re-downloading weights (`desktop-adopt-confirm-origin`), and stores a
+verified Library copy (using copy-on-write cloning with full SHA-256 readback
+where the filesystem supports it) without modifying or deleting your original
+files. If **Help keep models available** is on and the licence allows sharing,
+the adopted copy joins Sovereign and Pirate Face sharing automatically with zero
+re-download.
 
 When restoring files onto the same APFS (macOS) or Btrfs/XFS (Linux) filesystem,
 Sovereign uses isolated copy-on-write clones (`fclonefileat` / `FICLONE`) before
-verifying every file's SHA-256 — avoiding duplicate disk usage while keeping the
-Library store completely isolated from changes. Activity also shows copyable
-restored paths and ready-to-use runner hints for `llama.cpp`, LM Studio and
-Ollama without installing or executing any runtime. On macOS, closing the
-Sovereign window leaves it running quietly from the menu bar so sharing and
-active jobs continue until you choose **Quit Sovereign**.
+verifying every file's SHA-256, avoiding duplicate disk usage while keeping the
+Library store completely isolated from changes. On macOS, Windows, and Linux,
+closing the Sovereign window leaves it running quietly from the menu bar or
+system tray so sharing and active jobs continue until you choose **Quit
+Sovereign**.
+
+### Use this model (explicit runtime handoff)
+
+On any saved copy in **Library**, **Use this model** opens the runtime handoff
+sheet (`desktop-runtimes-detect`, `desktop-runtime-handoff`):
+
+- Sovereign detects installed local inference platforms on this machine and
+  presents **Skulk** first, followed by **Ollama**, **llama.cpp**, **LM
+  Studio**, **MLX**, and **Any inference platform (plain folder)**.
+- Choosing a platform verifies every stored object by SHA-256 and materializes a
+  fresh, isolated handoff folder (refusing existing directories so nothing is
+  ever overwritten) with `.sovereign-handoff.json`, platform helper files (such
+  as an Ollama `Modelfile`), and exact copyable run commands.
+- On APFS, Btrfs, and XFS on the same filesystem, files are materialized via
+  copy-on-write clones with zero extra disk blocks. Sovereign never installs a
+  runtime, starts inference, or executes model code.
+
+### IPFS CAR export and Also mirror to Hugging Face
+
+Inside **Library → Share**, below the primary decentralized sharing controls,
+Sovereign provides two optional bridge exports that run as durable, cancellable
+Activity jobs (`car_export`, `hf_mirror`) with idempotent `operation_id` replay
+protection:
+
+- **Export IPFS CAR v1 (`desktop-car-export`):** builds a deterministic,
+  self-verified IPFS CAR v1 archive (`.car`), verifies every exported block on
+  readback, and records the output file path, exact root CIDv1, and `ipfs://`
+  URI in both the Share sheet and **Activity** so you can pin or distribute it
+  through Kubo, Storacha, or any IPFS node.
+- **Also mirror to your Hugging Face account (`desktop-hf-mirror-review`,
+  `desktop-hf-mirror-publish`):** strictly opt-in alongside decentralized
+  preservation (never instead of it).
+  1. Enter a target repository under your own Hugging Face namespace
+     (`username/repo`) and choose whether to create it as private or public.
+  2. Choose **Review mirror & licence**. Sovereign verifies the archive offline,
+     checks the detected licence against its default open-redistribution list,
+     surfaces responsibility warnings, and previews `SOVEREIGN_PROVENANCE.md`.
+  3. Supply a scoped Hugging Face **write** token (`hf_…`, or reuse a Settings
+     token with write scope) and tick the explicit confirmation checkbox. The
+     write token stays strictly in memory for the active job and is never
+     written to disk, logs, or Activity job receipts.
+  4. Choose **Publish mirror to Hugging Face**. Sovereign talks directly to
+     `https://huggingface.co` over HTTPS (zero `huggingface_hub` dependency),
+     refuses to publish if an existing target repository's public/private
+     visibility differs from your selection (`hf_mirror_visibility_mismatch`),
+     uploads files of 5 MiB or larger through Git LFS batch transfers (skipping
+     objects already stored on HF LFS), and publishes one atomic NDJSON commit
+     embedding `SOVEREIGN_PROVENANCE.md` and `sovereign-manifest.json` (never
+     overwriting captured archive files).
+  5. Both embedded files clearly label the repository as an **independent
+     preserved mirror** (not an official author release) and record the exact
+     Sovereign manifest ID and file SHA-256 hashes so visitors can independently
+     verify or recover the copy from Sovereign mirrors or Pirate Face if Hugging
+     Face removes it. Activity retains the resulting repository and commit URL
+     receipt.
+
+### Portable offline USB drives and signed collections
+
+- **Save to USB / Offline Drive (`desktop-portable-drive-export`, CLI
+  `portable-drive-export` / `portable-drive-verify`):** from **Library →
+  Portable drive**, select one or more verified copies and an optional new
+  folder on a USB stick or external drive. The tracked `portable_export`
+  Activity job copies every verified object, writes `PORTABLE_MANIFEST.json`,
+  `SHA256SUMS`, a plain-English `README.txt` with usage notes for Skulk, Ollama,
+  llama.cpp, LM Studio, and MLX, and a zero-dependency `verify_offline.py`
+  script, then reads back and checks every byte before finishing. A Library copy
+  in use by an active portable export cannot be removed until the job finishes
+  or is stopped. Anyone can verify the drive offline with `python3
+  verify_offline.py` without installing Sovereign. Portable folders are
+  unencrypted; use OS disk encryption (FileVault, LUKS, or BitLocker) when
+  physical confidentiality is needed.
+- **Signed collections & budget planner (`desktop-collection-plan`, CLI
+  `collection-plan`):** from **Plan a collection**, paste a DSSE-signed
+  collection manifest (in its own collection domain) alongside the curator's
+  independent trust profile JSON, set a disk budget in GiB, and choose a
+  priority rule (`rarest_first`, `compact_first`, or `listed_order`). Sovereign
+  verifies the signature offline, reports which models are already safeguarded
+  in your Library, selects candidates strictly within your budget without ever
+  evicting existing copies, highlights rare copies, and lets you open the normal
+  exact-manifest review for each selected model. Local impact counters and
+  scarcity cues (`desktop-impact-read`) are computed strictly locally with zero
+  telemetry.
 
 Mirrors list the torrents they share at
 `/.well-known/sovereign/torrents.json` (`sovereign.mirror-torrents.v1`,
