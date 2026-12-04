@@ -30,14 +30,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+        runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
         working-directory: capability
     steps:
+      - working-directory: ${{ github.workspace }}
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
@@ -48,11 +50,11 @@ jobs:
           version: '0.13.5'
           python-version: '3.13'
           enable-cache: false
-      - run: uv sync --frozen --all-extras --group managed --group author
+      - run: uv sync --frozen --managed-python --all-extras --group managed --group author
       - run: uv run --no-sync ruff check
       - run: uv run --no-sync ruff format --check
       - run: uv run --no-sync basedpyright
-      - run: uv run --no-sync pytest -q --tb=short
+      - run: uv run --no-sync pytest -q --tb=short --basetemp="$RUNNER_TEMP/mp-test"
 
   plan:
     needs: qualify
@@ -98,6 +100,8 @@ jobs:
             platform: linux-glibc-x86_64
           - runner: ubuntu-24.04-arm
             platform: linux-glibc-aarch64
+          - runner: windows-2025
+            platform: windows-x86_64
     uses: ./.github/workflows/managed-build-runtime.yml
     with:
       runner: ${{ matrix.runner }}
@@ -193,10 +197,10 @@ jobs:
             --permission 'Read local preservation inventory and control explicitly requested Core-owned preservation jobs'
             --lock "$GITHUB_WORKSPACE/capability/managed/uv.lock" --reference "$WORK/reference.json"
             --output "$WORK/feed" --trust-output "$WORK/public-trust.json")
-          for platform in macos-arm64 linux-glibc-x86_64 linux-glibc-aarch64; do
+          for platform in macos-arm64 linux-glibc-x86_64 linux-glibc-aarch64 windows-x86_64; do
             args+=(--platform "$platform")
           done
-          for platform in macos-arm64 linux-glibc-x86_64 linux-glibc-aarch64; do
+          for platform in macos-arm64 linux-glibc-x86_64 linux-glibc-aarch64 windows-x86_64; do
             args+=("$WORK/built/sovereign-managed-runtime-$platform/release")
           done
           cd "$WORK"
@@ -230,6 +234,8 @@ jobs:
             platform: linux-glibc-x86_64
           - runner: ubuntu-24.04-arm
             platform: linux-glibc-aarch64
+          - runner: windows-2025
+            platform: windows-x86_64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     defaults:
@@ -237,6 +243,8 @@ jobs:
         shell: bash
         working-directory: capability
     steps:
+      - working-directory: ${{ github.workspace }}
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
@@ -268,36 +276,53 @@ jobs:
           git init -q "$work/core"
           git -C "$work/core" fetch -q --depth=1 "https://github.com/$repository.git" "$commit"
           git -C "$work/core" checkout -q FETCH_HEAD
-          uv sync --project "$work/core" --frozen
-          UV_PROJECT_ENVIRONMENT="$work/public-runtime" uv sync --project managed --frozen --group qualification
-          "$work/core/.venv/bin/python" -I - "$work" <<'PYTHON'
+          uv sync --project "$work/core" --frozen --managed-python
+          UV_PROJECT_ENVIRONMENT="$work/public-runtime" uv sync --project managed --frozen --managed-python --group qualification
+          core_py="$work/core/.venv/bin/python"
+          core_pyright="$work/core/.venv/bin/basedpyright"
+          pub_site="$work/public-runtime/lib/python3.13/site-packages"
+          if [ -f "$work/core/.venv/Scripts/python.exe" ]; then
+            core_py="$work/core/.venv/Scripts/python.exe"
+            core_pyright="$work/core/.venv/Scripts/basedpyright.exe"
+            pub_site="$work/public-runtime/Lib/site-packages"
+          fi
+          echo "CORE_PY=$core_py" >> "$GITHUB_ENV"
+          echo "PUB_SITE=$pub_site" >> "$GITHUB_ENV"
+          "$core_py" -I - "$work" "$pub_site" <<'PYTHON'
           import json, sys
           from pathlib import Path
-          work = Path(sys.argv[1])
+          work, pub_site = Path(sys.argv[1]), Path(sys.argv[2])
           config = {
               "typeCheckingMode": "strict",
               "include": [str(Path.cwd() / "managed/qualify_runtime.py")],
-              "extraPaths": [str(work / "core/src"), str(work / "public-runtime/lib/python3.13/site-packages")],
+              "extraPaths": [str(work / "core/src"), str(pub_site)],
           }
           (work / "pyrightconfig.json").write_text(json.dumps(config))
           PYTHON
-          "$work/core/.venv/bin/basedpyright" --project "$work/pyrightconfig.json" --pythonpath "$work/core/.venv/bin/python"
+          "$core_pyright" --project "$work/pyrightconfig.json" --pythonpath "$core_py"
       - name: Exercise actual installed child and real durable Core job
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
-          "$WORK/core/.venv/bin/python" -I - "$WORK" "$RUNNER_TEMP/sovereign-managed-feed" "$GITHUB_WORKSPACE/capability/managed/qualify_runtime.py" <<'PYTHON'
+          cat > "$WORK/run_qualify.py" <<'PYTHON'
           import os, pydantic, runpy, sys
           from pathlib import Path
-          work, feed, script = map(Path, sys.argv[1:])
+          work, feed, script, pub_site = map(Path, sys.argv[1:])
           os.environ["SKULK_HOME"] = str(work / "core-home")
           os.environ["PYTHONPATH"] = str(work / "core/src")
           # Keep frozen Core dependencies first. Only missing owner/SDK modules
           # resolve in the separately frozen public runtime environment.
           sys.path.insert(0, str(work / "core/src"))
-          sys.path.append(str(work / "public-runtime/lib/python3.13/site-packages"))
+          sys.path.append(str(pub_site))
           sys.argv = [str(script), "--feed", str(feed), "--work", str(work / "journey")]
           runpy.run_path(str(script), run_name="__main__")
           PYTHON
+          if [ "$PLATFORM" = "windows-x86_64" ]; then
+            "$CORE_PY" "$WORK/core/scripts/run_as_ordinary_windows_user.py" python -I "$WORK/run_qualify.py" "$WORK" "$RUNNER_TEMP/sovereign-managed-feed" "$GITHUB_WORKSPACE/capability/managed/qualify_runtime.py" "$PUB_SITE"
+          else
+            "$CORE_PY" -I "$WORK/run_qualify.py" "$WORK" "$RUNNER_TEMP/sovereign-managed-feed" "$GITHUB_WORKSPACE/capability/managed/qualify_runtime.py" "$PUB_SITE"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sovereign-managed-installed-${{ matrix.platform }}

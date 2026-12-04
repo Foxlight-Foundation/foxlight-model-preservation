@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -24,6 +23,11 @@ from typing import cast
 
 import httpx
 import yaml
+
+if sys.platform == "win32":
+    raise SystemExit("foxlight-preservation-preview is supported on POSIX only")
+
+import fcntl  # noqa: E402
 
 # Updated only after the compatible Core candidate is integrated and verified.
 CORE_REVISION = "2cb8c3c29ac936cc2749302a4e3a4d73aa25de86"

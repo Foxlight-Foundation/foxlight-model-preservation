@@ -11,7 +11,7 @@ import yaml
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
-    reason="Managed distribution jobs run on macOS/Linux, not Windows or WSL.",
+    reason="Distribution plan shell steps run in POSIX bash on Linux.",
 )
 
 
