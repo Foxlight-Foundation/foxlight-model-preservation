@@ -95,7 +95,7 @@ jobs:
             --lock managed/uv.lock --spec capability.toml --native-candidate --output "$WORK/wheelhouse" > "$WORK/wheelhouse.json"
           # Only this build job imports the application source. The final
           # signing job installs no application, Core or owner package.
-          PYTHONPATH="$GITHUB_WORKSPACE/capability/src" "$AUTHOR_PY" managed/make_manifest.py --output "$WORK/manifest.json"
+          PYTHONPATH="$GITHUB_WORKSPACE/capability/src" "$AUTHOR_PY" managed/make_manifest.py --output "$WORK/private/manifest.json"
           "$AUTHOR_PY" -I - "$WORK" "$PUBLISHER" <<'PY'
           import sys, time
           from pathlib import Path
@@ -105,13 +105,13 @@ jobs:
           work, publisher = Path(sys.argv[1]), sys.argv[2]
           assert publisher in {"foxlight", "qualification"}
           key = Ed25519PrivateKey.generate()
-          atomic_private(work / "job.key", key.private_bytes_raw())
+          atomic_private(work / "private/job.key", key.private_bytes_raw())
           trust = PublisherTrust(revision=1, expires_at=int(time.time()) + 86400,
               publishers={publisher: key.public_key().public_bytes_raw().hex()})
-          atomic_private(work / "public-trust.json", trust.model_dump_json().encode())
+          atomic_private(work / "private/public-trust.json", trust.model_dump_json().encode())
           PY
           "$AUTHOR_PY" -I - sign \
-            --spec capability.toml --manifest "$WORK/manifest.json" --private-key "$WORK/job.key" \
+            --spec capability.toml --manifest "$WORK/private/manifest.json" --private-key "$WORK/private/job.key" \
             --publisher "$PUBLISHER" --sequence "$SEQUENCE" --expires-at "$EXPIRES_AT" \
             --state-schema preservation-library-controls-v1 \
             --permission 'Read local preservation inventory and control explicitly requested Core-owned preservation jobs' \
@@ -128,7 +128,7 @@ jobs:
           sys.argv = ["skulk-cap", *sys.argv[1:]]
           main()
           PY
-          rm "$WORK/job.key"
+          rm "$WORK/private/job.key"
           rm -f "$WORK/release/.verify.pyz"
       - name: Install the separate full Core verifier
         if: ${{ !inputs.reference }}
@@ -147,7 +147,7 @@ jobs:
           work, baseline = Path(sys.argv[1]), Path(sys.argv[2])
           sys.path.insert(0, str(work / "core/src"))
           from skulk.extensions.runtime_artifacts import RuntimeTrust, measure_host, verified_artifacts, verify_runtime
-          trust = RuntimeTrust.model_validate_json((work / "public-trust.json").read_bytes())
+          trust = RuntimeTrust.model_validate_json((work / "private/public-trust.json").read_bytes())
           host = measure_host()
           assert host.skulk_version == json.loads(baseline.read_text())["version"]
           runtime = verify_runtime((work / "release/release.json").read_bytes(), trust, host, now=int(time.time()))
@@ -173,13 +173,13 @@ jobs:
           PY
       - name: Delete disposable private material
         if: always()
-        run: rm -f "$WORK/job.key"
+        run: rm -f "$WORK/private/job.key"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sovereign-managed-runtime-${{ inputs.reference && 'reference' || inputs.platform }}
           path: |
             ${{ runner.temp }}/sovereign-managed-runtime/release/
-            ${{ runner.temp }}/sovereign-managed-runtime/public-trust.json
+            ${{ runner.temp }}/sovereign-managed-runtime/private/public-trust.json
             ${{ runner.temp }}/sovereign-managed-runtime/build.json
             ${{ runner.temp }}/sovereign-managed-runtime/wheelhouse.json
           if-no-files-found: error

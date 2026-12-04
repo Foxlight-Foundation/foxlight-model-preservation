@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -11,14 +12,18 @@ import pytest
 
 pytest.importorskip("skulk_capability_sdk", reason="optional managed adapter")
 
+from skulk_capability_sdk._local_ipc import start_local_server
 from skulk_capability_sdk.contracts import Health, Hello, Shutdown, Startup, canonical
+from skulk_capability_sdk.storage import open_private_create
 from skulk_capability_sdk.wire import read_message, write_message
 
 from foxlight_preservation_library.contracts import build_manifest
 
 
 async def test_link_health_reports_url_without_a_proxy_port() -> None:
-    with tempfile.TemporaryDirectory(prefix="mp-wire-", dir="/tmp") as temporary:
+    with tempfile.TemporaryDirectory(
+        prefix="mp-wire-", dir=None if sys.platform == "win32" else "/tmp"
+    ) as temporary:
         root = Path(temporary)
         connection: asyncio.Future[
             tuple[asyncio.StreamReader, asyncio.StreamWriter]
@@ -27,7 +32,7 @@ async def test_link_health_reports_url_without_a_proxy_port() -> None:
         def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             connection.set_result((reader, writer))
 
-        server = await asyncio.start_unix_server(accept, path=str(root / "control"))
+        server = await start_local_server(accept, root / "control")
         manifest = build_manifest(executable=sys.executable, executable_sha256="a" * 64)
         startup = Startup(
             socket=str(root / "control"),
@@ -37,20 +42,36 @@ async def test_link_health_reports_url_without_a_proxy_port() -> None:
             transport_id="transport",
             manifest=manifest,
         )
-        with tempfile.TemporaryFile() as stream:
-            _ = stream.write(canonical(startup))
-            stream.seek(0)
-            process = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-m",
-                "foxlight_preservation_library.child",
-                "--config-fd",
-                str(stream.fileno()),
-                pass_fds=(stream.fileno(),),
-                cwd=root,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
+        startup_fd = open_private_create(root / "startup.json", exclusive=True)
+        try:
+            _ = os.write(startup_fd, canonical(startup))
+            os.lseek(startup_fd, 0, os.SEEK_SET)
+            if sys.platform == "win32":
+                process = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    "-m",
+                    "foxlight_preservation_library.child",
+                    "--config-fd",
+                    "0",
+                    stdin=startup_fd,
+                    cwd=root,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+            else:
+                process = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    "-m",
+                    "foxlight_preservation_library.child",
+                    "--config-fd",
+                    str(startup_fd),
+                    pass_fds=(startup_fd,),
+                    cwd=root,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+        finally:
+            os.close(startup_fd)
         writer: asyncio.StreamWriter | None = None
         try:
             async with asyncio.timeout(10):
