@@ -263,12 +263,16 @@ jobs:
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/sovereign-installed"
-          mkdir -m 700 "$work"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            mkdir -p "$work"
+          else
+            mkdir -m 700 "$work"
+            # Artifact transport normalizes modes; restore the private input
+            # policy before Core reads the otherwise unchanged signed bytes.
+            find "$RUNNER_TEMP/sovereign-managed-feed" -type d -exec chmod 700 {} +
+            find "$RUNNER_TEMP/sovereign-managed-feed" -type f -exec chmod 600 {} +
+          fi
           echo "WORK=$work" >> "$GITHUB_ENV"
-          # Artifact transport normalizes modes; restore the private input
-          # policy before Core reads the otherwise unchanged signed bytes.
-          find "$RUNNER_TEMP/sovereign-managed-feed" -type d -exec chmod 700 {} +
-          find "$RUNNER_TEMP/sovereign-managed-feed" -type f -exec chmod 600 {} +
           repository=$(jq -r .repository managed/skulk-baseline.json)
           commit=$(jq -r .commit managed/skulk-baseline.json)
           [ "$repository" = Foxlight-Foundation/Skulk ]
@@ -319,9 +323,9 @@ jobs:
           runpy.run_path(str(script), run_name="__main__")
           PYTHON
           if [ "$PLATFORM" = "windows-x86_64" ]; then
-            "$CORE_PY" "$WORK/core/scripts/run_as_ordinary_windows_user.py" python -I "$WORK/run_qualify.py" "$WORK" "$RUNNER_TEMP/sovereign-managed-feed" "$GITHUB_WORKSPACE/capability/managed/qualify_runtime.py" "$PUB_SITE"
+            "$CORE_PY" "$WORK/core/scripts/run_as_ordinary_windows_user.py" python -I -X utf8 "$WORK/run_qualify.py" "$WORK" "$RUNNER_TEMP/sovereign-managed-feed" "$GITHUB_WORKSPACE/capability/managed/qualify_runtime.py" "$PUB_SITE"
           else
-            "$CORE_PY" -I "$WORK/run_qualify.py" "$WORK" "$RUNNER_TEMP/sovereign-managed-feed" "$GITHUB_WORKSPACE/capability/managed/qualify_runtime.py" "$PUB_SITE"
+            "$CORE_PY" -I -X utf8 "$WORK/run_qualify.py" "$WORK" "$RUNNER_TEMP/sovereign-managed-feed" "$GITHUB_WORKSPACE/capability/managed/qualify_runtime.py" "$PUB_SITE"
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
