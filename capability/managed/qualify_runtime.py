@@ -255,10 +255,24 @@ async def qualify(feed: Path, work: Path) -> None:
     listener.bind(("127.0.0.1", 0))
     listener.listen(64)
     port = listener.getsockname()[1]
-    web = uvicorn.Server(
-        uvicorn.Config(app, access_log=False, log_level="critical", lifespan="off")
-    )
-    web_task = asyncio.create_task(web.serve(sockets=[listener]))
+    if sys.platform == "win32":
+        listener.close()
+        web = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host="127.0.0.1",
+                port=port,
+                access_log=False,
+                log_level="critical",
+                lifespan="off",
+            )
+        )
+        web_task = asyncio.create_task(web.serve())
+    else:
+        web = uvicorn.Server(
+            uvicorn.Config(app, access_log=False, log_level="critical", lifespan="off")
+        )
+        web_task = asyncio.create_task(web.serve(sockets=[listener]))
     root = work / "manager"
     secure_directory(root)
     atomic_private(root / "publisher-trust.json", trust.model_dump_json().encode())
@@ -268,6 +282,13 @@ async def qualify(feed: Path, work: Path) -> None:
         .model_dump_json()
         .encode(),
     )
+    release_source = candidate.parent
+    if sys.platform == "win32":
+        release_source = work / "private-candidate"
+        secure_directory(release_source)
+        for item in sorted(candidate.parent.iterdir()):
+            if item.is_file():
+                atomic_private(release_source / item.name, item.read_bytes())
     selector = RuntimeSelector(root)
     phases: list[JsonValue] = []
     try:
@@ -276,7 +297,7 @@ async def qualify(feed: Path, work: Path) -> None:
                 assert not web_task.done()
                 await asyncio.sleep(0.05)
         staged = await RuntimeInstaller(root).stage(
-            candidate.read_bytes(), candidate.parent
+            (release_source / "release.json").read_bytes(), release_source
         )
         assert staged.state == "staged"
         selected = await selector.activate(

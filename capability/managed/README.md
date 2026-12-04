@@ -5,12 +5,11 @@ The capability owns its interface and translates reviewed requests; Core retains
 storage, keys, durable jobs and byte workers. Closing or restarting Library does
 not cancel a Core job. Preserving never starts model inference or sharing.
 
-This SDK1 consumer candidate uses the public SDK **1.0.1**, public author
-tools **0.2.0**, owner **0.18.1**, and native kernel **0.7.0**. These are
+This SDK1 consumer candidate uses the public SDK **1.0.3**, public author
+tools **0.2.4**, owner **0.18.2**, and native kernel **0.7.2**. These are
 immutable published packages; the managed application remains a release candidate.
-The managed runtime targets CPython3.13 on macOS ARM64 and glibc Linux x86_64/ARM64
-(glibc2.34 or newer), with Skulk `>=2.0.3,<3`. Windows standalone desktop support
-does not imply Windows managed capability hosting.
+The managed runtime targets CPython 3.13 on macOS ARM64, glibc Linux x86_64/ARM64
+(glibc 2.34 or newer), and Windows x86_64, with Skulk `>=2.0.3,<3`.
 
 The standalone core is 0.41.0 and Library is 0.37.0. Its base and desktop
 wheel dependencies do not include the SDK, owner, kernel or publisher. SDK and
@@ -18,8 +17,7 @@ publisher acquisition are opt-in groups using exact public asset URLs and
 hash-locked dependencies. The separate `managed/uv.lock` is the managed runtime
 recipe; its opt-in `qualification` group adds the disposable driver's HTTP server
 without including it in the shipped runtime closure. No private repository
-credential is required. The tools0.2.0 wheel retains its original `v1.0.0`
-release URL; SDK1.0.1 does not replace that immutable asset.
+credential is required.
 
 ## Contributor checks
 
@@ -50,8 +48,9 @@ non-code resources, including that definition and the unchanged interface.
 
 The **Sovereign managed SDK1 candidate** workflow:
 
-1. Runs native managed and standalone-adapter source checks on all three
-   supported managed platforms.
+1. Runs native managed and standalone-adapter source checks on all four
+   supported managed platforms (`macos-arm64`, `linux-glibc-x86_64`,
+   `linux-glibc-aarch64`, and `windows-x86_64`).
 2. Installs a separate hash-locked public author environment without the
    application, Core, owner or kernel. Builds each complete platform runtime
    and an independent macOS reference. The build job imports only the selected
@@ -73,7 +72,7 @@ The **Sovereign managed SDK1 candidate** workflow:
    receipt is uploaded, without service roots, keys or bearer URLs.
 
 The Core source is pinned in `skulk-baseline.json` to accepted `dev` commit
-`0873655451d66ed54a76153b3df5ffa0d55cf30b` (2.0.3, bindings 0.2.13).
+`9882a1ab47b8b973d5a59bd711112e733657aa1b` (2.0.3, bindings 0.2.13).
 Matched host packages and final release
 qualification remain separate gates.
 
@@ -84,9 +83,9 @@ coordinated release remain ahead.
 
 ## Production distribution
 
-The managed application uses public SDK 1.0.1, tools 0.2.0, kernel 0.7.0 and
-owner 0.18.1. Its current installed comparison is the accepted Skulk `dev`
-commit `0873655451d66ed54a76153b3df5ffa0d55cf30b` (2.0.3, bindings 0.2.13).
+The managed application uses public SDK 1.0.3, tools 0.2.4, kernel 0.7.2 and
+owner 0.18.2. Its current installed comparison is the accepted Skulk `dev`
+commit `9882a1ab47b8b973d5a59bd711112e733657aa1b` (2.0.3, bindings 0.2.13).
 The matching Skulk preview host is required; publishing this capability does
 not publish a stable Skulk release or change standalone Sovereign dependencies.
 The first managed listing and application surface use the **Sovereign** product
@@ -94,7 +93,7 @@ name. Only these display titles change; the complete descriptor, settings,
 governance and state contracts retain their measured original meanings.
 
 The central capability publisher dispatches this reviewed workflow by full
-commit, builds all three platforms and an independent rebuild, then verifies
+commit, builds all four platforms and an independent rebuild, then verifies
 and signs using its existing protected environment. The signing job imports
 only the hash-locked public tools, never the application, Core, owner or kernel.
 Production keys are not copied to the public source repository. Public PRs and
