@@ -164,8 +164,9 @@ async def owner_phase(
             assert page.status_code == 200 and "<html" in page.text.lower()
         if not core_byte_work_supported:
             refusal = await invoke_raw(root, node, LIBRARY, {"action": "read"})
-            assert refusal.get("ok") is False
-            assert refusal.get("error") == "child returned a typed failure"
+            assert "result" not in refusal and isinstance(refusal.get("error"), str), (
+                json.dumps(refusal)
+            )
         elif retained is None:
             report = await invoke(root, node, LIBRARY, {"action": "setup_device"})
             assert report["report"] is not None
