@@ -12,8 +12,12 @@ published by the reviewed `linux-release.yml` workflow at
 checksums and detached GitHub build provenance. The signed APT repository is a
 separate publication step; CI artifacts alone are not that channel.
 
-The current recipe is **0.1.0 revision 21**, paired with the authenticated public
-core 0.41.0 / Library 0.37.0 cohort, adding universal paste-anything intake,
+The current recipe is **0.1.0 revision 22**, paired with the authenticated public
+core 0.41.0 / Library 0.38.0 cohort. Library 0.38.0 is a maintenance update for the desktop: its user-facing
+features are unchanged from the previous recipe (the new Library page names the
+model-store host when it is opened inside Skulk on another node, and the managed
+capability gained Windows support); native package publication, signed apt indexes and guided setup remain separate gates.
+Revision 21, paired with core 0.41.0 / Library 0.37.0, added universal paste-anything intake,
 zero-copy local runtime discovery and adoption, explicit **Use this model**
 runtime handoffs (Skulk first), deterministic IPFS CAR v1 export, opt-in
 **Also mirror to Hugging Face** with provenance cards, decentralized signed
@@ -309,8 +313,12 @@ Skulk, capability SDK, model runtime, GPU or hosted account. Sharing is opt-in.
 To remove the software, use `sudo apt remove foxlight-sovereign`. The Library,
 models, provenance and saved recovery files remain under your control.
 
-The current recipe is **0.1.0 revision 21**, paired with the authenticated public
-core 0.41.0 / Library 0.37.0 cohort, adding universal paste-anything intake,
+The current recipe is **0.1.0 revision 22**, paired with the authenticated public
+core 0.41.0 / Library 0.38.0 cohort. Library 0.38.0 is a maintenance update for the desktop: its user-facing
+features are unchanged from the previous recipe (the new Library page names the
+model-store host when it is opened inside Skulk on another node, and the managed
+capability gained Windows support); native package publication, signed apt indexes and guided setup remain separate gates.
+Revision 21, paired with core 0.41.0 / Library 0.37.0, added universal paste-anything intake,
 zero-copy local runtime discovery and adoption, explicit **Use this model**
 runtime handoffs (Skulk first), deterministic IPFS CAR v1 export, opt-in
 **Also mirror to Hugging Face** with provenance cards, decentralized signed

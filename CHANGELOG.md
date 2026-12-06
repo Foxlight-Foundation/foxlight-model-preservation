@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Pin the Sovereign Mac build27, Linux revision 22 and Windows build5 recipes to
+  the authenticated Library 0.38.0 installation archive (sha256 `a23b3471…`,
+  source `57e8146b`; its desktop lock carries core 0.41.0 and libtorrent
+  2.0.14). Native signing, notarization, apt publication and qualification
+  remain separate gates.
+
 - Install docs point at the public 0.41.0 cohort: core 0.41.0, Library 0.37.0,
   Mac build 26, Windows build 4, Linux revision 21 (guided setup 0.1.19,
   graphical setup 0.1.21) and `sovereign-mirror:0.41.0`.

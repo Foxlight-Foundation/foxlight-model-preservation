@@ -6,6 +6,12 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Pin the Sovereign Mac build27, Linux revision 22 and Windows build5 recipes to
+  the authenticated Library 0.38.0 installation archive (sha256 `a23b3471…`,
+  source `57e8146b`; its desktop lock carries core 0.41.0 and libtorrent
+  2.0.14). Native signing, notarization, apt publication and qualification
+  remain separate gates.
+
 ## 0.38.0
 
 - Requires core 0.41.0 (unchanged).

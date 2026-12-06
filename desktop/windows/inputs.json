@@ -1,13 +1,13 @@
 {
   "schema_version": "sovereign.windows-inputs.v1",
   "version": "0.1.0",
-  "build_number": "4",
+  "build_number": "5",
   "architecture": "x64",
   "minimum_windows": "10.0.22000",
   "library": {
-    "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.37.0/foxlight-preservation-library-0.37.0-install.zip",
-    "sha256": "5057ff42e61885b773ce332728f20c5d8d837b3b85eb700b29f1592b93f1d4b1",
-    "source_revision": "d10a64f25067a962448b5d2c04dc827a318d4ff8"
+    "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.38.0/foxlight-preservation-library-0.38.0-install.zip",
+    "sha256": "a23b3471ce613c74009b34e9e4ac42f0dde73bbd8805b0c28ffee00ff019ba96",
+    "source_revision": "57e8146beea067e70bc414857b4d2c7b1fa08384"
   },
   "python": {
     "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260408/cpython-3.13.13%2B20260408-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
