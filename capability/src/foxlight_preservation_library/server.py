@@ -741,6 +741,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if relative.startswith("api/library"):
             self._control(app, relative.removeprefix("api/"), {})
             return
+        if relative == "api/model-store-host":
+            self._model_store_host(app)
+            return
         name = relative or "index.html"
         if (
             "?" in name
@@ -947,6 +950,21 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             )
             return
         self._control(app, relative.removeprefix("api/"), body)
+
+    def _model_store_host(self, app: LibraryServer) -> None:
+        """Name the node that owns the model store, for a page opened elsewhere."""
+        future = asyncio.run_coroutine_threadsafe(
+            app.client.model_store_host(), app.loop
+        )
+        try:
+            value = future.result(timeout=12)
+            self._reply(200, json.dumps(value).encode(), "application/json")
+        except concurrent.futures.TimeoutError:
+            _ = future.cancel()
+            self._reply(503, b'{"error":"host_unavailable"}')
+        except (CoreRefused, ValueError, OSError) as error:
+            code = str(error) if isinstance(error, CoreRefused) else "host_unavailable"
+            self._reply(409, json.dumps({"error": code}).encode())
 
     def _metadata(
         self,
