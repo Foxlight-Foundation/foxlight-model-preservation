@@ -28,6 +28,7 @@ from skulk.extensions.runtime_selection import RuntimeSelector
 from skulk.extensions.runtime_service import RuntimeService
 from skulk.store.model_store import ModelStore
 from skulk.store.preservation_host import PreservationHost
+from skulk.store.preservation_journal import PreservationHostError
 from skulk.store.tests.test_preservation_export import make_preservation_installation
 from skulk_capability_nodes.configuration import Settings
 from skulk_capability_nodes.management import (
@@ -55,19 +56,19 @@ def object_value(value: JsonValue) -> dict[str, JsonValue]:
     return OBJECT.validate_python(value)
 
 
-async def invoke(
+async def invoke_raw(
     root: Path,
     node: dict[str, JsonValue],
     capability: str,
     payload: dict[str, JsonValue],
 ) -> dict[str, JsonValue]:
-    """Use the protected ordinary owner channel and exact installed descriptor."""
+    """Send a bounded InvokeRequest through the protected ordinary owner channel."""
     descriptor = next(
         item
         for item in OBJECTS.validate_python(node["descriptors"])
         if item["id"] == capability
     )
-    response = await request(
+    return await request(
         root,
         InvokeRequest(
             node_id=STRING.validate_python(node["node_id"]),
@@ -84,6 +85,16 @@ async def invoke(
             ),
         ),
     )
+
+
+async def invoke(
+    root: Path,
+    node: dict[str, JsonValue],
+    capability: str,
+    payload: dict[str, JsonValue],
+) -> dict[str, JsonValue]:
+    """Use the protected ordinary owner channel and exact installed descriptor."""
+    response = await invoke_raw(root, node, capability, payload)
     # The authenticated management API unwraps Result after validating it.
     return object_value(response["result"])
 
@@ -92,6 +103,8 @@ async def owner_phase(
     root: Path,
     core_url: str,
     retained: dict[str, JsonValue] | None,
+    *,
+    core_byte_work_supported: bool = True,
 ) -> tuple[dict[str, JsonValue], str]:
     """Open the actual child, configure once, preserve and reopen its Core job."""
     stop = asyncio.Event()
@@ -149,7 +162,12 @@ async def owner_phase(
         async with httpx.AsyncClient(trust_env=False, timeout=10) as client:
             page = await client.get(url)
             assert page.status_code == 200 and "<html" in page.text.lower()
-        if retained is None:
+        if not core_byte_work_supported:
+            refusal = await invoke_raw(root, node, LIBRARY, {"action": "read"})
+            assert "result" not in refusal and isinstance(refusal.get("error"), str), (
+                json.dumps(refusal)
+            )
+        elif retained is None:
             report = await invoke(root, node, LIBRARY, {"action": "setup_device"})
             assert report["report"] is not None
             report = object_value(
@@ -191,7 +209,7 @@ async def owner_phase(
             "settings": hashlib.sha256(
                 read_private(child / "settings.json")
             ).hexdigest(),
-            "operation_id": OPERATION,
+            "operation_id": OPERATION if core_byte_work_supported else None,
         }
         if retained is not None:
             assert snapshot == retained
@@ -231,6 +249,7 @@ async def qualify(feed: Path, work: Path) -> None:
     ), "real Core bindings required"
     assert not work.exists()
     secure_directory(work)
+    work = work.resolve()
     trust = await runtime_authority(feed, work)
     platform = measure_host().platform
     (candidate,) = feed.glob(f"{BUNDLE}/*/{platform}/release.json")
@@ -238,13 +257,19 @@ async def qualify(feed: Path, work: Path) -> None:
     assert signed.runtime.release.publisher == (
         "qualification" if (feed / "throwaway-trust.json").exists() else "foxlight"
     )
-    installed = make_preservation_installation(work / "synthetic", "assistant")
-    store = ModelStore(installed.primary.parent)
-    preservation = PreservationHost(
-        store, work / "byte-owner", custom_cards=work / "custom-cards"
-    )
+    core_byte_work_supported = sys.platform != "win32"
+    preservation: PreservationHost | None = None
+    store: ModelStore | None = None
+    if core_byte_work_supported:
+        installed = make_preservation_installation(work / "synthetic", "assistant")
+        store = ModelStore(installed.primary.parent)
+        preservation = PreservationHost(
+            store, work / "byte-owner", custom_cards=work / "custom-cards"
+        )
 
     async def provider() -> PreservationHost:
+        if preservation is None:
+            raise PreservationHostError("configure_model_store_on_this_host")
         return preservation
 
     app = FastAPI(openapi_url="/api/openapi.json")
@@ -255,10 +280,24 @@ async def qualify(feed: Path, work: Path) -> None:
     listener.bind(("127.0.0.1", 0))
     listener.listen(64)
     port = listener.getsockname()[1]
-    web = uvicorn.Server(
-        uvicorn.Config(app, access_log=False, log_level="critical", lifespan="off")
-    )
-    web_task = asyncio.create_task(web.serve(sockets=[listener]))
+    if sys.platform == "win32":
+        listener.close()
+        web = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host="127.0.0.1",
+                port=port,
+                access_log=False,
+                log_level="critical",
+                lifespan="off",
+            )
+        )
+        web_task = asyncio.create_task(web.serve())
+    else:
+        web = uvicorn.Server(
+            uvicorn.Config(app, access_log=False, log_level="critical", lifespan="off")
+        )
+        web_task = asyncio.create_task(web.serve(sockets=[listener]))
     root = work / "manager"
     secure_directory(root)
     atomic_private(root / "publisher-trust.json", trust.model_dump_json().encode())
@@ -268,6 +307,13 @@ async def qualify(feed: Path, work: Path) -> None:
         .model_dump_json()
         .encode(),
     )
+    release_source = candidate.parent
+    if sys.platform == "win32":
+        release_source = work / "private-candidate"
+        secure_directory(release_source)
+        for item in sorted(candidate.parent.iterdir()):
+            if item.is_file():
+                atomic_private(release_source / item.name, item.read_bytes())
     selector = RuntimeSelector(root)
     phases: list[JsonValue] = []
     try:
@@ -276,50 +322,66 @@ async def qualify(feed: Path, work: Path) -> None:
                 assert not web_task.done()
                 await asyncio.sleep(0.05)
         staged = await RuntimeInstaller(root).stage(
-            candidate.read_bytes(), candidate.parent
+            (release_source / "release.json").read_bytes(), release_source
         )
         assert staged.state == "staged"
         selected = await selector.activate(
             signed.runtime.digest, expected_revision=0, accept_permissions=True
         )
         assert selected.state == "complete"
-        retained, _ = await owner_phase(root, f"http://127.0.0.1:{port}", None)
-        phases.append("fresh:real-governed-preserve")
-        node = STRING.validate_python(retained["node_id"])
-        owner = hashlib.sha256(node.encode()).hexdigest()
-        job_id = hashlib.sha256((owner + "\x00" + OPERATION).encode()).hexdigest()
-        async with asyncio.timeout(30):
-            while preservation.journal.job(job_id).state in {
-                "queued",
-                "running",
-                "cancelling",
-            }:
-                await asyncio.sleep(0.05)
-        job = preservation.journal.job(job_id)
-        assert job.state == "succeeded" and job.result is not None, (
-            job.model_dump_json()
+        retained, _ = await owner_phase(
+            root,
+            f"http://127.0.0.1:{port}",
+            None,
+            core_byte_work_supported=core_byte_work_supported,
         )
-        expected = job.model_dump_json()
-        copy = next(
-            item
-            for item in (await preservation.page()).copies
-            if item.manifest_id == job.result["manifest_id"]
-        )
-        assert (
-            copy.member_count == 3
-        )  # Base, assistant and private provenance evidence.
-        retained, _ = await owner_phase(root, f"http://127.0.0.1:{port}", retained)
-        assert preservation.journal.job(job_id).model_dump_json() == expected
-        phases.append("owner-restart:same-complete-job")
-        await preservation.close()
-        preservation = PreservationHost(
-            store, work / "byte-owner", custom_cards=work / "custom-cards"
-        )
-        assert preservation.journal.job(job_id).model_dump_json() == expected
-        retained, _ = await owner_phase(root, f"http://127.0.0.1:{port}", retained)
-        assert preservation.journal.job(job_id).model_dump_json() == expected
-        assert len((await preservation.page()).jobs) == 1
-        phases.append("core-reopen:no-replay")
+        if core_byte_work_supported:
+            assert preservation is not None and store is not None
+            phases.append("fresh:real-governed-preserve")
+            node = STRING.validate_python(retained["node_id"])
+            owner = hashlib.sha256(node.encode()).hexdigest()
+            job_id = hashlib.sha256((owner + "\x00" + OPERATION).encode()).hexdigest()
+            async with asyncio.timeout(30):
+                while preservation.journal.job(job_id).state in {
+                    "queued",
+                    "running",
+                    "cancelling",
+                }:
+                    await asyncio.sleep(0.05)
+            job = preservation.journal.job(job_id)
+            assert job.state == "succeeded" and job.result is not None, (
+                job.model_dump_json()
+            )
+            expected = job.model_dump_json()
+            copy = next(
+                item
+                for item in (await preservation.page()).copies
+                if item.manifest_id == job.result["manifest_id"]
+            )
+            assert (
+                copy.member_count == 3
+            )  # Base, assistant and private provenance evidence.
+            retained, _ = await owner_phase(root, f"http://127.0.0.1:{port}", retained)
+            assert preservation.journal.job(job_id).model_dump_json() == expected
+            phases.append("owner-restart:same-complete-job")
+            await preservation.close()
+            preservation = PreservationHost(
+                store, work / "byte-owner", custom_cards=work / "custom-cards"
+            )
+            assert preservation.journal.job(job_id).model_dump_json() == expected
+            retained, _ = await owner_phase(root, f"http://127.0.0.1:{port}", retained)
+            assert preservation.journal.job(job_id).model_dump_json() == expected
+            assert len((await preservation.page()).jobs) == 1
+            phases.append("core-reopen:no-replay")
+        else:
+            phases.append("fresh:core-preservation-host-unsupported-on-windows")
+            retained, _ = await owner_phase(
+                root,
+                f"http://127.0.0.1:{port}",
+                retained,
+                core_byte_work_supported=False,
+            )
+            phases.append("owner-restart:settings-retained-without-synthetic-host")
         assert selector.current() is not None
         receipt: dict[str, JsonValue] = {
             "passed": True,
@@ -327,10 +389,14 @@ async def qualify(feed: Path, work: Path) -> None:
             "phases": phases,
             "compiled_core_bindings": True,
             "candidate_sequence": signed.runtime.release.sequence,
-            "real_core_preservation_job": True,
-            "complete_members": 3,
-            "model_members": 2,
-            "job_identity_result_settings_retained": True,
+            "real_core_preservation_job": core_byte_work_supported,
+            "core_preservation_byte_work": (
+                "supported" if core_byte_work_supported else "unsupported_on_windows"
+            ),
+            "complete_members": 3 if core_byte_work_supported else 0,
+            "model_members": 2 if core_byte_work_supported else 0,
+            "job_identity_result_settings_retained": core_byte_work_supported,
+            "settings_and_identity_retained": True,
             "old_managed_store_baseline": False,
             "external_downloads": 0,
         }
@@ -346,7 +412,8 @@ async def qualify(feed: Path, work: Path) -> None:
             )
         web.should_exit = True
         await asyncio.wait_for(web_task, 15)
-        await preservation.close()
+        if preservation is not None:
+            await preservation.close()
         listener.close()
 
 

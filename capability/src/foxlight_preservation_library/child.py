@@ -6,7 +6,7 @@ import argparse
 import asyncio
 import hashlib
 import json
-import resource
+import sys
 from typing import cast
 
 from pydantic import JsonValue
@@ -21,6 +21,7 @@ from skulk_capability_sdk.contracts import (
     canonical,
     manifest_digest,
 )
+from skulk_capability_sdk.ipc import open_local_connection
 from skulk_capability_sdk.operations import OperationCall
 from skulk_capability_sdk.storage import read_startup
 from skulk_capability_sdk.wire import read_message, write_message
@@ -37,7 +38,7 @@ async def run(startup: Startup) -> None:
         hashlib.sha256(startup.node_id.encode()).hexdigest(),
     )
     server = LibraryServer(startup, client, asyncio.get_running_loop())
-    reader, writer = await asyncio.open_unix_connection(startup.socket)
+    reader, writer = await open_local_connection(startup.socket)
     try:
         await write_message(
             writer,
@@ -112,7 +113,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config-fd", type=int, required=True)
     arguments = parser.parse_args()
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if sys.platform != "win32":
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     asyncio.run(run(read_startup(arguments.config_fd)))
 
 
