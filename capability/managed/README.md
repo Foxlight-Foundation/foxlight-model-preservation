@@ -5,8 +5,8 @@ The capability owns its interface and translates reviewed requests; Core retains
 storage, keys, durable jobs and byte workers. Closing or restarting Library does
 not cancel a Core job. Preserving never starts model inference or sharing.
 
-This SDK1 consumer candidate uses the public SDK **1.0.3**, public author
-tools **0.2.4**, owner **0.18.2**, and native kernel **0.7.2**. These are
+This SDK1 consumer candidate uses the public SDK **1.0.4**, public author
+tools **0.2.5**, owner **0.18.3**, and native kernel **0.7.2**. These are
 immutable published packages; the managed application remains a release candidate.
 The managed runtime targets CPython 3.13 on macOS ARM64, glibc Linux x86_64/ARM64
 (glibc 2.34 or newer), and Windows x86_64, with Skulk `>=2.0.3,<3`.
@@ -72,7 +72,7 @@ The **Sovereign managed SDK1 candidate** workflow:
    receipt is uploaded, without service roots, keys or bearer URLs.
 
 The Core source is pinned in `skulk-baseline.json` to accepted `dev` commit
-`9882a1ab47b8b973d5a59bd711112e733657aa1b` (2.0.3, bindings 0.2.13).
+`04513728f1e180dcb5a5a0c273ff90d6d7093a34` (2.0.3, bindings 0.2.13).
 Matched host packages and final release
 qualification remain separate gates.
 
@@ -83,9 +83,9 @@ coordinated release remain ahead.
 
 ## Production distribution
 
-The managed application uses public SDK 1.0.3, tools 0.2.4, kernel 0.7.2 and
-owner 0.18.2. Its current installed comparison is the accepted Skulk `dev`
-commit `9882a1ab47b8b973d5a59bd711112e733657aa1b` (2.0.3, bindings 0.2.13).
+The managed application uses public SDK 1.0.4, tools 0.2.5, kernel 0.7.2 and
+owner 0.18.3. Its current installed comparison is the accepted Skulk `dev`
+commit `04513728f1e180dcb5a5a0c273ff90d6d7093a34` (2.0.3, bindings 0.2.13).
 The matching Skulk preview host is required; publishing this capability does
 not publish a stable Skulk release or change standalone Sovereign dependencies.
 The first managed listing and application surface use the **Sovereign** product

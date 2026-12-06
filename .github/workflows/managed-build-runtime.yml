@@ -110,24 +110,13 @@ jobs:
               publishers={publisher: key.public_key().public_bytes_raw().hex()})
           atomic_private(work / "private/public-trust.json", trust.model_dump_json().encode())
           PY
-          "$AUTHOR_PY" -I - sign \
+          "$AUTHOR_PY" -I -m skulk_capability_tools.cli sign \
             --spec capability.toml --manifest "$WORK/private/manifest.json" --private-key "$WORK/private/job.key" \
             --publisher "$PUBLISHER" --sequence "$SEQUENCE" --expires-at "$EXPIRES_AT" \
             --state-schema preservation-library-controls-v1 \
             --permission 'Read local preservation inventory and control explicitly requested Core-owned preservation jobs' \
             --wheelhouse "$WORK/wheelhouse" --skulk-source "$WORK/core/src" \
-            --output "$WORK/release" > "$WORK/build.json" <<'PY'
-          import sys, zipfile
-          from skulk_capability_tools.cli import main
-          if sys.platform == "win32":
-              _orig = zipfile.ZipInfo.__init__
-              def _init(self, filename="NoName", date_time=(1980, 1, 1, 0, 0, 0)):
-                  _orig(self, filename, date_time)
-                  self.create_system = 3
-              zipfile.ZipInfo.__init__ = _init
-          sys.argv = ["skulk-cap", *sys.argv[1:]]
-          main()
-          PY
+            --output "$WORK/release" > "$WORK/build.json"
           rm "$WORK/private/job.key"
           rm -f "$WORK/release/.verify.pyz"
       - name: Install the separate full Core verifier

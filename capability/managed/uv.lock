@@ -698,8 +698,8 @@ wheels = [
 
 [[package]]
 name = "skulk-capability-nodes"
-version = "0.18.2"
-source = { url = "https://skulkapps.foxlight.ai/releases/foxlight.sdk-reference/47130759975/macos-arm64/skulk_capability_nodes-0.18.2-py3-none-any.whl" }
+version = "0.18.3"
+source = { url = "https://skulkapps.foxlight.ai/releases/foxlight.sdk-reference/47579509572/macos-arm64/skulk_capability_nodes-0.18.3-py3-none-any.whl" }
 dependencies = [
     { name = "anyio" },
     { name = "cryptography" },
@@ -718,7 +718,7 @@ dependencies = [
     { name = "skulk-capability-sdk" },
 ]
 wheels = [
-    { url = "https://skulkapps.foxlight.ai/releases/foxlight.sdk-reference/47130759975/macos-arm64/skulk_capability_nodes-0.18.2-py3-none-any.whl", hash = "sha256:43e54e7883c38fd0542de735686eb797ba23104efc44cf1306138abd4489ef67" },
+    { url = "https://skulkapps.foxlight.ai/releases/foxlight.sdk-reference/47579509572/macos-arm64/skulk_capability_nodes-0.18.3-py3-none-any.whl", hash = "sha256:7415331780cef0d0923908d0076fb16ec1d0d5c6eaa11d2d248e8a62ce05933e" },
 ]
 
 [package.metadata]
@@ -736,22 +736,22 @@ requires-dist = [
     { name = "securesystemslib", marker = "extra == 'store'", specifier = "==1.4.0" },
     { name = "skulk-capability-kernel", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')", specifier = ">=0.6.0rc1,<0.8" },
     { name = "skulk-capability-sdk", specifier = ">=1.0.2,<2" },
-    { name = "skulk-capability-tools", marker = "extra == 'store'", specifier = "==0.2.2" },
+    { name = "skulk-capability-tools", marker = "extra == 'store'", specifier = "==0.2.5" },
     { name = "tuf", marker = "extra == 'store'", specifier = "==6.0.0" },
 ]
 provides-extras = ["store"]
 
 [[package]]
 name = "skulk-capability-sdk"
-version = "1.0.3"
-source = { url = "https://github.com/Foxlight-Foundation/skulk-capability-sdk/releases/download/v1.0.3/skulk_capability_sdk-1.0.3-py3-none-any.whl" }
+version = "1.0.4"
+source = { url = "https://github.com/Foxlight-Foundation/skulk-capability-sdk/releases/download/v1.0.4/skulk_capability_sdk-1.0.4-py3-none-any.whl" }
 dependencies = [
     { name = "jsonschema" },
     { name = "packaging" },
     { name = "pydantic" },
 ]
 wheels = [
-    { url = "https://github.com/Foxlight-Foundation/skulk-capability-sdk/releases/download/v1.0.3/skulk_capability_sdk-1.0.3-py3-none-any.whl", hash = "sha256:cabec389ebcf90b34e493c05b6c3f71b97008746cbf25549096265ec120a6f3a" },
+    { url = "https://github.com/Foxlight-Foundation/skulk-capability-sdk/releases/download/v1.0.4/skulk_capability_sdk-1.0.4-py3-none-any.whl", hash = "sha256:3434562d4b51720ef7715e8e1c75867db92a21cac27f3d2d666676b92868a800" },
 ]
 
 [package.metadata]
@@ -794,8 +794,8 @@ requires-dist = [
     { name = "skulk-capability-kernel", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", url = "https://github.com/Foxlight-Foundation/skulk-capability-sdk/releases/download/native-v0.7.2/skulk_capability_kernel-0.7.2-cp313-abi3-manylinux_2_34_aarch64.whl" },
     { name = "skulk-capability-kernel", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/Foxlight-Foundation/skulk-capability-sdk/releases/download/native-v0.7.2/skulk_capability_kernel-0.7.2-cp313-abi3-manylinux_2_34_x86_64.whl" },
     { name = "skulk-capability-kernel", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/Foxlight-Foundation/skulk-capability-sdk/releases/download/native-v0.7.2/skulk_capability_kernel-0.7.2-cp313-abi3-win_amd64.whl" },
-    { name = "skulk-capability-nodes", url = "https://skulkapps.foxlight.ai/releases/foxlight.sdk-reference/47130759975/macos-arm64/skulk_capability_nodes-0.18.2-py3-none-any.whl" },
-    { name = "skulk-capability-sdk", url = "https://github.com/Foxlight-Foundation/skulk-capability-sdk/releases/download/v1.0.3/skulk_capability_sdk-1.0.3-py3-none-any.whl" },
+    { name = "skulk-capability-nodes", url = "https://skulkapps.foxlight.ai/releases/foxlight.sdk-reference/47579509572/macos-arm64/skulk_capability_nodes-0.18.3-py3-none-any.whl" },
+    { name = "skulk-capability-sdk", url = "https://github.com/Foxlight-Foundation/skulk-capability-sdk/releases/download/v1.0.4/skulk_capability_sdk-1.0.4-py3-none-any.whl" },
 ]
 
 [package.metadata.requires-dev]

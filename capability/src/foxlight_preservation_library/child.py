@@ -10,7 +10,6 @@ import sys
 from typing import cast
 
 from pydantic import JsonValue
-from skulk_capability_sdk._local_ipc import open_local_connection
 from skulk_capability_sdk.contracts import (
     Health,
     Hello,
@@ -22,6 +21,7 @@ from skulk_capability_sdk.contracts import (
     canonical,
     manifest_digest,
 )
+from skulk_capability_sdk.ipc import open_local_connection
 from skulk_capability_sdk.operations import OperationCall
 from skulk_capability_sdk.storage import read_startup
 from skulk_capability_sdk.wire import read_message, write_message

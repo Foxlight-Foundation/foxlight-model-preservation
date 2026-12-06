@@ -12,9 +12,9 @@ import pytest
 
 pytest.importorskip("skulk_capability_sdk", reason="optional managed adapter")
 
-from skulk_capability_sdk._local_ipc import start_local_server
 from skulk_capability_sdk.contracts import Health, Hello, Shutdown, Startup, canonical
-from skulk_capability_sdk.storage import open_private_create
+from skulk_capability_sdk.ipc import start_local_server
+from skulk_capability_sdk.storage import open_private_create, secure_directory
 from skulk_capability_sdk.wire import read_message, write_message
 
 from foxlight_preservation_library.contracts import build_manifest
@@ -24,7 +24,8 @@ async def test_link_health_reports_url_without_a_proxy_port() -> None:
     with tempfile.TemporaryDirectory(
         prefix="mp-wire-", dir=None if sys.platform == "win32" else "/tmp"
     ) as temporary:
-        root = Path(temporary)
+        root = Path(temporary) / "private"
+        secure_directory(root)
         connection: asyncio.Future[
             tuple[asyncio.StreamReader, asyncio.StreamWriter]
         ] = asyncio.get_running_loop().create_future()
