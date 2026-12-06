@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
 from typing import TYPE_CHECKING, BinaryIO, cast
 
@@ -16,6 +17,10 @@ if TYPE_CHECKING:
     from skulk_capability_sdk.operations import OperationCall, OperationStatus
 
 from .contracts import CopyInput, HostReport, LibraryCall, Settings
+
+# A Skulk node name and a reachable store address, as shown to the operator.
+_NODE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
+_ADDRESS = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}|[0-9A-Fa-f:]{2,39}")
 
 
 class CoreRefused(ValueError):
@@ -182,6 +187,54 @@ class CoreClient:
                 return bytes(data)
         except httpx.HTTPError as error:
             raise CoreRefused("host_unavailable") from error
+
+    async def model_store_host(self) -> dict[str, JsonValue]:
+        """Name the node that owns this cluster's model store.
+
+        Preservation runs only on that node, so after Core refuses with
+        ``configure_model_store_on_this_host`` the page uses this to point the
+        operator there. It reads Skulk's existing ``/config`` (which strips
+        secrets) and returns only the node name, whether a store is enabled
+        and a dashboard link built from the store's reachable address and this
+        node's Skulk port. It never returns the store path.
+        """
+        try:
+            async with self.http.stream("GET", "/config") as response:
+                if response.status_code != 200:
+                    raise CoreRefused("host_unavailable_or_refused")
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    data.extend(chunk)
+                    if len(data) > 1024**2:
+                        raise CoreRefused("host_response_too_large")
+        except httpx.HTTPError as error:
+            raise CoreRefused("host_unavailable") from error
+        try:
+            value: JsonValue = json.loads(data)
+        except ValueError as error:
+            raise CoreRefused("invalid_host_response") from error
+        config = value.get("config") if isinstance(value, dict) else None
+        store = config.get("model_store") if isinstance(config, dict) else None
+        if not isinstance(store, dict):
+            return {"enabled": False, "store_host": None, "dashboard_url": None}
+        name = store.get("store_host")
+        address = store.get("store_http_host")
+        port = self.http.base_url.port
+        host = name if isinstance(name, str) and _NODE_NAME.fullmatch(name) else None
+        reachable = (
+            address
+            if isinstance(address, str) and _ADDRESS.fullmatch(address)
+            else None
+        )
+        if reachable is not None and ":" in reachable:
+            reachable = "[" + reachable + "]"
+        return {
+            "enabled": store.get("enabled") is True,
+            "store_host": host,
+            "dashboard_url": f"http://{reachable}:{port}/"
+            if host is not None and reachable is not None and port is not None
+            else None,
+        }
 
     async def cancel_job(self, job_id: str) -> dict[str, JsonValue]:
         """Check the immutable owner binding before forwarding a stop effect."""

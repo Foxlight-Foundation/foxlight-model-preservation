@@ -6,6 +6,12 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Opening Model Preservation on a Skulk node that does not keep the model store
+  now names the node that does and links to its Skulk dashboard, instead of a
+  dead-end message. The Library reads the store host from Skulk's existing
+  `/config` (new page route `api/model-store-host`; no store path is returned).
+  With no model store configured it says to set one up.
+
 - Install docs point at the public 0.41.0 cohort: core 0.41.0, Library 0.37.0,
   Mac build 26, Windows build 4, Linux revision 21 (guided setup 0.1.19,
   graphical setup 0.1.21) and `sovereign-mirror:0.41.0`.

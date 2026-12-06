@@ -364,6 +364,10 @@ class DesktopClient(CoreClient):
                 if self._picker is process:
                     self._picker = None
 
+    async def model_store_host(self) -> dict[str, JsonValue]:
+        """Sovereign owns its own library; there is no Skulk store host to name."""
+        raise CoreRefused("sovereign_operation_unavailable")
+
     async def close(self) -> None:
         """Finish cooperative local shutdown and retain durable receipts."""
         self._closing = True
