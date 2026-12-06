@@ -6,6 +6,15 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+## 0.38.0
+
+- Requires core 0.41.0 (unchanged).
+
+- The managed capability also builds and qualifies for Windows
+  (`windows-x86_64`): `child.py` uses the platform-portable local connection,
+  resource limits are guarded on Windows, and the managed cohort advances to
+  `skulk-capability-sdk` 1.0.4 and `skulk-capability-tools` 0.2.5 (#301).
+
 - Opening Model Preservation on a Skulk node that does not keep the model store
   now names the node that does and links to its Skulk dashboard, instead of a
   dead-end message. The Library reads the store host from Skulk's existing
