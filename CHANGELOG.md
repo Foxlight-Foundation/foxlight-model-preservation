@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Security: require python-tuf 7.0.1 (core and Library locks) for
+  GHSA-qp9x-wp8f-qgjj / CVE-2026-123806. python-tuf 6 matched delegation path
+  patterns case-insensitively on Windows, so Sovereign on Windows was the
+  affected client. python-tuf 7 makes the Updater's `bootstrap` argument
+  required; the registry catalog reader now starts from its embedded anchor
+  instead of the cached `root.json`, replaying roots it already verified.
+
 - Pin the Sovereign Mac build27, Linux revision 22 and Windows build5 recipes to
   the authenticated Library 0.38.0 installation archive (sha256 `a23b3471…`,
   source `57e8146b`; its desktop lock carries core 0.41.0 and libtorrent
