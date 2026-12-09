@@ -10,7 +10,7 @@ dependencies = [
     "jsonschema>=4.26,<5",
     "pydantic>=2.12,<3",
     "rfc8785>=0.1.4,<0.2",
-    "tuf>=6,<7",
+    "tuf>=7.0.1,<8",
 ]
 
 [project.scripts]

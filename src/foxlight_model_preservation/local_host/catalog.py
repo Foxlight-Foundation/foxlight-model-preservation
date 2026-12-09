@@ -181,6 +181,10 @@ class RegistryCatalog:
             VIRTUAL_URL + "targets/",
             fetcher=RegistryFetcher(self.endpoint, control),
             config=UpdaterConfig(max_root_rotations=32),
+            # Start from the embedded anchor rather than the cached root.json;
+            # python-tuf replays newer roots it already verified into
+            # root_history, so rotations survive without trusting the cache.
+            bootstrap=self.anchor,
         )
         updater.refresh()
         target = updater.get_targetinfo(CATALOG_PATH)
