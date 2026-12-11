@@ -6,6 +6,9 @@
   against its hybrid torrent and an exact requested revision. No peers,
   model downloads or trust decisions are involved.
 
+- Multi-file swarm saves keep a connected source between file requests,
+  avoiding needless reconnect delays when only one peer is available.
+
 - Library impact checks saved copies even when they are outside the first
   500 search results. Find and collection planning count each reporting key
   once per manifest across mirror addresses and peer listings. These are
