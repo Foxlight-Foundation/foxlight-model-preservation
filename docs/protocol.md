@@ -294,6 +294,11 @@ kit. An attacker replacing a kit and its keys can create a different self-signed
 capture. Keep a separate fingerprint/manifest record when feasible. Original
 registry proof, when present, is independently checked against the receiver's
 registry root by the evidence tools; capture-key acceptance cannot create it.
+A receiver that already holds later roots of the same registry may pass them
+as `known_roots`: a proof's root chain may then not carry a different document
+for any of those versions, because a retired root key can sign an alternative
+successor that verifies against the older root alone. The proof format is
+unchanged.
 
 Export reads only the selected manifest and its exact unique objects, hashes
 while copying, and publishes a new file without replacement. It never selects

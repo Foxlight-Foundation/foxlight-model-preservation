@@ -91,6 +91,7 @@ def inspect_member_evidence(
     mode: ProofMode = "fresh",
     minimum_versions: VersionFloor | None = None,
     reference_time: datetime | None = None,
+    known_roots: tuple[bytes, ...] = (),
 ) -> MemberEvidence:
     """Check card/selection agreement and separately report publication/file evidence.
 
@@ -116,6 +117,7 @@ def inspect_member_evidence(
             mode=mode,
             minimum_versions=minimum_versions,
             reference_time=reference_time,
+            known_roots=known_roots,
         )
         if verified.card != card:
             raise PreservationError("retained card differs from its registry proof")

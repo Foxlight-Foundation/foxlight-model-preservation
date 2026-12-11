@@ -854,9 +854,15 @@ interoperability](pirateface.md)) is separate and unchanged.
 
 ### Built-in registry source
 
-The bundled [registry root](../src/foxlight_model_preservation/resources/foxlight_registry_root.json)
-is a preset supplied by the application, not a key obtained from the endpoint.
-Stock TUF verifies current updates and rollback protection. Original accepted
+The bundled registry roots ([version 1](../src/foxlight_model_preservation/resources/foxlight_registry_root.json)
+and [version 2](../src/foxlight_model_preservation/resources/foxlight_registry_root_v2.json))
+are a preset supplied by the application, not keys obtained from the endpoint.
+Updates start from the newest bundled root, so a retired root key cannot vouch
+for a forged successor on a new installation. Registry proofs stay anchored at
+version 1, which every release can verify, and carry the later bundled roots in
+their root chain; a proof whose chain carries a different document for a
+bundled version is refused. Stock TUF verifies current updates and rollback
+protection. Original accepted
 snapshots retain their exact catalog and proof bytes. A historical snapshot can
 be browsed, but an expired publication or one older than already observed TUF
 metadata requires explicit historical acceptance

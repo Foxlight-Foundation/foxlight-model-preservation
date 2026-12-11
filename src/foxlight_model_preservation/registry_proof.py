@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from importlib.resources import files
 from typing import Literal, TypeVar, final
 
 from pydantic import Field, JsonValue
@@ -142,6 +143,39 @@ def _metadata(data: bytes, kind: type[T]) -> Metadata[T]:
     return Metadata[T].from_bytes(data)
 
 
+PACKAGED_REGISTRY_ROOTS: tuple[str, ...] = (
+    "resources/foxlight_registry_root.json",
+    "resources/foxlight_registry_root_v2.json",
+)
+"""Packaged Foxlight registry roots, oldest first and consecutive.
+
+The first is the anchor that registry proofs are made against, so releases that
+package only that root can still verify them. The last is where catalog
+refreshes start, so a retired root key cannot vouch for a forged successor on a
+fresh installation.
+"""
+
+
+def packaged_registry_roots() -> tuple[bytes, ...]:
+    """Return the packaged Foxlight registry root documents, oldest first."""
+    base = files("foxlight_model_preservation")
+    return tuple(base.joinpath(name).read_bytes() for name in PACKAGED_REGISTRY_ROOTS)
+
+
+def registry_root_version(data: bytes) -> int:
+    """Return the TUF version of one signed root document.
+
+    Raises:
+        PreservationError: The bytes are not a bounded root with an integer version.
+    """
+    document = _bounded_json(data)
+    signed = document.get("signed") if isinstance(document, dict) else None
+    version = signed.get("version") if isinstance(signed, dict) else None
+    if type(version) is not int:
+        raise PreservationError("registry root has no integer version")
+    return version
+
+
 def create_registry_proof(
     *,
     trusted_root: bytes,
@@ -221,8 +255,14 @@ def verify_registry_proof(
     mode: ProofMode = "fresh",
     minimum_versions: VersionFloor | None = None,
     reference_time: datetime | None = None,
+    known_roots: tuple[bytes, ...] = (),
 ) -> VerifiedCard:
     """Verify exact card publication against receiver trust, without contacting hosts.
+
+    ``known_roots`` lists root documents the receiver already holds, such as the
+    packaged history. A proof's root chain may not carry a different document for
+    any of those versions: a retired root key can sign an alternative successor
+    that verifies against the older root alone.
 
     Historical mode explicitly permits expired signed metadata. It neither
     establishes current freshness nor discovers later compromise/revocation.
@@ -237,9 +277,10 @@ def verify_registry_proof(
     now = reference_time or datetime.now(UTC)
     if now.tzinfo is None:
         raise PreservationError("proof reference time must include a timezone")
+    known = {registry_root_version(root): root for root in known_roots}
     try:
         return _verify(
-            proof, trusted_root, expected_card_id, mode, minimum_versions, now
+            proof, trusted_root, expected_card_id, mode, minimum_versions, now, known
         )
     except (RepositoryError, ValueError, TypeError, KeyError) as error:
         if isinstance(error, PreservationError):
@@ -254,14 +295,19 @@ def _verify(
     mode: ProofMode,
     minimum_versions: VersionFloor | None,
     now: datetime,
+    known: dict[int, bytes],
 ) -> VerifiedCard:
     root_md = _metadata(trusted_root, Root)
     root = root_md.signed
     root.verify_delegate("root", root_md.signed_bytes, root_md.signatures)
     for encoded in proof.root_chain:
-        successor = _metadata(decode_base64(encoded), Root)
+        raw = decode_base64(encoded)
+        successor = _metadata(raw, Root)
         if successor.signed.version != root.version + 1:
             raise PreservationError("root rotations must be consecutive")
+        expected = known.get(successor.signed.version)
+        if expected is not None and raw != expected:
+            raise PreservationError("registry proof substitutes a known root version")
         root.verify_delegate("root", successor.signed_bytes, successor.signatures)
         successor.signed.verify_delegate(
             "root", successor.signed_bytes, successor.signatures
