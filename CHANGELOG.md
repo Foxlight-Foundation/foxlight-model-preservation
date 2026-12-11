@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.42.0
+
 - Security: the Foxlight model registry moved to root version 2, whose root key
   is held offline; version 1's key was kept on the registry server and has been
   destroyed. The packaged registry roots are now versions 1 and 2. The registry
