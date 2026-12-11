@@ -50,6 +50,7 @@ from .mirror_directory_cli import (
     run_directory_command,
 )
 from .models import MAX_METADATA_BYTES, Catalog, PreservationError, Recipe, TrustProfile
+from .openface import inspect_openface
 from .operations import OperationCancelled, OperationControl, Progress, failure_code
 from .peer_cli import PeerArguments, register_peer_commands, run_peer_command
 from .pirateface_cli import (
@@ -99,6 +100,9 @@ class Arguments(
 ):
     """Typed parser output; each command uses only its declared arguments."""
 
+    openface_revision: str
+    openface_entry: Path
+    openface_native: bool
     kit: Path
     descriptor: Path
     document: list[str]
@@ -223,6 +227,20 @@ def argument_parser() -> argparse.ArgumentParser:
     register_mirror_commands(commands.add_parser)
     register_directory_commands(commands.add_parser)
     register_pirateface_commands(commands.add_parser)
+    inspect = commands.add_parser(
+        "openface-inspect", help="compare local OpenFace model metadata offline"
+    )
+    inspect.add_argument("repository", metavar="OWNER/REPOSITORY")
+    inspect.add_argument("--revision", dest="openface_revision", required=True)
+    inspect.add_argument("--entry", dest="openface_entry", type=Path, required=True)
+    inspect.add_argument("--metainfo", type=Path, required=True)
+    inspect.add_argument(
+        "--native",
+        dest="openface_native",
+        action="store_true",
+        help="also compare the optional libtorrent parser's file table",
+    )
+
     register_i2p_commands(commands.add_parser)
     register_i2p_http_commands(commands.add_parser)
     for name in (
@@ -639,6 +657,14 @@ def run(
         return run_i2p_http_command(arguments, control or OperationControl())
     if arguments.command == "i2p":
         return run_i2p_command(arguments, control or OperationControl())
+    if arguments.command == "openface-inspect":
+        return inspect_openface(
+            read_input(arguments.openface_entry),
+            read_input(arguments.metainfo),
+            repository=arguments.repository,
+            revision=arguments.openface_revision,
+            native=arguments.openface_native,
+        )
     if arguments.command == "pirateface":
         return run_pirateface_command(arguments, control or OperationControl())
     if arguments.command in {"mirror", "i2p"}:
