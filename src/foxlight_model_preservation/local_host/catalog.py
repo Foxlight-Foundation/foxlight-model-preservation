@@ -11,7 +11,6 @@ import re
 import sys
 import time
 from collections.abc import Iterator
-from importlib.resources import files
 from pathlib import Path
 from typing import cast
 
@@ -28,6 +27,8 @@ from ..registry_proof import (
     RegistryProof,
     VersionFloor,
     create_registry_proof,
+    packaged_registry_roots,
+    registry_root_version,
     verify_registry_proof,
 )
 from ..signing import digest, encode_record, strict_json
@@ -150,13 +151,18 @@ class RegistryCatalog:
         self, cache: Path, *, anchor: bytes | None = None, endpoint: str = REGISTRY_URL
     ) -> None:
         self.cache = cache
-        self.anchor = (
-            files("foxlight_model_preservation")
-            .joinpath("resources/foxlight_registry_root.json")
-            .read_bytes()
-            if anchor is None
-            else anchor
-        )
+        # The packaged history anchors proofs at its first root, which every
+        # release can verify, and starts refreshes from its newest root, so a
+        # retired root key cannot vouch for a forged successor. An explicit
+        # anchor keeps the single-root behaviour for private registries.
+        self.known_roots: tuple[bytes, ...]
+        if anchor is None:
+            packaged = packaged_registry_roots()
+            self.known_roots = packaged
+            self.anchor, self.bootstrap = packaged[0], packaged[-1]
+        else:
+            self.known_roots = ()
+            self.anchor = self.bootstrap = anchor
         self.endpoint = endpoint
         with directory(cache, create=True):
             pass
@@ -171,7 +177,7 @@ class RegistryCatalog:
             try:
                 safefs.stat_at(root, "root.json")
             except FileNotFoundError:
-                atomic_bytes(root, "root.json", self.anchor)
+                atomic_bytes(root, "root.json", self.bootstrap)
         with directory(targets, create=True):
             pass
         updater = TufUpdater(
@@ -184,7 +190,7 @@ class RegistryCatalog:
             # Start from the embedded anchor rather than the cached root.json;
             # python-tuf replays newer roots it already verified into
             # root_history, so rotations survive without trusting the cache.
-            bootstrap=self.anchor,
+            bootstrap=self.bootstrap,
         )
         updater.refresh()
         target = updater.get_targetinfo(CATALOG_PATH)
@@ -211,8 +217,13 @@ class RegistryCatalog:
                 or not initial <= version <= initial + 32
             ):
                 raise PreservationError("unsupported root rotation count")
+            # Packaged roots come from the package, not the cache: a refresh
+            # that starts from a later packaged root never writes the earlier
+            # ones to root_history.
+            packaged = {registry_root_version(item): item for item in self.known_roots}
             roots = tuple(
-                read_metadata(root, f"root_history/{index}.root.json")
+                packaged.get(index)
+                or read_metadata(root, f"root_history/{index}.root.json")
                 for index in range(initial + 1, version + 1)
             )
             proof = create_registry_proof(
@@ -228,7 +239,12 @@ class RegistryCatalog:
         if not cards:
             raise PreservationError("registry catalog contains no cards")
         # Validate the complete proof before publishing a browser-visible head.
-        verify_registry_proof(encode_record(proof), self.anchor, cards[0].card_id)
+        verify_registry_proof(
+            encode_record(proof),
+            self.anchor,
+            cards[0].card_id,
+            known_roots=self.known_roots,
+        )
         identity = digest(raw)
         licences = self._download_licences(updater, raw, proof)
         with directory(self.cache) as root:
@@ -354,7 +370,11 @@ class RegistryCatalog:
         if not cards:
             raise PreservationError("registry cache contains no supported cards")
         verified = verify_registry_proof(
-            encode_record(proof), self.anchor, cards[0].card_id, mode="historical"
+            encode_record(proof),
+            self.anchor,
+            cards[0].card_id,
+            mode="historical",
+            known_roots=self.known_roots,
         )
         if verified.report.target_sha256 != identity:
             raise PreservationError("registry cache proof changed")
@@ -366,7 +386,11 @@ class RegistryCatalog:
         """Authenticate a selected original card against the application's anchor."""
         _raw, proof = self.snapshot(identity)
         card = verify_registry_proof(
-            encode_record(proof), self.anchor, card_id, mode="historical"
+            encode_record(proof),
+            self.anchor,
+            card_id,
+            mode="historical",
+            known_roots=self.known_roots,
         ).card
         return card, proof
 
@@ -401,6 +425,7 @@ class RegistryCatalog:
             self.anchor,
             card_id,
             minimum_versions=VersionFloor(**floors),
+            known_roots=self.known_roots,
         )
 
     def search(

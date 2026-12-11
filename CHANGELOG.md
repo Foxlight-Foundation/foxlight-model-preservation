@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Security: the Foxlight model registry moved to root version 2, whose root key
+  is held offline; version 1's key was kept on the registry server and has been
+  destroyed. The packaged registry roots are now versions 1 and 2. The registry
+  catalog starts every update from version 2, so a retired root key cannot vouch
+  for a forged successor on a new installation. Registry proofs stay anchored
+  at version 1, so they verify in releases that package only version 1, and
+  carry version 2 in their root chain taken from the package, since an update
+  that starts at version 2 never stores version 1. `verify_registry_proof` and
+  `inspect_member_evidence` take `known_roots`, and the catalog refuses a proof
+  whose chain carries a different version 2. A private registry passed as
+  `anchor` keeps the single-root behaviour.
+
 - Security: require python-tuf 7.0.1 (core and Library locks) for
   GHSA-qp9x-wp8f-qgjj / CVE-2026-123806. python-tuf 6 matched delegation path
   patterns case-insensitively on Windows, so Sovereign on Windows was the
