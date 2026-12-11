@@ -1762,22 +1762,30 @@ class LocalOwner:
                 copies = tuple(self._journal.copies)
             with self._backup_call():
                 community_view = self.community.read(copies)
+                rows = community_view.get("copies")
+                community_copies = (
+                    cast(list[dict[str, JsonValue]], rows)
+                    if isinstance(rows, list)
+                    else []
+                )
+                wanted = {item.manifest_id for item in copies}
+                for row in community_copies:
+                    public = row.get("public_manifest_id")
+                    if isinstance(public, str):
+                        wanted.add(public)
                 held_rows = self.community.directory.held_models(
-                    "", policy=self._held_policy, limit=500
+                    policy=self._held_policy,
+                    manifests=frozenset(wanted),
+                    limit=len(wanted),
                 )
             pf_raw = community_view.get("pirate_face")
             pf_seeding = pf_raw.get("seeding") if isinstance(pf_raw, dict) else None
             pf_sharing = pf_seeding if isinstance(pf_seeding, int) else 0
             today_raw = community_view.get("uploaded_today_bytes")
             month_raw = community_view.get("uploaded_this_month_bytes")
-            community_copies_raw = community_view.get("copies")
             return build_impact_summary(
                 copies,
-                community_copies=(
-                    cast(list[dict[str, JsonValue]], community_copies_raw)
-                    if isinstance(community_copies_raw, list)
-                    else ()
-                ),
+                community_copies=community_copies,
                 held_rows=held_rows,
                 uploaded_today_bytes=int(today_raw)
                 if isinstance(today_raw, int)
