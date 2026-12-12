@@ -22,6 +22,7 @@ from foxlight_model_preservation.sovereign_torrents import (
     torrent_name,
 )
 from foxlight_model_preservation.torrent_binding import torrent_engine
+from foxlight_model_preservation.transfer import SourcesExhausted
 
 pytest.importorskip("libtorrent", reason="optional native BitTorrent extra")
 
@@ -554,12 +555,19 @@ def test_a_file_falls_back_to_the_next_swarm_and_cancelling_stops_at_once(
         def close(self) -> None:
             self.closed = True
 
-    own = Swarm("sovereign", PreservationError("swarm_unavailable"))
+    own = Swarm("sovereign", SourcesExhausted("swarm_unavailable"))
     fallback = Swarm("pirateface", None)
     sources = SwarmSources([own, fallback])
     assert sources.has("model.bin", 2, "a" * 64)
     target = tmp_path / "model.bin"
-    sources.fetch("model.bin", "a" * 64, target, OperationControl(), deadline=0)
+    sources.fetch(
+        "model.bin",
+        "a" * 64,
+        target,
+        OperationControl(),
+        size=2,
+        deadline=time.monotonic() + 30,
+    )
     assert calls == ["sovereign", "pirateface"] and target.read_bytes() == b"ok"
     sources.close()
     assert own.closed and fallback.closed
@@ -567,5 +575,12 @@ def test_a_file_falls_back_to_the_next_swarm_and_cancelling_stops_at_once(
     calls.clear()
     stopped = SwarmSources([Swarm("sovereign", OperationCancelled()), fallback])
     with pytest.raises(OperationCancelled):
-        stopped.fetch("model.bin", "a" * 64, target, OperationControl(), deadline=0)
+        stopped.fetch(
+            "model.bin",
+            "a" * 64,
+            target,
+            OperationControl(),
+            size=2,
+            deadline=time.monotonic() + 30,
+        )
     assert calls == ["sovereign"]

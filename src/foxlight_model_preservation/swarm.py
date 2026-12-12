@@ -23,6 +23,7 @@ from .operations import OperationControl
 from .pirateface_find import SwarmTorrent
 from .storage import CHUNK_SIZE
 from .torrent_binding import listen_interfaces, torrent_engine
+from .transfer import SourcesExhausted
 
 # A swarm that delivers nothing for this long is given up for this file.
 STALL_SECONDS = 180
@@ -154,15 +155,23 @@ class SwarmReceiver:
         """
         item = self._files.get(path)
         if item is None:
-            raise PreservationError("swarm_file_unknown")
+            raise SourcesExhausted("swarm_file_unknown")
         index, size = item.index, item.size_bytes
+        control.checkpoint()
+        if time.monotonic() >= deadline:
+            raise PreservationError("swarm_deadline_exceeded")
+        if size == 0:
+            # No peer can supply a different digest for an empty companion.
+            if sha256 != hashlib.sha256(b"").hexdigest():
+                raise PreservationError("swarm_file_mismatch")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.unlink(missing_ok=True)
+            destination.write_bytes(b"")
+            return
+        destination.parent.mkdir(parents=True, exist_ok=True)
         if self._handle is None:
             self._start()
         handle: Any = self._handle
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if size == 0:
-            destination.write_bytes(b"")
-            return
         # Whatever was there (an origin or mirror attempt) is replaced.
         destination.unlink(missing_ok=True)
         handle.rename_file(index, str(destination))
@@ -170,7 +179,7 @@ class SwarmReceiver:
         while handle.torrent_file().files().file_path(index) != str(destination):
             control.checkpoint()
             if time.monotonic() > renamed_by:
-                raise PreservationError("swarm_unavailable")
+                raise SourcesExhausted("swarm_unavailable")
             time.sleep(0.05)
         self._wanted.add(index)
         handle.file_priority(index, 4)
@@ -188,7 +197,7 @@ class SwarmReceiver:
             if now > deadline:
                 raise PreservationError("swarm_deadline_exceeded")
             if now - progress_at > self.stall_seconds:
-                raise PreservationError("swarm_unavailable")
+                raise SourcesExhausted("swarm_unavailable")
             time.sleep(0.25)
         handle.flush_cache()
         for attempt in range(FLUSH_RETRIES):
@@ -196,7 +205,7 @@ class SwarmReceiver:
                 break
             if attempt + 1 == FLUSH_RETRIES:
                 destination.unlink(missing_ok=True)
-                raise PreservationError("swarm_file_mismatch")
+                raise SourcesExhausted("swarm_file_mismatch")
             time.sleep(0.5)
         # Done with this file: pieces it shares with another wanted file go
         # to libtorrent's part file, not into it.

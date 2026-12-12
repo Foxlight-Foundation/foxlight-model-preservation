@@ -5,6 +5,10 @@
 - Windows update checks keep the release link and MSI checksum and omit the
   unavailable WinGet command. Existing builds should use the signed MSI.
 
+- Library saves check each swarm against the selected file before requesting
+  it. A failed source can still give way to another. Cancellation, a full
+  disk or an expired deadline stops the attempt.
+
 ## Sovereign desktop 1.0.0
 
 - Mac build 28, Windows build 6 and Linux revision 23 include Library 0.38.1

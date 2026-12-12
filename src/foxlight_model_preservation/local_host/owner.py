@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import errno
 import http.client
 import os
 import re
@@ -59,6 +60,7 @@ from ..operations import (
     OperationControl,
     OperationError,
     Progress,
+    StorageFailed,
     failure_code,
 )
 from ..pmf import restore_pmf
@@ -82,6 +84,7 @@ from ..signing import (
     load_trust,
     strict_json,
 )
+from ..sovereign_torrents import SwarmSource, SwarmSources
 from ..storage import (
     atomic_bytes,
     directory,
@@ -276,6 +279,18 @@ def _pause(control: OperationControl, deadline: float, seconds: float) -> None:
     while time.monotonic() < end:
         control.checkpoint()
         time.sleep(min(0.5, max(0.0, end - time.monotonic())))
+
+
+def _check_write_failure(error: OSError) -> None:
+    """Keep local write failures out of the network retry loop."""
+    if error.errno in (
+        errno.ENOSPC,
+        errno.EIO,
+        errno.EROFS,
+        errno.EFBIG,
+        getattr(errno, "EDQUOT", errno.ENOSPC),
+    ):
+        raise StorageFailed("receiver storage failed") from error
 
 
 class LocalOwner:
@@ -3165,8 +3180,8 @@ class LocalOwner:
                 ):
                     control.advance(reused=expected_size)
                     return True
-            except OSError:
-                pass
+            except OSError as error:
+                _check_write_failure(error)
             with contextlib.suppress(OSError):
                 destination.unlink()
         return False
@@ -3182,7 +3197,7 @@ class LocalOwner:
         *,
         deadline: float,
         preferred: tuple[str, ...] = (),
-        swarm: SwarmReceiver | None = None,
+        swarm: SwarmSources | None = None,
         origin: bool = True,
         job_id: str | None = None,
     ) -> str:
@@ -3239,6 +3254,8 @@ class LocalOwner:
                         # Missing or refused: mirrors, not a retry.
                         break
                 except (OSError, ValueError, http.client.HTTPException) as error:
+                    if isinstance(error, OSError):
+                        _check_write_failure(error)
                     origin_error = error
                 # Large files over home connections drop now and then: keep
                 # resuming while each attempt gets further, and give up only
@@ -3253,35 +3270,21 @@ class LocalOwner:
             return self._save_from_mirrors(
                 file, destination, staging, control, deadline, preferred, origin_error
             )
-        except OperationError:
-            raise
-        except (OSError, ValueError) as error:
-            if swarm is None or not swarm.has(
-                file.path, file.size_bytes, file.object_id.removeprefix("sha256:")
-            ):
+        except SourcesExhausted:
+            if swarm is None or not swarm.has(file.path, file.size_bytes, key):
                 raise
             # A mirror that sent part of the file and gave up leaves those
             # bytes behind; the swarm writes its own whole copy, so they go.
-            with contextlib.suppress(OSError):
-                (staging / "mirror" / ".partial" / key).unlink(missing_ok=True)
+            (staging / "mirror" / ".partial" / key).unlink(missing_ok=True)
             control.phase("downloading")
-            try:
-                swarm.fetch(
-                    file.path,
-                    file.object_id.removeprefix("sha256:"),
-                    destination,
-                    control,
-                    deadline=deadline,
-                )
-            except OperationError:
-                raise
-            except PreservationError as swarm_error:
-                if str(swarm_error).startswith("swarm_"):
-                    raise
-                raise PreservationError("origin_unavailable") from swarm_error
-            except (OSError, ValueError) as swarm_error:
-                raise PreservationError("origin_unavailable") from swarm_error
-            del error
+            swarm.fetch(
+                file.path,
+                key,
+                destination,
+                control,
+                size=file.size_bytes,
+                deadline=deadline,
+            )
             # The file is complete: its kept origin buffer is no longer needed.
             self._release_origin_buffer(key, destination)
             return "swarm"
@@ -3388,7 +3391,7 @@ class LocalOwner:
         held = tuple(address for address in preferred if permitted(address, policy))
         sources = tuple(dict.fromkeys((*held, *claimed, *seeds, *known)))
         if not sources:
-            raise PreservationError("origin_unavailable") from origin_error
+            raise SourcesExhausted("origin_unavailable") from origin_error
         control.phase("mirroring")
         identity = FileIdentity(
             path=file.path,
@@ -3414,7 +3417,7 @@ class LocalOwner:
                     source_outcome=outcomes.__setitem__,
                 )
         except SourcesExhausted:
-            raise PreservationError("origin_unavailable") from origin_error
+            raise SourcesExhausted("origin_unavailable") from origin_error
         finally:
             self.community.directory.record_many(outcomes, seeds=seeds)
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -3907,15 +3910,15 @@ class LocalOwner:
 
     def _swarm_receiver(
         self, plan: dict[str, JsonValue], work: Path
-    ) -> SwarmReceiver | None:
+    ) -> SwarmSources | None:
         """The swarms for this save, when chosen and available.
 
         Sovereign's own per-file swarms come first; a Pirate Face torrent for
         the same copy stays a fallback for any file they can't deliver.
         """
-        from ..sovereign_torrents import FileSwarmReceiver, SwarmSources
+        from ..sovereign_torrents import FileSwarmReceiver
 
-        sources: list[object] = []
+        sources: list[SwarmSource] = []
         file_swarms = plan.get("file_swarms")
         if isinstance(file_swarms, dict) and self.pirate_face_enabled("swarm"):
             # By SHA-256: two members may hold different files at one path.
@@ -3930,11 +3933,7 @@ class LocalOwner:
         pirate = self._pirate_face_receiver(plan, work)
         if pirate is not None:
             sources.append(pirate)
-        if not sources:
-            return None
-        if len(sources) == 1:
-            return cast(SwarmReceiver, sources[0])
-        return cast(SwarmReceiver, SwarmSources(sources))
+        return SwarmSources(sources) if sources else None
 
     def _pirate_face_receiver(
         self, plan: dict[str, JsonValue], work: Path
