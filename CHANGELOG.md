@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Windows update checks keep the release link and MSI checksum and omit the
+  unavailable WinGet command. Existing builds should use the signed MSI.
+
 - Prepare independent Sovereign 1.0.0 for Mac build 28, Windows build 6
   and Linux revision 23. All three use the same Library 0.38.1 archive
   with Core 0.41.1. Native signing and publication are separate steps.

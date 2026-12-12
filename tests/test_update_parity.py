@@ -78,7 +78,10 @@ def test_installed_software_reads_native_build_receipts(
     assert info["channel"] == channel
     assert isinstance(info["tag"], str) and info["tag"].startswith(tag_prefix)
     assert parse_release_tag(channel, info["tag"]) is not None
-    assert info["update_command"]
+    if channel == "windows":
+        assert info["update_command"] is None
+    else:
+        assert info["update_command"]
 
 
 def test_check_for_updates_detects_newer_release_and_ignores_drafts(
@@ -131,7 +134,11 @@ def test_check_for_updates_detects_newer_release_and_ignores_drafts(
     assert result["status"] == "update_available"
     latest = result["latest"]
     assert isinstance(latest, dict)
+    installed = result["installed"]
+    assert isinstance(installed, dict)
+    assert installed["update_command"] is None
     assert latest["tag"] == "sovereign-windows-v0.1.0-build3"
+    assert latest["release_url"] == RELEASE_PAGE_PREFIX + latest["tag"]
     asset = latest["asset"]
     assert isinstance(asset, dict)
     assert asset["sha256"] == sha

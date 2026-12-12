@@ -135,7 +135,9 @@ def _read_installed_software(cwd: Path | None) -> dict[str, JsonValue]:
                             "tag": tag,
                             "core_version": CORE_VERSION,
                             "library_version": library_version,
-                            "update_command": "winget upgrade --id Foxlight.Sovereign",
+                            # Local manifests do not imply a public WinGet listing.
+                            # Keep the verified release page and MSI as the update path.
+                            "update_command": None,
                         }
                 if schema == "sovereign.linux-build.v1" and revision:
                     rev = int(str(revision))
