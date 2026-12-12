@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `model-preserve openface-inspect` checks a local OpenFace full-model entry
+  against its hybrid torrent and an exact requested revision. No peers,
+  model downloads or trust decisions are involved.
+
 - Windows update checks keep the release link and MSI checksum and omit the
   unavailable WinGet command. Existing builds should use the signed MSI.
 

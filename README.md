@@ -300,6 +300,7 @@ covers what each check proves, offline evidence and installing a verified wheel.
 | Host a copy for others | [Mirror guide](docs/mirrors.md) |
 | Follow sources, search offline and fetch an exact model | [Standalone discovery](docs/discovery.md) |
 | Find source updates and model providers without a central service | [Optional IPFS/IPNS peer discovery](docs/peer-discovery.md) |
+| Compare a local OpenFace model entry and torrent (source preview) | [Offline OpenFace inspection](docs/openface.md) |
 | Look up a PirateFace candidate and verify an existing repository download | [Standalone PirateFace interoperability](docs/pirateface.md) |
 | Pilot an explicitly opted-in I2P-only recovery-kit transfer | [Standalone I2P pilot and its limits](docs/i2p.md) |
 | Set up optional peer support without a system installer | [Pinned native acquisition, including offline setup](docs/peer-discovery.md#install-and-start-a-receiver) |
