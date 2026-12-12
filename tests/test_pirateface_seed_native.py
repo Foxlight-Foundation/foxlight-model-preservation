@@ -92,6 +92,22 @@ def _leech(swarm, port: int, destination: Path):
     return session, handle
 
 
+def _assert_download(path: Path, expected: bytes) -> None:
+    """Wait for asynchronous disk writes, then require the exact file digest."""
+    # Native progress can reach 100% before the last write is readable,
+    # especially on Windows. Avoid rendering a huge binary diff on failure.
+    digest = hashlib.sha256(expected).hexdigest()
+    deadline = time.monotonic() + 5
+    while True:
+        actual = (
+            hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+        )
+        if actual == digest or time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+    assert actual == digest, path.name
+
+
 def test_stored_objects_are_seeded_without_a_copy_or_a_write(tmp_path) -> None:
     source, contents = _repository(tmp_path)
     swarm = _torrent(source, list(contents))
@@ -124,8 +140,9 @@ def test_stored_objects_are_seeded_without_a_copy_or_a_write(tmp_path) -> None:
         while not handle.status().is_seeding and time.monotonic() < deadline:
             time.sleep(0.05)
         assert handle.status().is_seeding
+        handle.flush_cache()
         for name, data in contents.items():
-            assert (tmp_path / "leech" / "weights" / name).read_bytes() == data
+            _assert_download(tmp_path / "leech" / "weights" / name, data)
         runner.join(30)
         assert sent and sent[0] >= sum(map(len, contents.values()))
     finally:
@@ -140,7 +157,8 @@ def test_a_copy_whose_pieces_differ_is_never_seeded(tmp_path) -> None:
     source, contents = _repository(tmp_path)
     swarm = _torrent(source, list(contents))
     changed = dict(contents)
-    changed["model.safetensors"] = b"\x00" + contents["model.safetensors"][1:]
+    original = contents["model.safetensors"]
+    changed["model.safetensors"] = bytes([original[0] ^ 1]) + original[1:]
     store, mapping = _store(tmp_path, changed)
     home = tmp_path / "home"
     home.mkdir()
@@ -283,7 +301,8 @@ def test_partial_pirate_face_torrent_shares_held_files_without_writing_missing(
         while handle.file_progress()[0] < len(q4) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert handle.file_progress()[0] >= len(q4)
-        assert (dl_dir / "repo" / "model-q4.gguf").read_bytes() == q4
+        handle.flush_cache()
+        _assert_download(dl_dir / "repo" / "model-q4.gguf", q4)
         session.pause()
         runner.join(30)
         assert sent and sent[0] >= len(q4)
