@@ -4,17 +4,15 @@ Sovereign helps you find a model, keep its complete files, and recover them if
 their original host disappears. You do not need Skulk, an account or a GPU to
 keep or recover a model. Running it later needs a compatible model application.
 
-These instructions cover core 0.41.0 / Library 0.37.0: Mac build 26, Windows build 4 and Linux revision 21.
-The first-launch choices, Getting started help, recipient instructions,
-Share → Save kit to send and **Help keep models available** on the Sharing screen
-require that matching cohort. Older native installers
-retain their original controls. The independent [Python desktop profile](installation.md#select-the-independent-desktop-profile)
+These instructions cover Sovereign 1.0.0 on Mac (build 28), Windows (build 6)
+and Linux (revision 23). Each includes Core 0.41.1 and Library 0.38.1.
+Older installers may have different controls. The independent [Python desktop profile](installation.md#select-the-independent-desktop-profile)
 is also available without a native app or Skulk.
 
 ## Install and open
 
 - **Apple silicon Mac:** download the DMG from the
-  [public Mac release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v0.1.0-build26),
+  [public Mac release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.0.0-build28),
   open it, drag **Sovereign** to **Applications**, then open Sovereign normally.
   macOS checks the app's Developer ID and notarization. See
   [Mac installation](macos-distribution.md) for supported systems and independent
@@ -22,12 +20,12 @@ is also available without a native app or Skulk.
   13 or later. The bundled BitTorrent component targets macOS 14 or later.
   Use macOS 14 or later for Pirate Face swarm downloads and sharing.
 - **Windows 11, x64 (build 22000 or later):** download the MSI from the
-  [public Windows release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v0.1.0-build4),
+  [public Windows release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.0.0-build6),
   open it, then start **Sovereign** from the Start menu. It installs for your
   account only, with no administrator prompt, and Windows shows **FoxlightAI
   Inc** as the publisher. See [Windows installation](windows-distribution.md)
-  for independent release verification. Windows on ARM and Windows 10 are not
-  supported.
+  for independent release verification. Use the signed MSI for upgrades even
+  if an older app suggests WinGet. Windows on ARM and Windows 10 are unsupported.
 - **Ubuntu 24.04, amd64 or arm64:** follow the
   [graphical setup](linux-distribution.md#graphical-setup-recommended), then open
   **Sovereign** from your applications menu. Setup checks the app and update key,

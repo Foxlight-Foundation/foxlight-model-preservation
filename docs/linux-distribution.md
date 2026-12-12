@@ -72,11 +72,11 @@ binding. Revision 4
 (core 0.27 / Library 0.23) added the opt-in **Help keep models available** mirror
 on the Sharing screen to revision 3's first-launch choices, Getting started help,
 working-space reviews, separate kit/public-mirror sharing and recovery instructions.
-Revision 3's [fresh public apt qualification](https://github.com/Foxlight-Foundation/foxlight-model-preservation/actions/runs/40722090639)
-passed on native Ubuntu 24.04 amd64 and arm64, including offline GUI recovery and
-restart; `apt-install.yml` repeats it against revision 21, and the skulk-desktop
-real-model GUI recovery lane qualifies revision 21 on both architectures. These installed-app checks
-are separate from package build provenance.
+[Fresh installs from the signed APT channel](https://github.com/Foxlight-Foundation/foxlight-model-preservation/actions/runs/48933941712)
+passed for revision 23 on Ubuntu 24.04 amd64 and arm64. The checks verified
+package provenance, recovered a signed test kit offline through the native
+interface, restarted the app and confirmed that removing the package kept user
+files. The test kit exercises recovery without testing model inference.
 
 ## Requirements and tested systems
 

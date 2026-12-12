@@ -25,12 +25,12 @@ No Skulk, hosted account, GPU or manual Python setup is required by the native a
 New here? Follow [your first model with Sovereign](docs/getting-started.md):
 install, find, preserve, send a kit and recover on another computer.
 
-- **Mac (Apple silicon):** [download Sovereign 0.1.0 build 26](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v0.1.0-build26),
+- **Mac (Apple silicon):** [download Sovereign 1.0.0 build 28](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.0.0-build28),
   open the DMG and drag **Sovereign** to **Applications**. The app requires
   macOS 13 or later. For Pirate Face swarm downloads and BitTorrent sharing,
   use macOS 14 or later.
   [Verification and installation](docs/macos-distribution.md).
-- **Windows 11 (x64):** [download Sovereign 0.1.0 build 4](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v0.1.0-build4),
+- **Windows 11 (x64):** [download Sovereign 1.0.0 build 6](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.0.0-build6),
   open the MSI and start **Sovereign** from the Start menu. It installs for
   your account only and is signed by FoxlightAI Inc.
   [Verification and installation](docs/windows-distribution.md).
@@ -88,12 +88,17 @@ executing the helper. The 0.38.1 desktop profile offers first-launch choices for
 **Share** separates a kit to send from public-mirror review; **Recovery instructions**
 provides the saved copy’s public verification identifiers for separate comparison. No Skulk or managed SDK is required.
 
-## Current public previews
+## Sovereign releases
+
+- **Sovereign 1.0.0** for Mac (build 28), Windows (build 6) and Linux
+  (revision 23) includes Library 0.38.1 and Core 0.41.1. The graphical and
+  terminal Ubuntu installers both install revision 23.
+- **[Sovereign in Skulk](docs/sovereign-in-skulk.md)** is available separately
+  as capability 0.38.1. Skulk supplies the preservation service in that mode.
 
 - **Library 0.38.1** includes Core 0.41.1 in its independent desktop profile.
   It keeps Pirate Face file lists complete when torrents include padding,
   reuses connected peers across files and explains what sharing exposes.
-  The native installers below have their own release schedule.
 - **Standalone 0.41.0** includes persistent HTTP/IPFS/BitTorrent mirrors,
   offline local-copy intake, portable handoffs, signed source following,
   retained-copy inspection/recovery-kit export, offline completion recovery,
@@ -227,9 +232,10 @@ provides the saved copy’s public verification identifiers for separate compari
   and explicit earlier-kit cleanup work from Library/Guided. Pending copies
   also offer a durable offline local-byte check before kit preparation, without
   receiving, sharing or new trust.
-- Public releases are pre-releases. The v1 preservation format has its existing
-  compatibility commitment; PMF remains a separately versioned draft. Persistent
-  mirrors serve public v1 bundles and public PMF archives natively.
+- The desktop apps and Ubuntu setup tools are stable releases. The standalone
+  Python packages retain their own pre-release tags. The v1 preservation format
+  keeps its compatibility commitment. PMF remains a separately versioned draft.
+  Persistent mirrors serve public v1 bundles and public PMF archives natively.
 
 Ordinary IPFS/BitTorrent participation is not anonymous. The
 [I2P HTTP](docs/i2p-http.md) pilot is receive-only at the application level and
