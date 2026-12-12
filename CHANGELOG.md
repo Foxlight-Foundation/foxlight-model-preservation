@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Library impact checks saved copies even when they are outside the first
+  500 search results. Find and collection planning count each reporting key
+  once per manifest across mirror addresses and peer listings. These are
+  observations, not a measure of independent backups.
+
+- Pirate Face recovery now keeps the full file list and native file indices
+  when a torrent includes alignment padding. Oversized tables and conflicting
+  file hashes are rejected before file selection.
+
 - Security: the Foxlight model registry moved to root version 2, whose root key
   is held offline; version 1's key was kept on the registry server and has been
   destroyed. The packaged registry roots are now versions 1 and 2. The registry

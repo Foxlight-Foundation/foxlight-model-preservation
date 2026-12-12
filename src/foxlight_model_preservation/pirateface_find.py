@@ -236,9 +236,10 @@ def lookup(
     revision = entry.get("revision")
     hashes: dict[str, str] = {}
     files = entry.get("files")
-    for item in (
-        cast(list[object], files)[:MAX_TORRENT_FILES] if isinstance(files, list) else []
-    ):
+    rows = cast(list[object], files) if isinstance(files, list) else []
+    if len(rows) > MAX_TORRENT_FILES:
+        raise PreservationError("pirate_face_response_invalid")
+    for item in rows:
         if not isinstance(item, dict):
             continue
         record = cast(dict[str, object], item)
@@ -248,6 +249,8 @@ def lookup(
             and isinstance(sha256, str)
             and _SHA256.fullmatch(sha256)
         ):
+            if path in hashes and hashes[path] != sha256:
+                raise PreservationError("pirate_face_response_invalid")
             hashes[path] = sha256
     return SwarmEntry(
         repository=repository,
@@ -344,6 +347,8 @@ def _text(value: object) -> str:
 
 def parse_torrent(data: bytes, infohash: str, repository: str) -> SwarmTorrent:
     """Accept a torrent only when its v1 infohash is the expected one."""
+    if len(data) > MAX_TORRENT_BYTES:
+        raise PreservationError("pirate_face_torrent_invalid")
     decoded, end = _bdecode(data, 0, 0)
     if end != len(data) or not isinstance(decoded, dict):
         raise PreservationError("pirate_face_torrent_invalid")
@@ -357,20 +362,27 @@ def parse_torrent(data: bytes, infohash: str, repository: str) -> SwarmTorrent:
     fields = cast(dict[bytes, object], info)
     name = _text(fields.get(b"name"))
     listed = fields.get(b"files")
-    if not isinstance(listed, list) or not listed:
+    # A hybrid torrent can have an alignment row for every real file.
+    # Refuse an oversized table intact. Slicing before removing padding can
+    # silently drop the final files from a rescue or a mirror's object map.
+    rows = cast(list[object], listed) if isinstance(listed, list) else []
+    if len(rows) > 2 * MAX_TORRENT_FILES:
         raise PreservationError("pirate_face_torrent_invalid")
     files: list[TorrentFile] = []
-    for position, item in enumerate(
-        cast(list[object], listed)[: MAX_TORRENT_FILES + 1]
-    ):
+    for position, item in enumerate(rows):
         if not isinstance(item, dict):
             raise PreservationError("pirate_face_torrent_invalid")
         record = cast(dict[bytes, object], item)
         length, parts = record.get(b"length"), record.get(b"path")
         if type(length) is not int or length < 0 or not isinstance(parts, list):
             raise PreservationError("pirate_face_torrent_invalid")
-        if record.get(b"attr") is not None and b"p" in cast(bytes, record[b"attr"]):
+        attributes = record.get(b"attr", b"")
+        if not isinstance(attributes, bytes):
+            raise PreservationError("pirate_face_torrent_invalid")
+        if b"p" in attributes:
             continue  # BEP 47 padding, never a model file
+        if len(files) >= MAX_TORRENT_FILES:
+            raise PreservationError("pirate_face_torrent_invalid")
         path = "/".join(_text(part) for part in cast(list[object], parts))
         if (
             not path
@@ -382,9 +394,7 @@ def parse_torrent(data: bytes, infohash: str, repository: str) -> SwarmTorrent:
         ):
             raise PreservationError("pirate_face_torrent_invalid")
         files.append(TorrentFile(path, length, position))
-    if len(files) > MAX_TORRENT_FILES or len({item.path for item in files}) != len(
-        files
-    ):
+    if not files or len({item.path for item in files}) != len(files):
         raise PreservationError("pirate_face_torrent_invalid")
     seeds = top.get(b"url-list")
     urls = (

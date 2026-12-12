@@ -541,3 +541,70 @@ def test_a_crawl_keeps_torrents_signed_by_the_card_key_and_finds_them_by_copy(
         server.shutdown()
         server.server_close()
         thread.join(5)
+
+
+def test_coverage_counts_a_signer_once_across_addresses_and_listings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = MirrorDirectory(tmp_path / "directory")
+    addresses = ["https://one.example", "https://two.example"]
+    item = _entry(17)
+
+    def reports():
+        key = Ed25519PrivateKey.generate()
+        return verify_holdings(issue_holdings(key, [item]), public_record(key))
+
+    shared, other = reports(), reports()
+    monkeypatch.setattr(
+        directory, "_live_holdings", lambda *_: [(addresses, 1, shared)]
+    )
+    monkeypatch.setattr(
+        directory,
+        "_read_listings",
+        lambda *_: [(None, shared, None), (None, other, None)],
+    )
+    (row,) = directory.held_models("model")
+    assert row["mirrors"] == addresses
+    assert (row["mirror_count"], row["computers"]) == (1, 1)
+    assert directory.held_counts([item.manifest]) == {item.manifest: 2}
+    assert directory.holders(item.manifest) == addresses
+
+
+def test_impact_reads_the_library_selection_before_limiting_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from foxlight_model_preservation.local_host.owner import LocalOwner
+
+    owner = LocalOwner(tmp_path / "home")
+    try:
+        directory = owner.community.directory
+        entries = [_entry(i, "common") for i in range(501)]
+        target = _entry(502, "zzz")
+        key = Ed25519PrivateKey.generate()
+        held = verify_holdings(
+            issue_holdings(key, [*entries, target]), public_record(key)
+        )
+        monkeypatch.setattr(
+            directory, "_live_holdings", lambda *_: [(["https://one.example"], 0, held)]
+        )
+        assert target.manifest not in {
+            item["manifest"] for item in directory.held_models(limit=500)
+        }
+        local = SimpleNamespace(copy_id="c" * 64, manifest_id="d" * 64, size_bytes=42)
+        monkeypatch.setattr(owner, "_journal", SimpleNamespace(copies=[local]))
+        monkeypatch.setattr(
+            owner.community,
+            "read",
+            lambda *_: {
+                "copies": [
+                    {"copy_id": local.copy_id, "public_manifest_id": target.manifest}
+                ]
+            },
+        )
+        summary = owner.control("impact-read", {})
+        assert summary["by_copy"][local.copy_id]["copies_seen"] == 1
+        assert summary["checked_models"] == 1
+    finally:
+        owner.close()

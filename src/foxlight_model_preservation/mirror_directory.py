@@ -800,19 +800,29 @@ class MirrorDirectory:
         *,
         policy: TransferPolicy = DEFAULT_POLICY,
         limit: int = 48,
+        manifests: frozenset[str] | None = None,
         now: int | None = None,
     ) -> list[dict[str, JsonValue]]:
         """Search, on this device, what known mirrors say they keep.
 
-        One result per copy (manifest), with every mirror that lists it; the
-        most widely kept first. Names and origins are the mirrors' claims.
+        Filter by exact manifest IDs before ranking. Each signing key counts
+        once per manifest, preferring HTTP when the same key also publishes
+        a peer listing. Keys identify reports, not independent custodians.
         """
+        if manifests is not None and not manifests:
+            return []
         instant = int(time.time()) if now is None else now
         terms = query.casefold().split()
         found: dict[str, dict[str, JsonValue]] = {}
         mirrors: dict[str, list[str]] = {}
+        mirror_keys: dict[str, set[str]] = {}
+        peer_keys: dict[str, set[str]] = {}
 
         def matches(entry: Holding) -> bool:
+            if manifests is not None and entry.manifest not in manifests:
+                return False
+            if not terms:
+                return True
             text = " ".join(
                 filter(
                     None,
@@ -832,23 +842,27 @@ class MirrorDirectory:
                 if not matches(entry):
                     continue
                 found.setdefault(entry.manifest, entry.model_dump(mode="json"))
+                mirror_keys.setdefault(entry.manifest, set()).add(
+                    held.mirror_key.key_id
+                )
                 listed = mirrors.setdefault(entry.manifest, [])
                 listed.extend(address for address in addresses if address not in listed)
         # Computers sharing over BitTorrent, from the listings read from them.
-        computers: dict[str, int] = {}
         for _card, held, _folder in self._read_listings(instant):
             for entry in held.entries:
                 if not matches(entry):
                     continue
                 found.setdefault(entry.manifest, entry.model_dump(mode="json"))
                 mirrors.setdefault(entry.manifest, [])
-                computers[entry.manifest] = computers.get(entry.manifest, 0) + 1
+                peer_keys.setdefault(entry.manifest, set()).add(held.mirror_key.key_id)
         rows = [
             {
                 **row,
                 "mirrors": cast(JsonValue, mirrors[key][:8]),
-                "mirror_count": len(mirrors[key]),
-                "computers": computers.get(key, 0),
+                "mirror_count": len(mirror_keys.get(key, set())),
+                "computers": len(
+                    peer_keys.get(key, set()) - mirror_keys.get(key, set())
+                ),
             }
             for key, row in found.items()
         ]
@@ -867,24 +881,16 @@ class MirrorDirectory:
         policy: TransferPolicy = DEFAULT_POLICY,
         now: int | None = None,
     ) -> dict[str, int]:
-        """Count distinct live mirrors plus listing computers for exact manifests."""
-        wanted = {m.lower() for m in manifests}
-        if not wanted:
-            return {}
-        instant = int(time.time()) if now is None else now
-        mirrors: dict[str, set[str]] = {m: set() for m in wanted}
-        computers: dict[str, int] = {m: 0 for m in wanted}
-        for addresses, _score, held in self._live_holdings(policy, instant):
-            for entry in held.entries:
-                key = entry.manifest.lower()
-                if key in mirrors:
-                    mirrors[key].update(addresses)
-        for _card, held, _folder in self._read_listings(instant):
-            for entry in held.entries:
-                key = entry.manifest.lower()
-                if key in computers:
-                    computers[key] += 1
-        return {m: len(mirrors[m]) + computers[m] for m in wanted}
+        """Count reporting keys for each requested manifest across both channels."""
+        wanted = frozenset(m.lower() for m in manifests)
+        counts = dict.fromkeys(wanted, 0)
+        for row in self.held_models(
+            policy=policy, now=now, manifests=wanted, limit=len(wanted)
+        ):
+            counts[str(row["manifest"])] = cast(int, row["mirror_count"]) + cast(
+                int, row["computers"]
+            )
+        return counts
 
     def holders(
         self,
