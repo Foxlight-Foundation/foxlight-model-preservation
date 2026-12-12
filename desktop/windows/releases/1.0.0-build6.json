@@ -1,0 +1,46 @@
+{
+  "schema_version": "sovereign.windows-publication.v1",
+  "tag": "sovereign-windows-v1.0.0-build6",
+  "predicate_type": "https://foxlight.ai/attestations/windows-verification/v1",
+  "source_revision": "d497e2f55ab5432002b6339e362164ebabd1b2ce",
+  "inputs": {
+    "schema_version": "sovereign.windows-inputs.v1",
+    "version": "1.0.0",
+    "build_number": "6",
+    "architecture": "x64",
+    "minimum_windows": "10.0.22000",
+    "library": {
+      "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.38.1/foxlight-preservation-library-0.38.1-install.zip",
+      "sha256": "e0eed9b80a378fdc3f7b230a3236e4ad90a9d37cee99be27fbb6532ccc6cf25b",
+      "source_revision": "5eec5254fbd897c937ef8d0b339a350dabf26551"
+    },
+    "python": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260408/cpython-3.13.13%2B20260408-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "sha256": "d8dad87f274a6e50423ad7d5d01807c87ac6fec6eaff133eff76dabf135eb101"
+    },
+    "notices": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260408/cpython-3.13.13%2B20260408-x86_64-pc-windows-msvc-pgo-full.tar.zst",
+      "sha256": "c5646fc4788e29bee55cd99f7e3638b118b7d3ab0bc2cbcb0a52868d272fbd84"
+    }
+  },
+  "publisher": {
+    "subject": "CN=FoxlightAI Inc, O=FoxlightAI Inc, L=Frisco, S=Texas, C=US",
+    "identity_validation_eku": "1.3.6.1.4.1.311.97.950717818.626346878.529684511.90151146",
+    "root": "CN=Microsoft Identity Verification Root Certificate Authority 2020, O=Microsoft Corporation, C=US"
+  },
+  "signing": {
+    "repository": "Foxlight-Foundation/skulk-desktop",
+    "workflow": ".github/workflows/sovereign-signed-windows.yml",
+    "run_id": 48926760763,
+    "record_sha256": "b71868d884ec0cbc279ad6f0451a9b1ab45b31a015c2c126fb489ca1d905d3cc"
+  },
+  "artifacts": {
+    "Sovereign-1.0.0-build6-windows-x64.msi": "ef889c369f250020f64a1acd696d918a2fce508b52c8dfd6c75fcc257ad8505b"
+  },
+  "qualification_limits": [
+    "Windows 11 x64 build 22000 or later. The MSI installs for the current user. Windows 10 and Windows on ARM are unsupported.",
+    "The signing check requires timestamped signatures on the MSI and all 62 PE files in the app. The signing record lists the publisher of each file and any cleared upstream signature entries.",
+    "The publication checks cover a per-user installation, the WebView2 self-check, native modules, the Library page, offline verification, restore, tamper refusal and uninstall with data retention. They do not exercise the full graphical interface.",
+    "Smart App Control and Windows Defender decisions can vary by device. The checks do not cover every account type, real-model recovery, inference, sign-in launch or public-network privacy."
+  ]
+}

@@ -10,10 +10,16 @@ Uninstalling removes the app and keeps the Library's saved models, keys and
 settings in `%LOCALAPPDATA%\Foxlight\Sovereign`. Windows on ARM and Windows 10
 are not supported.
 
-The **1.0.0 candidate** (Windows build 6) packages Library 0.38.1 and core
-0.41.1. It includes complete padded Pirate Face file lists, fixes multi-file
-saves and clarifies sharing consent. The download instructions below refer
-to the last published installer until signing and verification are complete.
+**Sovereign 1.0.0 for Windows (build 6)** packages Library 0.38.1 and
+Core 0.41.1. It keeps the full file list in padded Pirate Face torrents,
+improves multi-file saves and clarifies sharing consent. The
+[publication record](../desktop/windows/releases/1.0.0-build6.json) binds
+the MSI to its recipe, inputs and [signing record](../desktop/windows/releases/1.0.0-build6-signing-record.json).
+Use the [build 6 release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.0.0-build6)
+once the installer and verification files are public. A published source
+record alone does not establish availability.
+
+## Earlier builds
 
 Build 4 pairs the authenticated public core 0.41.0 / Library 0.37.0
 cohort with universal paste-anything intake, zero-copy local runtime discovery
@@ -70,14 +76,14 @@ corresponding package in the public WinGet catalog.
 ## Public download verification
 
 Windows releases use a separate `sovereign-windows-vVERSION-buildN`
-pre-release. Download the MSI and the neighboring `SHA256SUMS`,
+release tag. Download the MSI and the neighboring `SHA256SUMS`,
 `windows-release.json`, `signing-record.json`, `verification.json` and
 `native-verification.sigstore.json` from the public GitHub release.
 
 In PowerShell, check the MSI's checksum and Windows' own view of its signature:
 
 ```powershell
-$File = 'Sovereign-0.1.0-build4-windows-x64.msi'
+$File = 'Sovereign-1.0.0-build6-windows-x64.msi'
 (Get-FileHash $File -Algorithm SHA256).Hash.ToLower()  # compare SHA256SUMS
 $Signature = Get-AuthenticodeSignature $File
 $Signature.Status                       # Valid
@@ -88,8 +94,8 @@ $Signature.SignerCertificate.Subject    # CN=FoxlightAI Inc, O=FoxlightAI Inc, .
 Then authenticate it with GitHub CLI:
 
 ```sh
-PUBLISHER_TAG=sovereign-windows-publisher-v0.1.0-build4
-FILE=Sovereign-0.1.0-build4-windows-x64.msi
+PUBLISHER_TAG=sovereign-windows-publisher-v1.0.0-build6
+FILE=Sovereign-1.0.0-build6-windows-x64.msi
 gh attestation verify "$FILE" \
   --repo Foxlight-Foundation/foxlight-model-preservation \
   --signer-workflow Foxlight-Foundation/foxlight-model-preservation/.github/workflows/windows-release.yml \
