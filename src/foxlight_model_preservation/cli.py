@@ -85,9 +85,16 @@ from .storage import (
 )
 from .torrent import TorrentExport, TorrentSeeder, TorrentSeedPolicy, export_torrent
 from .transfer import TransferPolicy, fetch, plan_fetch
+from .verify_cli import (
+    VERIFY_COMMANDS,
+    VerifyArguments,
+    register_verify_commands,
+    run_verify_command,
+)
 
 
 class Arguments(
+    VerifyArguments,
     I2PHTTPArguments,
     DiscoveryArguments,
     PeerArguments,
@@ -225,6 +232,7 @@ def argument_parser() -> argparse.ArgumentParser:
     register_pirateface_commands(commands.add_parser)
     register_i2p_commands(commands.add_parser)
     register_i2p_http_commands(commands.add_parser)
+    register_verify_commands(commands.add_parser)
     for name in (
         "pmf-pack",
         "pmf-verify",
@@ -637,6 +645,8 @@ def run(
     """Execute exactly the selected operation and return a bounded safe receipt."""
     if arguments.command == "i2p-http":
         return run_i2p_http_command(arguments, control or OperationControl())
+    if arguments.command in VERIFY_COMMANDS:
+        return run_verify_command(arguments, control or OperationControl())
     if arguments.command == "i2p":
         return run_i2p_command(arguments, control or OperationControl())
     if arguments.command == "pirateface":
@@ -1164,6 +1174,7 @@ def main() -> int:
         "pirateface",
         "i2p",
         "i2p-http",
+        *VERIFY_COMMANDS,
     }
     previous_term = signal.getsignal(signal.SIGTERM)
     if arguments.command == "mirror":
@@ -1191,6 +1202,8 @@ def main() -> int:
         if controlled:
             signal.signal(signal.SIGINT, previous)
     print(json.dumps(receipt, sort_keys=True))
+    if arguments.command == "verify-runtime" and receipt.get("allowed") is False:
+        return 2
     if arguments.command == "source-refresh" and receipt.get("failures"):
         return 1
     return 0
