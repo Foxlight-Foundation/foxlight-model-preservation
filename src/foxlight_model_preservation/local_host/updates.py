@@ -168,16 +168,21 @@ def _read_installed_software(cwd: Path | None) -> dict[str, JsonValue]:
     }
 
 
-def _primary_asset(channel: str, assets: object) -> dict[str, JsonValue] | None:
+def _primary_asset(
+    channel: str, tag: str, assets: object
+) -> dict[str, JsonValue] | None:
     if not isinstance(assets, list):
         return None
     entries = cast(list[object], assets)
     arch = platform.machine().lower()
-    linux_suffixes = (
-        ("_arm64.deb", ".deb")
-        if arch in {"aarch64", "arm64"}
-        else ("_amd64.deb", ".deb")
-    )
+    # Never fall back to a package for another processor during a partial
+    # release. The release page remains available for manual inspection.
+    linux_suffixes = {
+        "aarch64": ("_arm64.deb",),
+        "arm64": ("_arm64.deb",),
+        "x86_64": ("_amd64.deb",),
+        "amd64": ("_amd64.deb",),
+    }.get(arch, ())
     suffixes = {
         "macos": (".dmg",),
         "windows": (".msi",),
@@ -195,7 +200,8 @@ def _primary_asset(channel: str, assets: object) -> dict[str, JsonValue] | None:
                 isinstance(name, str)
                 and name.endswith(suffix)
                 and isinstance(url, str)
-                and url.startswith(RELEASE_DOWNLOAD_PREFIX)
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name)
+                and url == f"{RELEASE_DOWNLOAD_PREFIX}{tag}/{name}"
             ):
                 raw_digest = item.get("digest")
                 sha256: str | None = None
@@ -234,15 +240,13 @@ def _release_label(channel: str, parsed: tuple[int, int, int, int]) -> str:
 def select_latest_release(
     channel: str, releases: list[object]
 ) -> tuple[tuple[int, int, int, int], dict[str, JsonValue]] | None:
-    """Pick the highest published non-draft release matching ``channel``."""
+    """Select the latest stable release, allowing the historical 0.x previews."""
     best_key: tuple[int, int, int, int] | None = None
     best_info: dict[str, JsonValue] | None = None
     for raw_entry in releases:
         if not isinstance(raw_entry, dict):
             continue
         entry = cast(dict[str, object], raw_entry)
-        # Sovereign 0.x desktop and Library builds are published on GitHub
-        # Releases as prereleases; only unpublished drafts are excluded.
         if entry.get("draft") is True:
             continue
         tag = entry.get("tag_name")
@@ -251,22 +255,20 @@ def select_latest_release(
         parsed = parse_release_tag(channel, tag)
         if parsed is None:
             continue
+        # Historical 0.x installers use GitHub's prerelease flag. Keep those
+        # visible to existing installations until their first stable release.
+        if parsed[0] >= 1 and entry.get("prerelease") is True:
+            continue
         if best_key is not None and parsed <= best_key:
             continue
-        html_url = entry.get("html_url")
-        release_url = (
-            html_url
-            if isinstance(html_url, str) and html_url.startswith(RELEASE_PAGE_PREFIX)
-            else RELEASE_PAGE_PREFIX + tag
-        )
         published_at = entry.get("published_at")
         best_key = parsed
         best_info = {
             "tag": tag,
             "label": _release_label(channel, parsed),
-            "release_url": release_url,
+            "release_url": RELEASE_PAGE_PREFIX + tag,
             "published_at": published_at if isinstance(published_at, str) else None,
-            "asset": _primary_asset(channel, entry.get("assets")),
+            "asset": _primary_asset(channel, tag, entry.get("assets")),
         }
     if best_key is None or best_info is None:
         return None
@@ -321,11 +323,8 @@ def check_for_updates(
         raise PreservationError("update_check_unavailable")
     selected = select_latest_release(channel, cast(list[object], payload))
     if selected is None:
-        return {
-            "installed": installed,
-            "status": "up_to_date",
-            "latest": None,
-        }
+        # The bounded response can be empty or omit the requested channel.
+        raise PreservationError("update_check_unavailable")
     latest_key, latest_info = selected
     if current_key is None:
         status = "unknown"

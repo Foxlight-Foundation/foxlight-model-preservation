@@ -103,13 +103,9 @@ class SwarmReceiver:
         if str(native.info_hashes().v1) != self.swarm.infohash:
             raise PreservationError("pirate_face_torrent_differs")
         safefs.make_dir(self.staging, parents=True, exist_ok=True)
-        session = cast(Any, engine).session(
-            {
-                **(self._settings or {}),
-                **RECEIVE_ONLY,
-            }
-            if self._settings is not None
-            else {
+        settings = self._settings
+        if settings is None:
+            settings = {
                 "listen_interfaces": listen_interfaces(
                     "0.0.0.0",  # noqa: S104 - the consented public swarm
                     "[::]",
@@ -119,9 +115,13 @@ class SwarmReceiver:
                 "enable_upnp": False,
                 "enable_natpmp": False,
                 "alert_mask": 0,
-                **RECEIVE_ONLY,
             }
-        )
+        # Between two fetches all wanted pieces can briefly be complete.
+        # Dropping the only peer here incurs a reconnect delay per file.
+        # Retain it for this repository receiver's lifetime only.
+        if len(self._files) > 1:
+            settings = {**settings, "close_redundant_connections": False}
+        session = cast(Any, engine).session({**settings, **RECEIVE_ONLY})
         # libtorrent always unchokes local-network peers ("local" peer class
         # ignores unchoke slots by default); no class may do so here.
         no_unchoke_bypass(session)

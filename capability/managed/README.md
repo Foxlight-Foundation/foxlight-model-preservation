@@ -11,7 +11,7 @@ immutable published packages; the managed application remains a release candidat
 The managed runtime targets CPython 3.13 on macOS ARM64, glibc Linux x86_64/ARM64
 (glibc 2.34 or newer), and Windows x86_64, with Skulk `>=2.0.3,<3`.
 
-The standalone core is 0.41.0 and Library is 0.38.0. Its base and desktop
+The standalone core is 0.41.1 and Library is 0.38.1. Its base and desktop
 wheel dependencies do not include the SDK, owner, kernel or publisher. SDK and
 publisher acquisition are opt-in groups using exact public asset URLs and
 hash-locked dependencies. The separate `managed/uv.lock` is the managed runtime

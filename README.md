@@ -1,6 +1,6 @@
 # Foxlight model preservation
 
-Keep an authentic model available from storage you control. Package complete model
+Keep a model available from storage you control. Package complete model
 files into a signed bundle, download from interchangeable mirrors, and restore
 without a model hub, Foxlight account, GPU or Skulk cluster.
 
@@ -26,27 +26,47 @@ New here? Follow [your first model with Sovereign](docs/getting-started.md):
 install, find, preserve, send a kit and recover on another computer.
 
 - **Mac (Apple silicon):** [download Sovereign 0.1.0 build 26](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v0.1.0-build26),
-  open the DMG and drag **Sovereign** to **Applications**.
+  open the DMG and drag **Sovereign** to **Applications**. The app requires
+  macOS 13 or later. For Pirate Face swarm downloads and BitTorrent sharing,
+  use macOS 14 or later.
   [Verification and installation](docs/macos-distribution.md).
 - **Windows 11 (x64):** [download Sovereign 0.1.0 build 4](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v0.1.0-build4),
   open the MSI and start **Sovereign** from the Start menu. It installs for
   your account only and is signed by FoxlightAI Inc.
   [Verification and installation](docs/windows-distribution.md).
 - **Linux / APT (amd64 or arm64):** [graphical setup](docs/linux-distribution.md#graphical-setup-recommended) detects your processor and configures signed app updates. Guided terminal setup, manual apt and verified Debian packages are also available.
+  Ubuntu 24.04 is the tested baseline. Check the [desktop requirements](docs/linux-distribution.md#requirements-and-tested-systems), including AppArmor 4 and WebKitGTK 4.1, on other APT systems.
   Then open **Sovereign** from your applications menu.
 
 Choose **Browse public models** to find something useful, or **Open a recovery kit**
 to recover a copy you already have. **Library** keeps your saved copies searchable.
 **Settings → Storage → Backup folders** remembers backup drives; **Sharing**
 offers a one-hour public copy with a one-file recipient handoff, and the standing
-**Help keep models available** choice. Installing or opening the app starts no
-model download, inference or sharing until you turn on **Help keep models
-available**. That consent lasts a year; while it holds, opening the app resumes
-sharing, the router port mapping you allowed and the public announcements you
-chose. Find also searches Hugging Face unless you turn it off. See
-[what becomes public](docs/getting-started.md#what-becomes-public-and-how-to-turn-it-off).
-A model's trust checks remain separate from software signing, and an unfamiliar
-capture key still needs explicit review.
+**Help keep models available** choice. Downloading a model does not turn on
+sharing. If you opt in, opening the app resumes sharing during the one-year
+consent period, including any public announcements or port mapping you
+approved. Sharing all eligible models can include future saves. Find also
+searches Hugging Face unless you turn it off. Review
+[what becomes public and how to turn it off](docs/getting-started.md#what-becomes-public-and-how-to-turn-it-off).
+
+### Working with Pirate Face
+
+[Pirate Face](https://pirateface.co/) publishes model torrents. Sovereign
+can contribute matching files to the original swarm so people using the
+same magnet can help one another across clients. It checks the pieces
+against the torrent before offering them. A model name alone cannot establish
+a match.
+
+Pirate Face search, swarm downloads, rescue requests and public sharing are
+separate choices. Search sends your query to Pirate Face. A swarm download
+sends no model data to peers, but peers can see your IP address. Inside
+the sharing review, **Also share on Pirate Face** is selected by default
+when BitTorrent is available. You can clear it before consenting.
+
+A matching hash confirms file integrity against the selected record. A
+capture signature identifies the key that signed the copy. Neither proves
+who trained the model or whether it is safe to run. Check the model's
+licence before redistributing it.
 
 The [independent Library](docs/sovereign-desktop.md) also supports signed catalog
 browsing, independent source following and offline search. The public Library

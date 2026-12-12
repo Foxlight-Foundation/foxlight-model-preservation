@@ -1,6 +1,14 @@
 # Changes
 
-## Unreleased
+## 0.41.1
+
+- Update checks only offer assets from the selected release and for the
+  current Linux architecture. Future 1.x previews stay out of ordinary
+  update recommendations. A missing release listing now reports an
+  unavailable check instead of claiming the installation is current.
+
+- Multi-file swarm saves keep a connected source between file requests,
+  avoiding needless reconnect delays when only one peer is available.
 
 - Library impact checks saved copies even when they are outside the first
   500 search results. Find and collection planning count each reporting key

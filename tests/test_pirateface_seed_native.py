@@ -39,12 +39,14 @@ SETTINGS = {
 }
 
 
-def _torrent(source: Path, names: list[str]):
+def _torrent(source: Path, names: list[str], *, hybrid: bool = False):
     engine = torrent_engine()
     files = engine.file_storage()
     for name in names:
         files.add_file(source.name + "/" + name, (source / name).stat().st_size)
-    creator = engine.create_torrent(files, 16384, engine.create_torrent.v1_only)
+    creator = engine.create_torrent(
+        files, 16384, 0 if hybrid else engine.create_torrent.v1_only
+    )
     engine.set_piece_hashes(creator, str(source.parent), lambda _piece: None)
     data = engine.bencode(creator.generate())
     infohash = str(engine.torrent_info(engine.bdecode(data)).info_hashes().v1)
@@ -293,14 +295,15 @@ def test_partial_pirate_face_torrent_shares_held_files_without_writing_missing(
     assert {path: path.stat().st_mtime_ns for path in store.rglob("*")} == before
 
 
+@pytest.mark.parametrize("hybrid", [False, True], ids=["v1", "hybrid"])
 def test_unified_session_shares_sovereign_files_and_pirate_face_together(
-    tmp_path, capture, monkeypatch
+    tmp_path, capture, monkeypatch, hybrid
 ) -> None:
     """One persistent FileSharer shares Sovereign per-file and Pirate Face torrents."""
     ledger, _ = mirror(tmp_path, capture)
     cycle(ledger)
     names = ["LICENSE", "model.bin"]
-    swarm = _torrent(capture.sources["weights"], names)
+    swarm = _torrent(capture.sources["weights"], names, hybrid=hybrid)
     hashes = {
         name: hashlib.sha256(
             (capture.sources["weights"] / name).read_bytes()
@@ -355,6 +358,15 @@ def test_unified_session_shares_sovereign_files_and_pirate_face_together(
         assert manager.files.sharer is not None
         handle, _complete = manager.files.sharer._pirate_face[swarm.infohash]
         assert handle.upload_limit() == 1024**2
+        # A peer following the original magnet must find exactly the same
+        # swarm, even when Sovereign already shares its own file torrents.
+        original = torrent_engine().torrent_info(swarm.data).info_hashes()
+        active = handle.info_hashes()
+        assert str(active.v1) == str(original.v1) == swarm.infohash
+        if hybrid:
+            assert original.has_v2()
+            assert str(active.v2) == str(original.v2)
+        assert handle.status().total_payload_download == 0
         # Live upload_rate updates apply to active Pirate Face handles on tick.
         configure(ledger, file_torrents=True, pirate_face=True, upload_rate=256 * 1024)
         manager.tick()
