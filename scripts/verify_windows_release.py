@@ -27,8 +27,8 @@ import sys
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
-RECORD = PROJECT / "desktop/windows/releases/0.1.0-build4.json"
-SIGNING = PROJECT / "desktop/windows/releases/0.1.0-build4-signing-record.json"
+RECORD = PROJECT / "desktop/windows/releases/1.0.0-build6.json"
+SIGNING = PROJECT / "desktop/windows/releases/1.0.0-build6-signing-record.json"
 APP = "Sovereign"
 
 SIGNATURES = r"""
