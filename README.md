@@ -70,9 +70,9 @@ licence before redistributing it.
 
 The [independent Library](docs/sovereign-desktop.md) also supports signed catalog
 browsing, independent source following and offline search. The public Library
-0.37.0 installation archive includes both independent public packages.
+0.38.1 installation archive includes Core 0.41.1 and the independent interface.
 For the independent interface, authenticate and extract the
-[Library 0.37.0 archive](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/library-v0.37.0),
+[Library 0.38.1 archive](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/library-v0.38.1),
 then select its desktop profile:
 
 ```sh
@@ -83,13 +83,17 @@ python3 install.py --directory "$HOME/sovereign-desktop" \
 
 This Python installation path needs Python 3.13+ and uv. Follow the
 [verification and offline installation guide](docs/installation.md) before
-executing the helper. The 0.37.0 desktop profile offers first-launch choices for **Browse public models**,
+executing the helper. The 0.38.1 desktop profile offers first-launch choices for **Browse public models**,
 **Open a recovery kit** and **Open a sharing file**, with reusable **Getting started** help.
 **Share** separates a kit to send from public-mirror review; **Recovery instructions**
 provides the saved copy’s public verification identifiers for separate comparison. No Skulk or managed SDK is required.
 
 ## Current public previews
 
+- **Library 0.38.1** includes Core 0.41.1 in its independent desktop profile.
+  It keeps Pirate Face file lists complete when torrents include padding,
+  reuses connected peers across files and explains what sharing exposes.
+  The native installers below have their own release schedule.
 - **Standalone 0.41.0** includes persistent HTTP/IPFS/BitTorrent mirrors,
   offline local-copy intake, portable handoffs, signed source following,
   retained-copy inspection/recovery-kit export, offline completion recovery,

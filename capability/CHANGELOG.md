@@ -4,6 +4,12 @@ Skulk Library is versioned separately from the portable core. Releases are
 tagged `library-v*`; versions without a tag are source previews installed from
 `main` (see [README](README.md)).
 
+## Unreleased
+
+- Prepare independent Sovereign 1.0.0 for Mac build 28, Windows build 6
+  and Linux revision 23. All three use the same Library 0.38.1 archive
+  with Core 0.41.1. Native signing and publication are separate steps.
+
 ## 0.38.1
 
 - The Pirate Face sharing review now describes the metadata lookup, reuse

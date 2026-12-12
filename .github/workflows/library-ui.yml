@@ -117,10 +117,12 @@ jobs:
           python scripts/qualify_macos_cli.py --app /tmp/sovereign-native/Sovereign.app --directory /tmp/sovereign-native-cli
 
   windows-app:
-    # Installer note foxlight-docs#769, step 2: the unsigned build lane. Until a
-    # Library release carries the Windows fixes, the Library is built from this
-    # checkout and the result is marked checkout-preview, never released.
-    name: Windows app and per-user MSI (unsigned)
+    # Exercise both current development and the precise public release input.
+    name: Windows app and per-user MSI (unsigned, ${{ matrix.library }})
+    strategy:
+      fail-fast: false
+      matrix:
+        library: [checkout, pinned]
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -141,11 +143,26 @@ jobs:
           cargo clippy --release --locked -- -D warnings
       - run: dotnet tool install --global wix --version 5.0.2
       - name: Build the Library install archive from this checkout
+        if: matrix.library == 'checkout'
         run: |
           set -euo pipefail
-          uv build --project capability --out-dir dist-library
-          uv build --wheel --out-dir dist-core
-          python scripts/release_install.py --project capability --dist dist-library --revision "$GITHUB_SHA" --desktop-core-wheel dist-core/*.whl
+          uv build --project capability --out-dir C:/sw/library
+          uv build --wheel --out-dir C:/sw/core
+          python scripts/release_install.py --project capability --dist C:/sw/library --revision "$GITHUB_SHA" --desktop-core-wheel C:/sw/core/*.whl
+      - name: Verify the published Library before preparing its wheelhouse
+        if: matrix.library == 'pinned'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, pathlib, urllib.request
+          from scripts.build_macos import check_input, extract_library
+          lock = json.loads(pathlib.Path('desktop/windows/inputs.json').read_bytes())['library']
+          archive = pathlib.Path('C:/sw/library.zip')
+          archive.parent.mkdir(exist_ok=True)
+          urllib.request.urlretrieve(lock['url'], archive)
+          check_input(archive, lock['sha256'])
+          extract_library(archive, archive.parent / 'library')
+          PY
       - name: Fetch pinned runtime inputs and the locked win_amd64 wheelhouse
         run: |
           set -euo pipefail
@@ -158,24 +175,47 @@ jobs:
               urllib.request.urlretrieve(lock[name]['url'], target)
               assert hashlib.sha256(target.read_bytes()).hexdigest() == lock[name]['sha256'], name
           PY
-          python -m pip download --only-binary=:all: --require-hashes --platform win_amd64 --python-version 3.13 --implementation cp --abi cp313 --find-links dist-library --dest C:/sw/wheelhouse -r dist-library/requirements-desktop.lock
+          python -m pip download --only-binary=:all: --require-hashes --platform win_amd64 --python-version 3.13 --implementation cp --abi cp313 --find-links C:/sw/library --dest C:/sw/wheelhouse -r C:/sw/library/requirements-desktop.lock
       - name: Build the app and its MSI
-        run: python scripts/build_windows.py --checkout-library --library-archive dist-library/*-install.zip --python-archive C:/sw/python --notices-archive C:/sw/notices --wheelhouse C:/sw/wheelhouse --directory C:/sb --wix "$USERPROFILE/.dotnet/tools/wix.exe"
+        env:
+          LIBRARY: ${{ matrix.library }}
+        run: |
+          set -euo pipefail
+          args=(--library-archive C:/sw/library.zip)
+          if [[ "$LIBRARY" == checkout ]]; then
+            args=(--checkout-library --library-archive C:/sw/library/*-install.zip)
+          fi
+          python scripts/build_windows.py "${args[@]}" --python-archive C:/sw/python --notices-archive C:/sw/notices --wheelhouse C:/sw/wheelhouse --directory C:/sb --wix "$USERPROFILE/.dotnet/tools/wix.exe"
       - name: Build an upgrade MSI of the same app
         run: |
           set -euo pipefail
           version=$(python -c "import json; l = json.load(open('desktop/windows/inputs.json')); a, b, _ = l['version'].split('.'); print(f'{a}.{b}.{int(l[\"build_number\"]) + 1}')")
           "$USERPROFILE/.dotnet/tools/wix.exe" build desktop/windows/Sovereign.wxs -arch x64 -d "Version=$version" -bindpath App=C:/sb/Sovereign -bindpath desktop/windows -out C:/sb/upgrade-test.msi
+      - name: Upgrade the previous public MSI to this exact candidate
+        if: matrix.library == 'pinned'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, pathlib, urllib.request
+          from scripts.build_macos import check_input
+          record = json.loads(pathlib.Path('desktop/windows/releases/0.1.0-build4.json').read_bytes())
+          (name, digest), = record['artifacts'].items()
+          url = f"https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/{record['tag']}/{name}"
+          previous = pathlib.Path('C:/sw/previous.msi')
+          urllib.request.urlretrieve(url, previous)
+          check_input(previous, digest)
+          PY
+          python scripts/qualify_windows.py --msi C:/sw/previous.msi --upgrade-msi C:/sb/Sovereign-*-windows-x64.msi --expected-receipt C:/sb/Sovereign/build-receipt.json --logs C:/sb/logs/previous
       - name: Install per user, run, upgrade and uninstall
         run: python scripts/qualify_windows.py --msi C:/sb/Sovereign-*-windows-x64.msi --upgrade-msi C:/sb/upgrade-test.msi --logs C:/sb/logs
       - uses: actions/upload-artifact@v4
         with:
-          name: sovereign-windows-unsigned-preview
+          name: sovereign-windows-unsigned-${{ matrix.library }}
           path: |
             C:/sb/Sovereign-*-windows-x64.msi
             C:/sb/Sovereign/build-receipt.json
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: sovereign-windows-logs
+          name: sovereign-windows-logs-${{ matrix.library }}
           path: C:/sb/logs

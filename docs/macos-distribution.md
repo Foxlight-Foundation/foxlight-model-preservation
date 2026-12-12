@@ -17,11 +17,11 @@ rebuilding or signing them. Developer ID signing, Apple notarization and an
 installed-app journey remain separate checks. A locally passing Gatekeeper
 check does not establish clean-host acceptance, model compatibility or anonymity.
 
-The build27 recipe pairs the authenticated public core 0.41.0 / Library 0.38.0
-cohort. Library 0.38.0 is a maintenance update for the desktop: its user-facing
-features are unchanged from the previous recipe (the new Library page names the
-model-store host when it is opened inside Skulk on another node, and the managed
-capability gained Windows support); native signing and notarization remain separate gates.
+The **1.0.0 candidate** (Mac build 28) packages Library 0.38.1 and core
+0.41.1. It includes complete padded Pirate Face file lists, fixes multi-file
+saves and clarifies sharing consent. The download instructions below refer
+to the last published installer until signing and verification are complete.
+
 Build 26 pairs the authenticated public core 0.41.0 / Library 0.37.0
 cohort with universal paste-anything intake, zero-copy local runtime discovery
 and adoption, explicit **Use this model** runtime handoffs (Skulk first),
