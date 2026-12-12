@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from . import safefs
 from .models import PreservationError
@@ -49,6 +49,7 @@ from .sovereign_listing import (
 )
 from .storage import object_path
 from .torrent_binding import listen_interfaces, torrent_engine
+from .transfer import SourcesExhausted
 
 if TYPE_CHECKING:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -1035,7 +1036,7 @@ class FileSwarmReceiver:
 
         known = self._files.get(sha256)
         if known is None:
-            raise PreservationError("swarm_file_unknown")
+            raise SourcesExhausted("swarm_file_unknown")
         infohash, size = known
         engine = cast(Any, torrent_engine())
         if self._session is None:
@@ -1061,7 +1062,7 @@ class FileSwarmReceiver:
                 or info.piece_length() != piece_length(size)
                 or not hashes.has_v2()
             ):
-                raise PreservationError("swarm_file_mismatch")
+                raise SourcesExhausted("swarm_file_mismatch")
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.unlink(missing_ok=True)
             handle.rename_file(0, str(destination))
@@ -1095,7 +1096,7 @@ class FileSwarmReceiver:
                         return
                 time.sleep(0.5)
             destination.unlink(missing_ok=True)
-            raise PreservationError("swarm_file_mismatch")
+            raise SourcesExhausted("swarm_file_mismatch")
         finally:
             session.remove_torrent(handle)
 
@@ -1118,7 +1119,7 @@ class FileSwarmReceiver:
             if current != last:
                 last, moved_at = current, now
             if now - moved_at > self.stall_seconds:
-                raise PreservationError("swarm_unavailable")
+                raise SourcesExhausted("swarm_unavailable")
             time.sleep(0.1)
 
     def close(self) -> None:
@@ -1128,20 +1129,12 @@ class FileSwarmReceiver:
             self._session = None
 
 
-class SwarmSources:
-    """Several swarms as one source: each file from the first that delivers it.
-
-    A swarm that doesn't list a file, or can't deliver it (no peers, a
-    mismatch), passes it to the next; every file is still checked by whichever
-    receiver delivers it.
-    """
-
-    def __init__(self, receivers: Iterable[Any]) -> None:
-        self._receivers = list(receivers)
+class SwarmSource(Protocol):
+    """One receive-only source with a local inventory and a verified fetch."""
 
     def has(self, path: str, size: int, sha256: str | None = None) -> bool:
-        """Whether any of the swarms lists this file."""
-        return any(item.has(path, size, sha256) for item in self._receivers)
+        """Check the reviewed file against this source's available metadata."""
+        ...
 
     def fetch(
         self,
@@ -1152,21 +1145,53 @@ class SwarmSources:
         *,
         deadline: float,
     ) -> None:
-        """Fetch from each swarm in turn until one delivers the checked file."""
-        from .operations import OperationError
+        """Verify the file or signal a retryable miss with SourcesExhausted."""
+        ...
 
-        failure: BaseException | None = None
+    def close(self) -> None:
+        """Stop any work still owned by this source."""
+        ...
+
+
+class SwarmSources:
+    """Try eligible receive-only sources in order under one operation deadline."""
+
+    def __init__(self, receivers: Iterable[SwarmSource]) -> None:
+        self._receivers = tuple(receivers)
+
+    def has(self, path: str, size: int, sha256: str) -> bool:
+        """Whether at least one source offers this selection."""
+        return any(item.has(path, size, sha256) for item in self._receivers)
+
+    def fetch(
+        self,
+        path: str,
+        sha256: str,
+        destination: Path,
+        control: OperationControl,
+        *,
+        size: int,
+        deadline: float,
+    ) -> None:
+        """Recheck each route and retry only when that source cannot supply it."""
+        failure: SourcesExhausted | None = None
         for item in self._receivers:
+            control.checkpoint()
+            if time.monotonic() >= deadline:
+                raise PreservationError("swarm_deadline_exceeded")
+            # A match in another torrent says nothing about this one's file.
+            if not item.has(path, size, sha256):
+                continue
             try:
                 item.fetch(path, sha256, destination, control, deadline=deadline)
                 return
-            except OperationError:
-                raise
-            except (PreservationError, OSError, ValueError) as error:
+            except SourcesExhausted as error:
                 failure = error
-        raise failure or PreservationError("swarm_file_unknown")
+        control.checkpoint()
+        raise failure or SourcesExhausted("swarm_file_unknown")
 
     def close(self) -> None:
-        """Close every swarm."""
-        for item in self._receivers:
-            item.close()
+        """Close every receiver even if a previous close fails."""
+        with contextlib.ExitStack() as cleanup:
+            for item in self._receivers:
+                cleanup.callback(item.close)
