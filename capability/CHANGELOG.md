@@ -4,6 +4,13 @@ Skulk Library is versioned separately from the portable core. Releases are
 tagged `library-v*`; versions without a tag are source previews installed from
 `main` (see [README](README.md)).
 
+## Unreleased
+
+- On hosts with separate peer permissions, Settings and Find distinguish
+  Sovereign peer downloads from Pirate Face downloads. The save review names
+  possible peer sources. Activity reports which networks actually supplied files
+  when that information is available. Older hosts retain their existing control.
+
 ## Sovereign desktop 1.0.0
 
 - Mac build 28, Windows build 6 and Linux revision 23 include Library 0.38.1

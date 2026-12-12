@@ -589,3 +589,30 @@ async def test_server_allows_large_review_responses_and_surfaces_put_refusals(
     finally:
         server.close()
         await client.close()
+
+
+async def test_peer_controls_change_only_the_selected_network(tmp_path):
+    client = DesktopClient(tmp_path / "owner")
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            for name, field, value in [
+                ("pirate-face", "pirate_face_swarm", True),
+                ("sovereign", "sovereign_swarm", True),
+                ("pirate-face", "pirate_face_swarm", False),
+            ]:
+                response = await browser.post(
+                    server.url + f"api/desktop-{name}-swarm",
+                    json={"enabled": value},
+                    headers={"X-Preservation-Action": "operator"},
+                )
+                assert response.status_code == 200
+                assert response.json() == {field: value}
+            state = client.owner.read()
+            assert state["sovereign_swarm"] is True
+            assert state["pirate_face_swarm"] is False
+            assert state["pirate_face_search"] is False
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()

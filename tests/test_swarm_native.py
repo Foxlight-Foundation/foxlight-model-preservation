@@ -25,7 +25,7 @@ SETTINGS = {
 }
 
 
-def repository(tmp_path):
+def repository(tmp_path, *, fill=None):
     root = tmp_path / "seed" / "test__weights"
     root.mkdir(parents=True)
     contents = {
@@ -33,6 +33,8 @@ def repository(tmp_path):
         "model.safetensors": bytes(range(256)) * 400,
         "other.bin": b"\x01" * 70000,
     }
+    if fill is not None:
+        contents["model.safetensors"] = fill * len(contents["model.safetensors"])
     for name, data in contents.items():
         (root / name).write_bytes(data)
     engine = torrent_engine()
@@ -209,3 +211,97 @@ def test_repository_receive_keeps_peer_between_disjoint_files(tmp_path):
     finally:
         receiver.close()
         source.pause()
+
+
+def test_alternate_torrent_replaces_wrong_bytes_at_the_same_path(tmp_path, monkeypatch):
+    """Exercise real peer sessions through the reviewed plan without public traffic."""
+    import functools
+
+    from foxlight_model_preservation.cards import ArtifactFile
+    from foxlight_model_preservation.ledger import TransferBudget
+    from foxlight_model_preservation.local_host import swarm_routes
+
+    root, contents, good = repository(tmp_path / "right")
+    other, _, wrong = repository(tmp_path / "wrong", fill=b"x")
+    path = "model.safetensors"
+    expected = contents[path]
+    size = len(expected)
+    sha = hashlib.sha256(expected).hexdigest()
+    repo, revision = "test/weights", "c" * 40
+    offered = {wrong.infohash: wrong, good.infohash: good}
+    assert len(offered) == 2
+    selection = {
+        (repo, revision, path): ArtifactFile(
+            path=path, object_id="sha256:" + sha, size_bytes=size
+        )
+    }
+    peer = torrent_engine().session(SETTINGS)
+    handles = []
+    requests = []
+
+    def metadata(entry, **kwargs):
+        requests.append(entry.infohash)
+        return offered[entry.infohash]
+
+    monkeypatch.setattr(swarm_routes.pirateface_find, "torrent", metadata)
+    monkeypatch.setattr(
+        swarm_routes,
+        "SwarmReceiver",
+        functools.partial(
+            SwarmReceiver,
+            settings=SETTINGS,
+            peers=(("127.0.0.1", peer.listen_port()),),
+            stall_seconds=15,
+        ),
+    )
+    plan = swarm_routes.held_routes(
+        [{"source": "pirateface", "infohash": key} for key in offered],
+        {sha},
+        repo,
+        revision,
+        sovereign=False,
+        pirate_face=True,
+    )
+    sources = swarm_routes.reviewed_sources(
+        plan,
+        selection,
+        tmp_path / "scratch",
+        sovereign=lambda: False,
+        pirate_face=lambda: True,
+    )
+    assert sources is not None
+    destination = tmp_path / "target" / path
+    budget = TransferBudget(2 * size)
+    try:
+        engine = torrent_engine()
+        for torrent, folder in [(wrong, other), (good, root)]:
+            handles.append(
+                peer.add_torrent(
+                    {
+                        "ti": engine.torrent_info(engine.bdecode(torrent.data)),
+                        "save_path": str(folder.parent),
+                        "flags": 0,
+                    }
+                )
+            )
+        deadline = time.monotonic() + 20
+        while not all(h.status().is_seeding for h in handles):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        sources.fetch(
+            path,
+            sha,
+            destination,
+            OperationControl(),
+            size=size,
+            deadline=time.monotonic() + 60,
+            origin=(repo, revision),
+            budget=budget,
+        )
+        assert requests == [wrong.infohash, good.infohash]
+        assert budget.remaining == 0
+        assert sources.supplied == {"pirateface": 1}
+    finally:
+        sources.close()
+        peer.pause()
+    assert destination.read_bytes() == expected

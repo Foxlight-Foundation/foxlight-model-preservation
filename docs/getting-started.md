@@ -100,11 +100,18 @@ Find searches the saved Foxlight listings on your device. Beside the search box,
   Hugging Face models, including models Hugging Face has removed. With it on,
   your search words go to pirateface.co.
 
-The same choices are under **Settings → Search sources and privacy**, together
-with **Swarm downloads** (off by default), which lets Sovereign download from
-public BitTorrent swarms. Other people in a swarm can see your computer's
-address. Swarm downloads only download: they share nothing, and nothing keeps
-running after the save.
+Under **Settings → Search sources and privacy** the source preview has two
+separate choices for public BitTorrent peers. Both start off on a new install.
+
+- **Sovereign peer downloads** lets Find read peer listings and lets saves
+  download matching files from Sovereign peers.
+- **Pirate Face downloads** lets saves use Pirate Face torrents. Searching
+  Pirate Face and requesting a rescue remain separate choices.
+
+Peers can see your computer's address. Receiving never uploads model data or
+turns on sharing. Earlier hosts show **Swarm downloads**. When upgrading, your
+existing choice stays with Pirate Face. To use Sovereign peer listings and
+downloads, turn on the new Sovereign switch separately.
 
 You can also paste references straight into **Find**. Sovereign classifies the
 input offline: Hugging Face URLs or `owner/model` names, Pirate Face URLs, exact
@@ -154,7 +161,7 @@ Find shows its model list in a session, Sovereign reads these lists; those
 mirrors can see your computer's address. Find then shows the models, marked
 **Kept by N mirrors**. Searching the lists happens on your device.
 
-With **Swarm downloads** on, Find also reads the lists of computers that share
+With **Sovereign peer downloads** on, Find also reads the lists of computers that share
 models over BitTorrent without an address anyone can reach, marked **Kept by N
 computers over BitTorrent**. Reading those lists joins the public BitTorrent
 network (its DHT and the list's swarm), which shows your computer's address to
@@ -234,7 +241,7 @@ Sovereign stops sharing it unless another saved copy provides the same model.
   drive unless you choose that.
 - **Storage → Backup folders:** the drives and folders **Back up** can use.
 - **Search sources and privacy:** Hugging Face search, your Hugging Face token,
-  Pirate Face search and swarm downloads.
+  Pirate Face search and separate peer download settings.
 - **Appearance → Theme:** light or dark.
 
 ## Send a copy to someone
@@ -371,7 +378,8 @@ it there.
 | --- | --- | --- | --- |
 | Hugging Face search | huggingface.co sees your search words and your computer's address | Yes | **Also search: Hugging Face** in Find, or **Settings → Search sources and privacy** |
 | Pirate Face search | pirateface.co sees your search words and your computer's address | No | **Also search: Pirate Face** in Find, or **Settings → Search sources and privacy** |
-| Swarm downloads | Other people in a public BitTorrent swarm, and the DHT, see your computer's address | No | **Settings → Search sources and privacy → Swarm downloads** |
+| Sovereign peer downloads | Public BitTorrent peers see your address when reading listings or downloading files | No | **Settings → Search sources and privacy → Sovereign peer downloads** |
+| Pirate Face downloads | Pirate Face sees torrent requests and public BitTorrent peers see your address | No | **Settings → Search sources and privacy → Pirate Face downloads** |
 | BitTorrent sharing and its DHT listing | Anyone can look up which models your computer shares; people downloading see its address | Only after you agree to **Help keep models available** | **Turn off** under **Sharing → Help keep models available** |
 | DHT mirror announcement | Anyone can look up your computer's public address as a Sovereign mirror | Yes, inside the sharing consent | **Announce on the BitTorrent DHT** under **Change what's shared** |
 | Nostr cards and listing cards | Anyone can read your mirror's address, or which models your computer shares; relays see your address | Yes, inside the sharing consent | **Publish to Nostr relays** under **Change what's shared** |

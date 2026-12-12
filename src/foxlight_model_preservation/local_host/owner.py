@@ -84,7 +84,7 @@ from ..signing import (
     load_trust,
     strict_json,
 )
-from ..sovereign_torrents import SwarmSource, SwarmSources
+from ..sovereign_torrents import SwarmSources
 from ..storage import (
     atomic_bytes,
     directory,
@@ -93,7 +93,6 @@ from ..storage import (
     read_metadata,
     writer_lock,
 )
-from ..swarm import SwarmReceiver
 from ..transfer import SourcesExhausted, TransferPolicy, fetch_object
 from .adopt import (
     confirm_local_hf_origin,
@@ -131,6 +130,7 @@ from .selection import (
 )
 from .sharing import Sharing
 from .sources import HandoffReference, SourceLibrary
+from .swarm_routes import held_routes, reviewed_sources
 from .updates import check_for_updates, installed_software
 
 
@@ -872,6 +872,7 @@ class LocalOwner:
                 "library": library,
                 "pirate_face_search": self.pirate_face_enabled(),
                 "pirate_face_swarm": self.pirate_face_enabled("swarm"),
+                "sovereign_swarm": self.sovereign_swarm_enabled(),
                 "keep_available_ask": self._keep_available_ask(),
                 "hub_token": self._hub_token_user(),
                 "locations": [],
@@ -1369,6 +1370,14 @@ class LocalOwner:
                 "required_free_bytes": working_space(selected_bytes),
                 "free_bytes": self.library.free_bytes(),
             }
+        if value.get("kind") == "receive":
+            peer_sources: list[JsonValue] = []
+            if value.get("file_swarms"):
+                peer_sources.append("sovereign")
+            if value.get("swarm"):
+                peer_sources.append("pirateface")
+            if peer_sources:
+                value["peer_sources"] = peer_sources
         value = {**value, "expires_at": int(time.time()) + 600}
         from ..models import MAX_METADATA_BYTES
 
@@ -1892,6 +1901,17 @@ class LocalOwner:
         library_result = self._library_control(action, body)
         if library_result is not None:
             return library_result
+        if action in {"pirate-face-swarm", "sovereign-swarm"}:
+            if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                atomic_bytes(
+                    self._root,
+                    f"{action}.json",
+                    identity_json({"enabled": body["enabled"]}),
+                )
+            return {action.replace("-", "_"): body["enabled"]}
         hub_result = self._hub_control(action, body)
         if hub_result is not None:
             return hub_result
@@ -3115,6 +3135,12 @@ class LocalOwner:
         }
         if counts.get("swarm", 0):
             result["swarm_files"] = counts["swarm"]
+            providers = value.get("swarm_providers")
+            if isinstance(providers, dict):
+                for provider in ("sovereign", "pirateface"):
+                    number = providers.get(provider)
+                    if type(number) is int and 0 < number <= counts["swarm"]:
+                        result[provider + "_files"] = number
         if counts.get("local", 0):
             result["local_files"] = counts["local"]
         return result
@@ -3206,7 +3232,7 @@ class LocalOwner:
         If an already-saved Library store holds a verified object matching the
         signed SHA-256 and byte length, it is cloned/copied and re-verified
         locally with zero network transfer, returning ``"local"``. Otherwise the
-        origin is tried first, then mirrors, then an opt-in Pirate Face swarm.
+        origin is tried first, then mirrors, then permitted peer routes.
         """
         # A file with a signed hash resumes from a buffer kept in the library
         # folder under that hash, so saving again after a failure continues
@@ -3266,16 +3292,30 @@ class LocalOwner:
         if file.object_id is None or not file.object_id.startswith("sha256:"):
             raise PreservationError("origin_unavailable") from origin_error
         self._room_for_fallback(key, file.size_bytes, destination)
+        # One bounded allowance per selected file across every fallback,
+        # including mirror retries and unsuccessful native attempts.
+        budget = TransferBudget(
+            min(MAX_TOTAL_BYTES, file.size_bytes * 4 + 64 * 1024**2)
+        )
         try:
             return self._save_from_mirrors(
-                file, destination, staging, control, deadline, preferred, origin_error
+                file,
+                destination,
+                staging,
+                control,
+                deadline,
+                preferred,
+                origin_error,
+                budget,
             )
         except SourcesExhausted:
-            if swarm is None or not swarm.has(file.path, file.size_bytes, key):
+            if swarm is None or not swarm.has(
+                file.path, file.size_bytes, key, origin=(repository, revision)
+            ):
                 raise
-            # A mirror that sent part of the file and gave up leaves those
-            # bytes behind; the swarm writes its own whole copy, so they go.
-            (staging / "mirror" / ".partial" / key).unlink(missing_ok=True)
+            # A possible route may still have missing or mismatched metadata.
+            # Keep resumable bytes until the first actual peer attempt.
+            partial_file = staging / "mirror" / ".partial" / key
             control.phase("downloading")
             swarm.fetch(
                 file.path,
@@ -3284,6 +3324,9 @@ class LocalOwner:
                 control,
                 size=file.size_bytes,
                 deadline=deadline,
+                origin=(repository, revision),
+                budget=budget,
+                before_transfer=lambda: partial_file.unlink(missing_ok=True),
             )
             # The file is complete: its kept origin buffer is no longer needed.
             self._release_origin_buffer(key, destination)
@@ -3349,6 +3392,7 @@ class LocalOwner:
         deadline: float,
         preferred: tuple[str, ...],
         origin_error: BaseException | None,
+        budget: TransferBudget,
     ) -> str:
         """Fetch one file by SHA-256 from community mirrors."""
         key = (file.object_id or "").removeprefix("sha256:")
@@ -3407,12 +3451,7 @@ class LocalOwner:
                     root,
                     policy,
                     deadline=deadline,
-                    # One bad mirror can spend a full transfer twice (a retry)
-                    # before the next is tried, so the save's allowance for
-                    # this file is bounded but leaves room for that.
-                    budget=TransferBudget(
-                        min(MAX_TOTAL_BYTES, identity.size * 4 + 64 * 1024**2)
-                    ),
+                    budget=budget,
                     control=control,
                     source_outcome=outcomes.__setitem__,
                 )
@@ -3588,7 +3627,13 @@ class LocalOwner:
         supplied: dict[str, int] = {}
         deadline = time.monotonic() + 86400
         control.phase("downloading")
-        swarm = self._swarm_receiver(plan, work)
+        swarm = reviewed_sources(
+            plan,
+            selected_files,
+            work,
+            sovereign=self.sovereign_swarm_enabled,
+            pirate_face=lambda: self.pirate_face_enabled("swarm"),
+        )
         try:
             for member in recipe.members:
                 selected = work / member.member_id
@@ -3625,10 +3670,13 @@ class LocalOwner:
         finally:
             if swarm is not None:
                 swarm.close()
+        # These counts describe delivery only. Keep the old aggregate for
+        # older readers and keep transport evidence out of signed provenance.
+        receipt: dict[str, JsonValue] = dict(supplied)
+        if swarm is not None and swarm.supplied:
+            receipt["swarm_providers"] = dict(swarm.supplied)
         with directory(self.home / "job-sources", create=True) as root:
-            atomic_bytes(
-                root, job.job_id + ".json", identity_json(cast(JsonValue, supplied))
-            )
+            atomic_bytes(root, job.job_id + ".json", identity_json(receipt))
         trust = self._capture_trust()
         key = load_key(self.home / "capture-key.pem", None)
         legacy = work / "original"
@@ -3708,8 +3756,15 @@ class LocalOwner:
         computer's address to peers in a public swarm. Each is a separate,
         one-time choice.
         """
+        return self._enabled(f"pirate-face-{choice}.json")
+
+    def sovereign_swarm_enabled(self) -> bool:
+        """Whether the owner opted into Sovereign peer listings and downloads."""
+        return self._enabled("sovereign-swarm.json")
+
+    def _enabled(self, name: str) -> bool:
         try:
-            value = strict_json(read_metadata(self._root, f"pirate-face-{choice}.json"))
+            value = strict_json(read_metadata(self._root, name))
         except (OSError, PreservationError):
             return False
         return isinstance(value, dict) and value.get("enabled") is True
@@ -3742,17 +3797,6 @@ class LocalOwner:
                     for item in pirateface_find.search(query)
                 ],
             }
-        if action == "pirate-face-swarm":
-            if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
-                raise PreservationError("invalid_control")
-            with self._lock:
-                self._check()
-                atomic_bytes(
-                    self._root,
-                    "pirate-face-swarm.json",
-                    identity_json({"enabled": body["enabled"]}),
-                )
-            return {"pirate_face_swarm": body["enabled"]}
         if action == "pirate-face-review":
             repository, variant = body.get("repository"), body.get("variant")
             if (
@@ -3908,65 +3952,6 @@ class LocalOwner:
             }
         )
 
-    def _swarm_receiver(
-        self, plan: dict[str, JsonValue], work: Path
-    ) -> SwarmSources | None:
-        """The swarms for this save, when chosen and available.
-
-        Sovereign's own per-file swarms come first; a Pirate Face torrent for
-        the same copy stays a fallback for any file they can't deliver.
-        """
-        from ..sovereign_torrents import FileSwarmReceiver
-
-        sources: list[SwarmSource] = []
-        file_swarms = plan.get("file_swarms")
-        if isinstance(file_swarms, dict) and self.pirate_face_enabled("swarm"):
-            # By SHA-256: two members may hold different files at one path.
-            files: dict[str, tuple[str, int]] = {}
-            for row in cast(list[list[JsonValue]], plan.get("files") or []):
-                sha256 = str(row[4]).removeprefix("sha256:")
-                infohash = file_swarms.get(sha256)
-                if isinstance(infohash, str):
-                    files[sha256] = (infohash, cast(int, row[3]))
-            if files:
-                sources.append(FileSwarmReceiver(files, work / ".files"))
-        pirate = self._pirate_face_receiver(plan, work)
-        if pirate is not None:
-            sources.append(pirate)
-        return SwarmSources(sources) if sources else None
-
-    def _pirate_face_receiver(
-        self, plan: dict[str, JsonValue], work: Path
-    ) -> SwarmReceiver | None:
-        """The copy's Pirate Face torrent as a source, when chosen and available."""
-        recorded = plan.get("swarm")
-        if not isinstance(recorded, dict) or not self.pirate_face_enabled("swarm"):
-            return None
-        infohash = recorded.get("infohash")
-        if not isinstance(infohash, str):
-            return None
-        repository = str(plan.get("repository") or "")
-        entry = pirateface_find.SwarmEntry(
-            repository=repository,
-            revision=None,
-            on_hub=plan.get("origin") != "pirateface",
-            seeders=0,
-            leechers=0,
-            infohash=infohash,
-            torrent_path=f"/api/torrents/{infohash}.torrent",
-            hashes=(),
-        )
-        try:
-            swarm = pirateface_find.torrent(entry)
-        except (OSError, ValueError):
-            if plan.get("origin") == "pirateface":
-                raise
-            return None  # Optional for Hub saves: Hugging Face and mirrors remain.
-        revision = plan.get("revision")
-        if swarm.revision is not None and swarm.revision != revision:
-            return None  # Another version's files; never mixed into this save.
-        return SwarmReceiver(swarm, work / ".swarm")
-
     def _hub_control(
         self, action: str, body: dict[str, JsonValue]
     ) -> dict[str, JsonValue] | None:
@@ -4035,7 +4020,7 @@ class LocalOwner:
             left = self._refresh_seconds - (time.monotonic() - started)
             read = (
                 self._read_listings(min(self._listing_seconds, left))
-                if self.pirate_face_enabled("swarm") and left > 5
+                if self.sovereign_swarm_enabled() and left > 5
                 else 0
             )
             return {
@@ -4276,7 +4261,7 @@ class LocalOwner:
         try:
             for card in due:
                 left = deadline - time.monotonic()
-                if left <= 0:
+                if left <= 0 or not self.sovereign_swarm_enabled():
                     break
                 store.note_listing_tried(card)
                 public = base64.b64decode(card.mirror_key.public_key)
@@ -4314,7 +4299,7 @@ class LocalOwner:
             # No mirror answered (or none keeps it): computers sharing it
             # over BitTorrent do, and their listing carries its signed
             # manifest; its files come from swarms.
-            if not self.pirate_face_enabled("swarm"):
+            if not self.sovereign_swarm_enabled():
                 raise PreservationError("held_copy_needs_swarm") from None
             manifest, signers = read_held_manifest(manifest_id, listed)
             holders = []
@@ -4326,9 +4311,9 @@ class LocalOwner:
             f"{repository}@{revision}" if repository and revision else "not stated"
         )
         kept_from = (
-            f"Kept from community mirrors ({', '.join(hosts[:8])}). "
+            f"Copy listed by community mirrors ({', '.join(hosts[:8])}). "
             if hosts
-            else "Kept from computers sharing it over BitTorrent. "
+            else "Copy listed by computers sharing it over BitTorrent. "
         )
         decision = (
             kept_from
@@ -4349,30 +4334,19 @@ class LocalOwner:
         )
         recipe, selected = held_recipe(manifest, decision)
         licence = described.licence
-        # A torrent the mirrors list for this copy is one more source, after
-        # Hugging Face and the mirrors, used only with swarm downloads on;
-        # every file is still checked against this copy's signed fingerprints.
-        swarm: dict[str, JsonValue] = {}
-        torrents = self.community.directory.torrents(
-            manifest_id, policy=self._held_policy
+        # Only routes permitted at review can enter the plan. Re-read grants
+        # before resolving an offer and again before any native transfer.
+        swarm = held_routes(
+            self.community.directory.torrents(manifest_id, policy=self._held_policy),
+            {
+                (file.object_id or "").removeprefix("sha256:")
+                for file in selected.values()
+            },
+            repository,
+            revision,
+            sovereign=self.sovereign_swarm_enabled(),
+            pirate_face=self.pirate_face_enabled("swarm"),
         )
-        listed = [item for item in torrents if item["source"] == "pirateface"]
-        if repository and revision and listed:
-            swarm = {
-                "repository": repository,
-                "revision": revision,
-                "swarm": {"infohash": listed[0]["infohash"]},
-            }
-        # Sovereign's own per-file swarms: one per file of this copy.
-        wanted = {
-            (file.object_id or "").removeprefix("sha256:") for file in selected.values()
-        }
-        files: dict[str, JsonValue] = {}
-        for item in torrents:
-            if item["source"] == "sovereign" and item.get("object") in wanted:
-                files.setdefault(item["object"], item["infohash"])
-        if files:
-            swarm["file_swarms"] = files
         return self._plan(
             {
                 "kind": "receive",

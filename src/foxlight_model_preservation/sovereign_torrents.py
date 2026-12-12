@@ -34,11 +34,12 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from . import safefs
+from .ledger import TransferBudget
 from .models import PreservationError
-from .operations import OperationCancelled, OperationControl
+from .operations import BudgetExceeded, OperationCancelled, OperationControl
 from .sovereign_listing import (
     LISTING_SALT,
     Listing,
@@ -1153,15 +1154,67 @@ class SwarmSource(Protocol):
         ...
 
 
+@dataclass
+class SwarmRoute:
+    """A reviewed transport hint. Only a matching, permitted file may open it."""
+
+    provider: Literal["sovereign", "pirateface"]
+    allowed: Callable[[], bool]
+    # Repository torrents must not be tried for a different companion member.
+    # Object torrents are addressed by digest and length across all members.
+    origin: tuple[str, str] | None = None
+    receiver: SwarmSource | None = None
+    lookup: Callable[[float], SwarmSource | None] | None = None
+
+    def eligible(
+        self, path: str, size: int, sha256: str, origin: tuple[str, str] | None
+    ) -> bool:
+        """Require a matching local inventory or a pending lookup for this origin."""
+        if self.origin is not None and self.origin != origin:
+            return False
+        if self.lookup is None and (
+            self.receiver is None or not self.receiver.has(path, size, sha256)
+        ):
+            return False
+        return self.allowed()
+
+    def resolve(self, deadline: float) -> SwarmSource | None:
+        """Look up a permitted candidate at most once per save, including misses."""
+        if self.lookup is not None:
+            self.receiver = self.lookup(deadline)
+            self.lookup = None
+        return self.receiver
+
+    def close(self) -> None:
+        """Stop the receiver and release the cached inventory."""
+        if self.receiver is not None:
+            self.receiver.close()
+            self.receiver = None
+        self.lookup = None
+
+
 class SwarmSources:
-    """Try eligible receive-only sources in order under one operation deadline."""
+    """Try reviewed receive-only sources under the same deadline and allowance."""
 
-    def __init__(self, receivers: Iterable[SwarmSource]) -> None:
+    def __init__(self, receivers: Iterable[SwarmSource | SwarmRoute]) -> None:
         self._receivers = tuple(receivers)
+        self.supplied: dict[str, int] = {}
 
-    def has(self, path: str, size: int, sha256: str) -> bool:
-        """Whether at least one source offers this selection."""
-        return any(item.has(path, size, sha256) for item in self._receivers)
+    def has(
+        self,
+        path: str,
+        size: int,
+        sha256: str,
+        *,
+        origin: tuple[str, str] | None = None,
+    ) -> bool:
+        """Whether any source can be tried, without fetching remote metadata."""
+        return any(
+            item.eligible(path, size, sha256, origin)
+            if isinstance(item, SwarmRoute)
+            else item.has(path, size, sha256)
+            for item in self._receivers
+        )
 
     def fetch(
         self,
@@ -1172,22 +1225,56 @@ class SwarmSources:
         *,
         size: int,
         deadline: float,
+        origin: tuple[str, str] | None = None,
+        budget: TransferBudget | None = None,
+        before_transfer: Callable[[], None] | None = None,
     ) -> None:
-        """Recheck each route and retry only when that source cannot supply it."""
-        failure: SourcesExhausted | None = None
-        for item in self._receivers:
+        """Check each offer against the selection. Only a source miss can retry."""
+
+        def checkpoint() -> None:
             control.checkpoint()
             if time.monotonic() >= deadline:
                 raise PreservationError("swarm_deadline_exceeded")
-            # A match in another torrent says nothing about this one's file.
-            if not item.has(path, size, sha256):
+
+        failure: SourcesExhausted | None = None
+        for item in self._receivers:
+            checkpoint()
+            if isinstance(item, SwarmRoute):
+                if not item.eligible(path, size, sha256, origin):
+                    continue
+                if budget is not None and size > budget.remaining:
+                    raise BudgetExceeded("cumulative transfer budget exceeded")
+                receiver = item.resolve(deadline)
+                checkpoint()
+                if receiver is None or not item.allowed():
+                    continue
+            else:
+                receiver = item
+            if not receiver.has(path, size, sha256):
                 continue
+            if budget is not None:
+                # A native attempt may write the entire file before failing its
+                # hash. Charge the full selection before starting any peer.
+                budget.reserve(size)
+            if before_transfer is not None:
+                before_transfer()
+                before_transfer = None
+            checkpoint()
+            if budget is not None:
+                budget.consume(size)
             try:
-                item.fetch(path, sha256, destination, control, deadline=deadline)
-                return
+                receiver.fetch(path, sha256, destination, control, deadline=deadline)
             except SourcesExhausted as error:
                 failure = error
-        control.checkpoint()
+                # A stalled repository handle may still be writing. Shut it
+                # down before the next route opens this same destination.
+                if isinstance(item, SwarmRoute):
+                    receiver.close()
+                continue
+            if isinstance(item, SwarmRoute):
+                self.supplied[item.provider] = self.supplied.get(item.provider, 0) + 1
+            return
+        checkpoint()
         raise failure or SourcesExhausted("swarm_file_unknown")
 
     def close(self) -> None:

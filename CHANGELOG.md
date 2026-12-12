@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Sovereign peer listings and downloads have their own permission. The existing
+  Pirate Face download preference stays with Pirate Face. Enable Sovereign peer
+  downloads separately to use those listings and file swarms.
+- Saves can try alternate torrents for a reviewed file under a shared fallback
+  allowance. Activity distinguishes the peers that delivered files from the
+  evidence used to check the copy. Signed manifests and kits are unchanged.
+
 - `model-preserve openface-inspect` checks a local OpenFace full-model entry
   against its hybrid torrent and an exact requested revision. No peers,
   model downloads or trust decisions are involved.

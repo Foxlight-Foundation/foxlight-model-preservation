@@ -6,7 +6,7 @@ import {LibraryLocation,type LibraryState} from './library-location';
 import {Callout,Icon,Mono,Pill,Row} from './ui';
 
 export interface SoftwareInfo {channel:string;label:string;tag?:string|null;core_version?:string;library_version?:string|null;update_command?:string|null}
-export interface SettingsPage {library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean}
+export interface SettingsPage {library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean;sovereign_swarm?:boolean}
 
 interface UpdateCheckResult {
   installed:SoftwareInfo;
@@ -102,7 +102,12 @@ function UpdatesSetting({software,busy,explainError}:{software?:SoftwareInfo;bus
 
 /** Every setting in one place: storage, search sources and privacy, sharing and appearance. */
 export function SovereignSettings({page,busy,theme,registryFingerprint,backups,explainError,onToggleTheme,onSharing,onChange}:{page:SettingsPage|undefined;busy:boolean;theme:string;registryFingerprint?:string|null;backups:ReactNode;explainError:(code:string)=>string;onToggleTheme:()=>void;onSharing:()=>void;onChange:()=>Promise<void>}) {
-  async function set(action:string,enabled:boolean){await api(action,{enabled});if(action==='desktop-pirate-face-swarm'&&enabled)rediscoverHeld();await onChange();}
+  const separatePeers=typeof page?.sovereign_swarm==='boolean';
+  async function set(action:string,enabled:boolean){
+    await api(action,{enabled});
+    if(enabled&&action===(separatePeers?'desktop-sovereign-swarm':'desktop-pirate-face-swarm'))rediscoverHeld();
+    await onChange();
+  }
   return <section aria-label="Settings">
     <div className="sk-page-head"><div><h1>Settings</h1><p>Where Sovereign keeps your models, where it looks for them and what it shares. Nothing here starts a download or sharing by itself.</p></div></div>
 
@@ -120,8 +125,11 @@ export function SovereignSettings({page,busy,theme,registryFingerprint,backups,e
       <Choice title="Search Pirate Face" on={Boolean(page?.pirate_face_search)} busy={busy} explainError={explainError} onChange={next=>set('desktop-pirate-face-consent',next)}>
         <p>Find community torrents of Hugging Face models, including models Hugging Face has removed. Your search words go to pirateface.co.</p>
       </Choice>
-      <Choice title="Swarm downloads" on={Boolean(page?.pirate_face_swarm)} busy={busy} explainError={explainError} onChange={next=>set('desktop-pirate-face-swarm',next)}>
-        <p>Keep models from the Pirate Face swarm. Peers in a public swarm can see this computer’s address. Sovereign only downloads from them: it never shares from the swarm, and nothing keeps running after a save.</p>
+      {separatePeers&&<Choice title="Sovereign peer downloads" on={Boolean(page?.sovereign_swarm)} busy={busy} explainError={explainError} onChange={next=>set('desktop-sovereign-swarm',next)}>
+        <p>Find copies listed by computers on Sovereign and download matching files from them. Looking for listings and downloading files both show this computer’s address to public BitTorrent peers. This never turns on sharing.</p>
+      </Choice>}
+      <Choice title={separatePeers?'Pirate Face downloads':'Swarm downloads'} on={Boolean(page?.pirate_face_swarm)} busy={busy} explainError={explainError} onChange={next=>set('desktop-pirate-face-swarm',next)}>
+        <p>Keep models from the Pirate Face swarm. Peers in a public swarm can see this computer’s address. Sovereign only downloads from them. Nothing keeps running after a save.</p>
       </Choice>
     </div>
     <p className="sk-hint sk-pad">Saving or restoring a model never runs it or grants permission to execute repository code, and receiving never starts sharing.</p>

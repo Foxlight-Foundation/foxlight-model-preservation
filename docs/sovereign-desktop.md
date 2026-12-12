@@ -195,8 +195,8 @@ flow nor following/searching a source starts sharing, seeding or model execution
 - **Storage:** where model copies are kept (**Library location**), and
   **Backup folders**.
 - **Search sources and privacy:** Hugging Face search (on by default), the
-  Hugging Face token, Pirate Face search and swarm downloads (both off by
-  default), each a switch that says where data goes.
+  Hugging Face token, Pirate Face search and separate choices for Sovereign
+  and Pirate Face peer downloads. Peer downloads default to off.
 - **Sharing:** a link to **Help keep models available** and its options, which
   stay together under Sharing.
 - **Appearance:** **Theme**, light or dark.
@@ -643,8 +643,8 @@ copies they keep (`sovereign.mirror-holdings.v1`). Sovereign reads these lists
 from the starter mirror and the mirrors it names once per session, when Find
 first shows its model list (never on the first-launch screen). Those mirrors see
 this computer's address; search words are not sent. It keeps a list only when
-the mirror card's own key signed it, and searches them on the device. With swarm
-downloads on, the same refresh also reads the listings of computers that share
+the mirror card's own key signed it, and searches them on the device. With **Sovereign
+peer downloads** on, the same refresh also reads the listings of computers that share
 over BitTorrent with no reachable address, which joins the public DHT and each
 listing's swarm (see [Find reads
 listings](mirror-discovery.md#listings-for-computers-nobody-can-reach)). A held
@@ -652,6 +652,41 @@ copy is saved by its manifest's content address: the file list is exactly the li
 whoever signed it. Its claimed origin is checked against Hugging Face and the
 result (matches, differs, unconfirmed) is recorded in the copy, which is
 repacked under the owner's key. A list grants no trust.
+
+### Choosing peer sources in the source preview
+
+The original **Swarm downloads** control also enabled Sovereign listings
+and file swarms. Its consent text named Pirate Face. The new owner keeps
+that preference for **Pirate Face downloads** only. Turn on **Sovereign
+peer downloads** separately to allow the public listing lookup and per-file
+BitTorrent transfers. Older hosts show their original control. Neither
+preference authorizes uploads, OpenFace access or automatic rescue requests.
+
+The save review names the eligible peer networks. A reviewed plan can use
+fewer sources if you turn one off. To add a network, review a new save.
+Permissions are checked before a new lookup and before a file transfer.
+Cancel the active save to interrupt a transfer already in progress.
+
+For a community copy, the plan pins the exact manifest and keeps distinct
+offers in directory order, up to 16 per object and 16 repository torrents.
+Sovereign file swarms match by SHA-256 and length. A Pirate Face torrent is
+restricted to the selected repository and revision. Its file path and size
+must agree, and a different declared revision rules it out. Pirate Face
+torrent metadata for fallback is fetched only if needed. Every delivered file
+must match the selected digest. If the origin is unconfirmed, the existing
+acknowledgement is still required.
+
+Mirrors and peer attempts share a fallback allowance per file of four times
+its size plus 64 MiB, capped at the supported byte limit. Each attempted
+native transfer costs the full file size, even on a stalled download or hash
+failure. This limits selected payload attempts and excludes protocol traffic.
+All files share the save deadline. Cancellation, an exhausted allowance or a
+local write error stops fallback.
+
+Activity uses local counts from successful transfers. Older receipts can
+only say “community swarm.” A supplier does not establish upstream authorship,
+licensing, model safety or runtime compatibility. The signed capture format
+and trust rules are unchanged.
 
 ### Pirate Face as a source
 
@@ -673,12 +708,11 @@ kept from the swarm: only files Pirate Face recorded a Hugging Face SHA-256 for
 are offered, each file is checked against it, and the save needs the same
 acknowledgement as an unconfirmed mirror copy, which the copy records.
 
-Swarm downloads are a separate choice, off by default: the **Swarm downloads**
-switch under **Settings → Search sources and privacy**, also offered inline in
+**Pirate Face downloads** is a separate choice, off by default, under **Settings → Search sources and privacy**, also offered inline in
 Find before the first swarm save (**Turn on swarm downloads & review**). Peers
 in a public swarm can see this computer's address. A swarm receive is
 download-only: the session never unchokes a peer, so nothing is uploaded, and it
-ends with the save. With swarm downloads on, a Hub save also uses a listed
+ends with the save. With **Pirate Face downloads** on, a Hub save also uses a listed
 torrent of the same commit as its last source, after Hugging Face and community
 mirrors. **Ask Pirate Face to rescue this** appears on a reviewed model Pirate
 Face doesn't list and sends only the model's name, only when clicked. Counts are
