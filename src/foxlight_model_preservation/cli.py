@@ -103,6 +103,10 @@ class Arguments(
     openface_revision: str
     openface_entry: Path
     openface_native: bool
+    openface_subset: str
+    openface_part_index: int
+    openface_part_total: int
+    openface_prefixes: list[str]
     kit: Path
     descriptor: Path
     document: list[str]
@@ -234,6 +238,16 @@ def argument_parser() -> argparse.ArgumentParser:
     inspect.add_argument("--revision", dest="openface_revision", required=True)
     inspect.add_argument("--entry", dest="openface_entry", type=Path, required=True)
     inspect.add_argument("--metainfo", type=Path, required=True)
+    inspect.add_argument("--subset", dest="openface_subset", default="")
+    inspect.add_argument(
+        "--part-index", dest="openface_part_index", type=int, default=0
+    )
+    inspect.add_argument(
+        "--part-total", dest="openface_part_total", type=int, default=0
+    )
+    inspect.add_argument(
+        "--include-prefix", dest="openface_prefixes", action="append", default=[]
+    )
     inspect.add_argument(
         "--native",
         dest="openface_native",
@@ -664,6 +678,10 @@ def run(
             repository=arguments.repository,
             revision=arguments.openface_revision,
             native=arguments.openface_native,
+            subset=arguments.openface_subset,
+            part_index=arguments.openface_part_index,
+            part_total=arguments.openface_part_total,
+            include_prefixes=tuple(arguments.openface_prefixes),
         )
     if arguments.command == "pirateface":
         return run_pirateface_command(arguments, control or OperationControl())
