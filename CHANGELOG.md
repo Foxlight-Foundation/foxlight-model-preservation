@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- OpenFace offline inspection supports explicitly selected model subsets and
+  numbered partitions, preserving their prefixes and part identities in the
+  receipt. Different selections and files outside declared prefixes refuse;
+  the inspector still starts no transfers or trust enrollment.
+
 - Sovereign peer listings and downloads have their own permission. The existing
   Pirate Face download preference stays with Pirate Face. Enable Sovereign peer
   downloads separately to use those listings and file swarms.

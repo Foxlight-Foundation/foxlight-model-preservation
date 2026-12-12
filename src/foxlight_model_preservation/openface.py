@@ -7,12 +7,21 @@ untrusted metadata only. It cannot authorize acquisition, serving or execution.
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    model_validator,
+)
 
 from .hub import repository_id
 from .models import (
+    MAX_METADATA_BYTES,
     MAX_TOTAL_BYTES,
     Digest,
     PreservationError,
@@ -36,7 +45,53 @@ class _File(BaseModel):
     pieces_root: str = Field(default="", pattern=r"^([a-f0-9]{64})?$")
 
 
-class _Model(BaseModel):
+class _Scope(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True)
+    subset: str = Field(default="", max_length=80)
+    part_index: int = Field(default=0, ge=0, le=MAX_TOTAL_BYTES)
+    part_total: int = Field(default=0, ge=0, le=MAX_TOTAL_BYTES)
+    include_prefixes: list[str] = Field(default_factory=list, max_length=128)
+
+    @model_validator(mode="after")
+    def exact_scope(self) -> _Scope:
+        """Accept canonical labels and prefixes without guessing a selection."""
+        if self.subset and (
+            not re.fullmatch(r"[A-Za-z0-9._-]+", self.subset)
+            or self.subset.startswith(("-", "."))
+            or self.subset.endswith(("-", "."))
+        ):
+            raise ValueError("subset must be a canonical OpenFace label")
+        if self.include_prefixes != sorted(set(self.include_prefixes)):
+            raise ValueError("prefixes must be unique and sorted")
+        for prefix in self.include_prefixes:
+            if (
+                not prefix
+                or len(prefix) > 1024
+                or prefix != prefix.strip()
+                or "," in prefix
+            ):
+                raise ValueError("invalid include prefix")
+            # A final literal prefix is not a complete filename: "model."
+            # and "CON" can match portable "model.json" and "CONfig.json".
+            # Directory components still obey the ordinary path contract.
+            canonical_path(prefix[:-1] if prefix.endswith("/") else prefix + "x")
+        if (
+            self.include_prefixes or self.part_index or self.part_total
+        ) and not self.subset:
+            raise ValueError("a scoped archive requires an explicit subset label")
+        if self.part_index or self.part_total:
+            if not 1 <= self.part_index <= self.part_total or self.part_total < 2:
+                raise ValueError("invalid partition position")
+            width = 4 if self.part_total >= 1000 else 3
+            numbers = f"{self.part_index:0{width}d}-of-{self.part_total:0{width}d}"
+            if self.subset != "part-" + numbers and not self.subset.endswith(
+                "-p" + numbers
+            ):
+                raise ValueError("partition label and position differ")
+        return self
+
+
+class _Model(_Scope):
     # Project only the fields we can check. Never reconstruct witness input
     # from this projection or use optional ratings or links as policy.
     model_config = ConfigDict(strict=True, frozen=True)
@@ -44,10 +99,6 @@ class _Model(BaseModel):
     repo_type: Literal["model"]
     repo_id: str
     revision: str = Field(pattern=r"^[a-f0-9]{40}$")
-    subset: str = Field(default="", max_length=128)
-    part_index: int = Field(default=0, ge=0)
-    part_total: int = Field(default=0, ge=0)
-    include_prefixes: list[str] = Field(default_factory=list)
     total_size_bytes: int = Field(gt=0, le=MAX_TOTAL_BYTES)
     piece_length: int = Field(ge=16384, le=32 * 1024**2)
     infohash_v1: str = Field(pattern=r"^[a-f0-9]{40}$")
@@ -95,6 +146,10 @@ def _check_files(model: _Model, torrent: RepositoryTorrent) -> None:
     remaining = total
     piece_count = 0
     for item in model.files:
+        if model.include_prefixes and not any(
+            item.path.startswith(prefix) for prefix in model.include_prefixes
+        ):
+            raise PreservationError("openface_file_outside_scope")
         size = item.size_bytes
         identity = (size, item.pieces_root)
         if objects.setdefault(item.sha256, identity) != identity:
@@ -185,25 +240,44 @@ def inspect_openface(
     repository: str,
     revision: str,
     native: bool = False,
+    subset: str = "",
+    part_index: int = 0,
+    part_total: int = 0,
+    include_prefixes: tuple[str, ...] = (),
 ) -> dict[str, JsonValue]:
-    """Compare an exact full-model catalog entry with local torrent bytes.
+    """Compare an explicitly selected model archive with local torrent bytes.
 
-    Only unpartitioned model entries are supported. No network access, key
-    enrollment, signature verification or payload transfer is performed.
+    Subsets and numbered partitions require the exact scope from the caller.
+    Prefixes use OpenFace's literal path-prefix semantics. No network access,
+    key enrollment, signature verification or payload transfer is performed.
     """
+    if len(entry) > MAX_METADATA_BYTES or len(metainfo) > MAX_METADATA_BYTES:
+        raise PreservationError("openface_metadata_too_large")
     raw = strict_json(entry)
     if not isinstance(raw, dict):
         raise PreservationError("openface_entry_invalid")
     try:
         model = _Model.model_validate(raw.get("manifest"))
+        expected_scope = _Scope(
+            subset=subset,
+            part_index=part_index,
+            part_total=part_total,
+            include_prefixes=sorted(include_prefixes),
+        )
     except ValidationError as exc:
         raise PreservationError("openface_entry_invalid") from exc
-    if model.subset or model.part_index or model.part_total or model.include_prefixes:
-        raise PreservationError("openface_partition_unsupported")
+    if any(
+        getattr(model, name) != getattr(expected_scope, name)
+        for name in ("subset", "part_index", "part_total", "include_prefixes")
+    ):
+        raise PreservationError("openface_selection_differs")
     if model.repo_id != repository_id(repository) or model.revision != revision:
         raise PreservationError("openface_selection_differs")
     torrent = read_repository_torrent(metainfo)
-    expected_name = repository.replace("/", "--") + "@" + revision[:12]
+    expected_name = repository.replace("/", "--")
+    if subset:
+        expected_name += "--" + subset
+    expected_name += "@" + revision[:12]
     if (
         torrent.name != expected_name
         or torrent.v1 != model.infohash_v1
@@ -216,6 +290,10 @@ def inspect_openface(
     return {
         "repository": repository,
         "revision": revision,
+        "subset": model.subset,
+        "part_index": model.part_index,
+        "part_total": model.part_total,
+        "include_prefixes": list(model.include_prefixes),
         "source": "openface",
         "entry_sha256": digest(entry),
         "metainfo_sha256": digest(metainfo),

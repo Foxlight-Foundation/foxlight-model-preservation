@@ -260,3 +260,179 @@ def test_tracker_change_preserves_both_transport_ids_and_changes_evidence_digest
     for key in ("infohash_v1", "infohash_v2"):
         assert first[key] == second[key]
     assert first["metainfo_sha256"] != second["metainfo_sha256"]
+
+
+def _scoped_example(subset, part_index=0, part_total=0, prefixes=()):
+    model, info = _example(("weights/config.json", "weights/tokenizer.json"))
+    model.update(
+        subset=subset,
+        part_index=part_index,
+        part_total=part_total,
+        include_prefixes=list(prefixes),
+    )
+    info["name"] = "example--demo--" + subset + "@" + REV[:12]
+    return _encode(model, info)
+
+
+@pytest.mark.parametrize(
+    ("subset", "index", "total"),
+    [
+        ("weights", 0, 0),
+        ("weights-p001-of-004", 1, 4),
+        ("part-004-of-004", 4, 4),
+        ("weights-p0001-of-1000", 1, 1000),
+    ],
+)
+def test_exact_scope_is_explicit_and_retained(subset, index, total, monkeypatch):
+    monkeypatch.setattr(socket, "socket", lambda *_a, **_kw: pytest.fail("network"))
+    entry, meta = _scoped_example(subset, index, total, ("weights/",))
+    with pytest.raises(PreservationError, match="selection_differs"):
+        inspect_openface(entry, meta, repository=REPO, revision=REV)
+    result = inspect_openface(
+        entry,
+        meta,
+        repository=REPO,
+        revision=REV,
+        subset=subset,
+        part_index=index,
+        part_total=total,
+        include_prefixes=("weights/",),
+    )
+    assert result["subset"] == subset
+    assert result["part_index"] == index
+    assert result["part_total"] == total
+    assert result["include_prefixes"] == ["weights/"]
+    assert result["file_count"] == 2
+    assert result["authority"] == "none"
+    assert result["file_bytes_checked"] is False
+    assert result["witness_signatures_checked"] is False
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"subset": "weights-p002-of-004"},
+        {"part_index": 2},
+        {"part_total": 5},
+        {"include_prefixes": ()},
+        {"include_prefixes": ("weights/config",)},
+    ],
+)
+def test_matching_files_do_not_authorize_another_partition(changed):
+    expected = {
+        "subset": "weights-p001-of-004",
+        "part_index": 1,
+        "part_total": 4,
+        "include_prefixes": ("weights/",),
+    }
+    inputs = _scoped_example("weights-p001-of-004", 1, 4, ("weights/",))
+    with pytest.raises(PreservationError):
+        inspect_openface(*inputs, repository=REPO, revision=REV, **(expected | changed))
+
+
+@pytest.mark.parametrize(
+    ("subset", "index", "total", "prefixes"),
+    [
+        (" weights ", 0, 0, ()),
+        ("weights/../other", 0, 0, ()),
+        (".weights", 0, 0, ()),
+        ("weights-", 0, 0, ()),
+        ("weights", 0, 4, ()),
+        ("weights-p005-of-004", 5, 4, ()),
+        ("weights-p001-of-001", 1, 1, ()),
+        ("weights-p001-of-1000", 1, 1000, ()),
+        ("weights", 0, 0, ("",)),
+        ("weights", 0, 0, ("../",)),
+        ("weights", 0, 0, ("/weights/",)),
+        ("weights", 0, 0, ("weights//",)),
+        ("weights", 0, 0, ("weights,other",)),
+        ("weights", 0, 0, ("weights/", "weights/")),
+        ("weights", 0, 0, ("z/", "a/")),
+    ],
+)
+def test_invalid_declared_scope_is_not_normalized(subset, index, total, prefixes):
+    with pytest.raises(PreservationError):
+        inspect_openface(
+            *_scoped_example(subset, index, total, prefixes),
+            repository=REPO,
+            revision=REV,
+            subset=subset,
+            part_index=index,
+            part_total=total,
+            include_prefixes=prefixes,
+        )
+
+
+def test_files_outside_a_declared_prefix_are_rejected():
+    inputs = _scoped_example("weights", prefixes=("weights/config",))
+    with pytest.raises(PreservationError, match="file_outside_scope"):
+        inspect_openface(
+            *inputs,
+            repository=REPO,
+            revision=REV,
+            subset="weights",
+            include_prefixes=("weights/config",),
+        )
+
+
+def test_literal_prefix_need_not_be_a_complete_portable_filename():
+    model, info = _example(("weights/CONfig.json", "weights/model.safetensors"))
+    prefixes = ["weights/CON", "weights/model."]
+    model.update(subset="selected", include_prefixes=prefixes)
+    info["name"] = "example--demo--selected@" + REV[:12]
+    result = inspect_openface(
+        *_encode(model, info),
+        repository=REPO,
+        revision=REV,
+        subset="selected",
+        include_prefixes=tuple(reversed(prefixes)),
+    )
+    assert result["include_prefixes"] == prefixes
+    assert result["file_count"] == 2
+
+
+def test_partition_cli_and_native_parser_are_offline(tmp_path, monkeypatch):
+    engine = pytest.importorskip("libtorrent")
+    monkeypatch.setattr(engine, "session", lambda *_: pytest.fail("session"))
+    monkeypatch.setattr(socket, "socket", lambda *_a, **_kw: pytest.fail("network"))
+    entry, meta = _scoped_example("weights-p002-of-004", 2, 4, ("weights/",))
+    (tmp_path / "entry.json").write_bytes(entry)
+    (tmp_path / "archive.torrent").write_bytes(meta)
+    args = argument_parser().parse_args(
+        [
+            "openface-inspect",
+            REPO,
+            "--revision",
+            REV,
+            "--entry",
+            str(tmp_path / "entry.json"),
+            "--metainfo",
+            str(tmp_path / "archive.torrent"),
+            "--subset",
+            "weights-p002-of-004",
+            "--part-index",
+            "2",
+            "--part-total",
+            "4",
+            "--include-prefix",
+            "weights/",
+            "--native",
+        ],
+        namespace=Arguments(),
+    )
+    result = run(args)
+    assert result["part_index"] == 2
+    assert result["native_table_checked"] is True
+    assert result["peer_network_started"] is False
+
+
+@pytest.mark.parametrize("oversized", ["entry", "metainfo"])
+def test_api_bounds_inputs_before_parsing(oversized, monkeypatch):
+    from foxlight_model_preservation import openface
+
+    monkeypatch.setattr(openface, "MAX_METADATA_BYTES", 16)
+    monkeypatch.setattr(openface, "strict_json", lambda *_: pytest.fail("parsed"))
+    inputs = {"entry": b"{}", "metainfo": b"de"}
+    inputs[oversized] = b"x" * 17
+    with pytest.raises(PreservationError, match="metadata_too_large"):
+        inspect_openface(**inputs, repository=REPO, revision=REV)

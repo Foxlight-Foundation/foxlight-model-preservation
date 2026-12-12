@@ -36,11 +36,37 @@ daemon is needed.
 
 ## Supported scope
 
-The input is an unpartitioned model using `openface.manifest.v1` and the
+The input is a model archive using `openface.manifest.v1` and the
 [OpenFace hybrid packing layout](https://github.com/openface-ai/openface/blob/fd43c9f529bcc5f47255fa095e47f30b333817f7/spec/CANONICAL_PACKING.md).
-The command limits each input to 8 MiB and supports up to 10,000 real files
-and 20,000 total rows. Unsupported layouts, subsets, partitions, datasets
-and differing selections stop inspection. No file subset is guessed.
+The command and Python inspector limit each input to 8 MiB and support up to
+10,000 real files, 20,000 total rows and 128 declared include prefixes.
+Unsupported layouts, datasets and differing selections stop inspection. No file
+subset is guessed.
+
+For a subset or numbered partition, explicitly select every declared scope
+field as well as the full repository revision. Scoped entries currently need
+a canonical nonempty subset label; unnamed prefix-only entries are unsupported.
+For example, a local entry
+declaring `weights-p002-of-004`, part 2 of 4 and the literal prefix `weights/`
+requires these additional arguments:
+
+```sh
+--subset weights-p002-of-004 --part-index 2 --part-total 4 \
+  --include-prefix weights/
+```
+
+Repeat `--include-prefix` for multiple prefixes. OpenFace prefixes are literal:
+`weights/` selects paths within that directory; `weights` also matches a
+filename beginning with those characters. The inspector checks every listed
+file against the declared prefixes. Empty, unsafe, duplicate or noncanonical
+declarations are rejected. Omitting scope arguments selects an unpartitioned
+repository entry and refuses a subset or partition instead of substituting it.
+The Python API uses `subset`, `part_index`, `part_total` and `include_prefixes`.
+
+The receipt retains these scope fields and both original document digests.
+It checks only the selected archive: it does not establish that other parts
+exist, that the original repository is complete, or that the model will run.
+Witness authentication and all transfer/sharing permissions remain separate.
 
 To reproduce the local checks with synthetic metadata, run
 `uv run pytest tests/test_openface.py`. Add `--extra bittorrent` to
