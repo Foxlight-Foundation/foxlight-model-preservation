@@ -375,8 +375,9 @@ def test_unified_session_shares_sovereign_files_and_pirate_face_together(
         manager.close()
 
 
+@pytest.mark.parametrize("hybrid", [False, True], ids=["unaligned-v1", "hybrid"])
 def test_revoking_copy_drops_its_objects_from_active_pirate_face_mapping(
-    tmp_path, capture, monkeypatch
+    tmp_path, capture, monkeypatch, hybrid
 ) -> None:
     """Reconciliation filters Pirate Face mappings to allowed copies' objects."""
     from foxlight_model_preservation.pirateface_seed import record_seed
@@ -392,8 +393,11 @@ def test_revoking_copy_drops_its_objects_from_active_pirate_face_mapping(
     extra_stored.parent.mkdir(parents=True, exist_ok=True)
     extra_stored.write_bytes(extra.read_bytes())
 
+    # The two allowed files together are smaller than a 16 KiB piece.
+    # In v1, every piece overlaps the blocked file. Hybrid padding lets
+    # libtorrent verify the two allowed files independently.
     names = ["LICENSE", "model.bin", "blocked-extra.bin"]
-    swarm = _torrent(capture.sources["weights"], names)
+    swarm = _torrent(capture.sources["weights"], names, hybrid=hybrid)
     hashes = {
         name: hashlib.sha256(
             (capture.sources["weights"] / name).read_bytes()
@@ -421,15 +425,17 @@ def test_revoking_copy_drops_its_objects_from_active_pirate_face_mapping(
     configure(ledger, file_torrents=False, pirate_face=True)
     manifest = capture.identity
     record = refresh(ledger, manifest, "test/weights")
-    # refresh() only records objects owned by this manifest (extra is None).
-    assert record.objects[2] is None
+    # Hybrid torrents can reorder files and insert alignment padding.
+    assert record.objects == tuple(
+        None if file.path == extra.name else hashes[file.path] for file in swarm.files
+    )
 
     # Even if a stale persisted record included the unowned/blocked object,
     # active reconciliation must filter it out before sharing.
     record_seed(
         ledger,
         manifest,
-        objects=(record.objects[0], record.objects[1], extra_sha),
+        objects=tuple(hashes[file.path] for file in swarm.files),
     )
     manager = NativeMirrors(
         MirrorLedger(ledger.path),
@@ -440,16 +446,28 @@ def test_revoking_copy_drops_its_objects_from_active_pirate_face_mapping(
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             manager.tick()
-            if manager.files and manager.files.sharer:
-                mappings = manager.files.sharer._pirate_face_mappings
-                if swarm.infohash in mappings:
-                    break
+            outcome = ledger.read().pirate_face[manifest]
+            if outcome.verified or outcome.error is not None:
+                break
             time.sleep(0.05)
         assert manager.files is not None
-        assert manager.files.sharer is not None
-        active = manager.files.sharer._pirate_face_mappings[swarm.infohash]
-        mapped_paths = {path for _idx, path in active}
-        assert str(extra_stored.resolve()) not in mapped_paths
+        sharer = manager.files.sharer
+        assert sharer is not None
+        # Check the settled result, not a transient handle during piece checks.
+        if not hybrid:
+            assert outcome.error == "pirate_face_copy_differs"
+            assert swarm.infohash not in sharer.pirate_face_shared()
+            return
+        assert outcome.verified and outcome.error is None
+        active = sharer._pirate_face_mappings[swarm.infohash]
+        assert active == tuple(
+            (
+                file.index,
+                str((ledger.path / "store" / object_path(hashes[file.path])).resolve()),
+            )
+            for file in swarm.files
+            if file.path != extra.name
+        )
         assert len(active) == 2
     finally:
         manager.close()
