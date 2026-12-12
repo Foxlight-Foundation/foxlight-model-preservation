@@ -11,8 +11,8 @@ Runs on Windows x64 as the signed-in user, without administrator rights:
 4. Start the installed Library exactly as the window does, read its one-time
    address, load its page, then close its standard input: it stops cleanly.
 5. Nothing was written into the install folder.
-6. Install the upgrade MSI over it: one installed copy remains.
-7. Uninstall: the app is gone, the Library's data stays.
+6. Upgrade in place, check the expected build if supplied and reopen the Library.
+7. Uninstall and check a profile file survives both operations.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ import argparse
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.request
@@ -142,6 +143,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--msi", type=Path, required=True)
     parser.add_argument("--upgrade-msi", type=Path, required=True)
+    parser.add_argument("--expected-receipt", type=Path)
     parser.add_argument("--logs", type=Path, required=True)
     args = parser.parse_args()
     args.logs.mkdir(parents=True, exist_ok=True)
@@ -194,16 +196,39 @@ def main() -> None:
         raise SystemExit("running the app wrote into its install folder")
     print("install folder: unchanged by running")
 
-    msiexec("/i", str(args.upgrade_msi.resolve()), log=args.logs / "upgrade.log")
+    # Preserve a unique, disposable file in the same profile across both steps.
+    with tempfile.NamedTemporaryFile(dir=HOME, delete=False) as marker:
+        marker.write(b"preserve this profile")
+    saved = Path(marker.name)
+    try:
+        check_upgrade(args.upgrade_msi, args.logs, args.expected_receipt, saved)
+    finally:
+        saved.unlink(missing_ok=True)
+
+
+def check_upgrade(
+    upgrade_msi: Path, logs: Path, expected_receipt: Path | None, saved: Path
+) -> None:
+    """Exercise the upgraded installation and verify profile retention."""
+    msiexec("/i", str(upgrade_msi.resolve()), log=logs / "upgrade.log")
     if len(installed_products()) != 1:
         raise SystemExit("the upgrade left more than one installed Sovereign")
-    print("upgrade: replaced in place")
+    if (
+        expected_receipt is not None
+        and (INSTALL / "build-receipt.json").read_bytes()
+        != expected_receipt.read_bytes()
+    ):
+        raise SystemExit("the installed build receipt does not match the upgrade")
+    if saved.read_bytes() != b"preserve this profile":
+        raise SystemExit("upgrade changed the Library profile marker")
+    run_library()
+    print("upgrade: replaced in place and reopened the Library")
 
-    msiexec("/x", str(args.upgrade_msi.resolve()), log=args.logs / "uninstall.log")
+    msiexec("/x", str(upgrade_msi.resolve()), log=logs / "uninstall.log")
     left = (INSTALL / "Sovereign.exe").exists() or SHORTCUT.exists()
     if left or installed_products():
         raise SystemExit("uninstall left the app behind")
-    if not HOME.is_dir():
+    if not HOME.is_dir() or saved.read_bytes() != b"preserve this profile":
         raise SystemExit("uninstall removed the Library's data")
     print("uninstall: app removed, Library data kept")
     print("QUALIFIED")
