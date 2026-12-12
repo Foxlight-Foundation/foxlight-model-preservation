@@ -59,6 +59,14 @@ whose headers name a signature that is not there. The signing lane clears that
 stale header entry before signing them and lists both changes in the signing
 record.
 
+## Updating an installation
+
+Choose **Check for updates**, open the Windows release page, then download
+and verify the signed x64 MSI. Close Sovereign before running the installer.
+You can install over your existing copy. If your version suggests a WinGet
+command, use the MSI instead. The manifests in this repository have no
+corresponding package in the public WinGet catalog.
+
 ## Public download verification
 
 Windows releases use a separate `sovereign-windows-vVERSION-buildN`
