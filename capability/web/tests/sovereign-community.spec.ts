@@ -519,7 +519,9 @@ test('sharing on Pirate Face is on by default inside consent, disclosed, and rep
  await page.getByText('Customize licences, limits & network',{exact:true}).click();
  const seed=page.getByRole('checkbox',{name:/Also share on Pirate Face/});
  await expect(seed).toBeChecked();
- await expect(page.getByText('straight from those files: no second copy',{exact:false})).toBeVisible();
+ await expect(page.getByText('asks pirateface.co for torrent metadata',{exact:false})).toBeVisible();
+ await expect(page.getByText('existing Pirate Face swarm',{exact:false})).toBeVisible();
+ await expect(page.getByText('never downloads missing model files to share',{exact:false})).toBeVisible();
  await expect(page.getByText('Peers in the public BitTorrent swarm see this computer’s address',{exact:false})).toBeVisible();
  await page.getByRole('checkbox',{name:/, and share matching Pirate Face torrents, and ask my router to open port 8743\.$/}).check();
  await seed.scrollIntoViewIfNeeded();

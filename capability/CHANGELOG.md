@@ -4,7 +4,17 @@ Skulk Library is versioned separately from the portable core. Releases are
 tagged `library-v*`; versions without a tag are source previews installed from
 `main` (see [README](README.md)).
 
-## Unreleased
+## 0.38.1
+
+- The Pirate Face sharing review now describes the metadata lookup, reuse
+  of the original swarm, and what other peers can see. The permissions and
+  sharing defaults are unchanged.
+
+- The independent desktop profile bundles preservation core 0.41.1. It
+  keeps large Pirate Face file lists complete, retains a peer between
+  consecutive file requests, and counts distinct reports of available
+  copies. It also includes registry trust and release-check corrections.
+  Existing managed installations continue using their host's engine.
 
 - Pin the Sovereign Mac build27, Linux revision 22 and Windows build5 recipes to
   the authenticated Library 0.38.0 installation archive (sha256 `a23b3471…`,

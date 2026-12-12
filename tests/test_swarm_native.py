@@ -167,3 +167,45 @@ def test_another_downloader_gets_nothing_from_a_receiver(tmp_path):
         receiver.close()
         leech.pause()
         seeder.pause()
+
+
+def test_repository_receive_keeps_peer_between_disjoint_files(tmp_path):
+    """Releasing the only wanted file must not retire our only source."""
+    root, contents, swarm = repository(tmp_path)
+    engine = torrent_engine()
+    source = engine.session(SETTINGS)
+    handle = source.add_torrent(
+        {
+            "ti": engine.torrent_info(engine.bdecode(swarm.data)),
+            "save_path": str(root.parent),
+            "flags": 0,
+        }
+    )
+    receiver = SwarmReceiver(
+        swarm,
+        tmp_path / "staging",
+        settings=SETTINGS,
+        peers=(("127.0.0.1", source.listen_port()),),
+        stall_seconds=10,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not handle.status().is_seeding and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert handle.status().is_seeding
+        for path in ("config.json", "other.bin"):
+            target = tmp_path / "out" / path
+            receiver.fetch(
+                path,
+                hashlib.sha256(contents[path]).hexdigest(),
+                target,
+                OperationControl(),
+                deadline=deadline,
+            )
+            assert target.read_bytes() == contents[path]
+            assert not receiver._session.get_settings()["close_redundant_connections"]
+            assert receiver._handle.status().total_payload_upload == 0
+        assert not (tmp_path / "out" / "model.safetensors").exists()
+    finally:
+        receiver.close()
+        source.pause()
