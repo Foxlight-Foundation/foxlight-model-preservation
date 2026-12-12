@@ -7,12 +7,15 @@ interface and submits only the actions you review.
 
 ## Before you install
 
-Use the matching Skulk 2.0.3 preview host (`>=2.0.3,<3`), on macOS Apple silicon
-or Linux x86-64/ARM64. Linux managed runtimes require glibc 2.34 or later.
-This publication does not make Skulk 2.0.3 a stable release. Windows standalone
-Sovereign is a separate product package; Windows managed capability hosting is
-not offered by this release. The signed Store listing is authoritative for
-platforms and compatible versions.
+Use the [Skulk Store](https://apps.foxlight.ai/capabilities/foxlight.model-preservation/)
+on a compatible Skulk host. The signed 0.38.1 release specifies
+`>=2.0.3,<3` and includes packages for Apple silicon, Linux x86-64 and ARM64
+(glibc 2.34 or newer), and Windows x64. Check that your Store offers the
+package for your host.
+
+Installed tests on Mac and Linux covered file operations. The Windows
+capability checks covered installation, settings and restart. For standalone
+Windows installation, see [the signed MSI guide](windows-distribution.md).
 
 Skulk's plugin service must be ready on the computer that owns the model store.
 Sovereign controls that computer's local Core API. It does not connect to an
@@ -78,10 +81,9 @@ access to your archive.
 
 ## Release and developer details
 
-The first managed Store version is **0.34.1**, using SDK **1.0.1**, owner **0.18.1**
-and kernel **0.7.0**. Its stable bundle identity is `foxlight.model-preservation`.
-The same version number does not turn an older standalone installer into a
-managed package. Standalone Sovereign retains its own dependencies and releases.
+The managed release uses SDK **1.0.4**, owner **0.18.3** and kernel **0.7.2**.
+Its bundle identity remains `foxlight.model-preservation`. Standalone Sovereign
+retains its own dependencies and releases.
 
 See the [SDK1 managed build and qualification guide](../capability/managed/README.md)
 for public authoring, immutable runtime dependencies, installed job/restart checks

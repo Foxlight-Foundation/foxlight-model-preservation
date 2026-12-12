@@ -78,7 +78,10 @@ def test_installed_software_reads_native_build_receipts(
     assert info["channel"] == channel
     assert isinstance(info["tag"], str) and info["tag"].startswith(tag_prefix)
     assert parse_release_tag(channel, info["tag"]) is not None
-    assert info["update_command"]
+    if channel == "windows":
+        assert info["update_command"] is None
+    else:
+        assert info["update_command"]
 
 
 def test_check_for_updates_detects_newer_release_and_ignores_drafts(
@@ -131,7 +134,11 @@ def test_check_for_updates_detects_newer_release_and_ignores_drafts(
     assert result["status"] == "update_available"
     latest = result["latest"]
     assert isinstance(latest, dict)
+    installed = result["installed"]
+    assert isinstance(installed, dict)
+    assert installed["update_command"] is None
     assert latest["tag"] == "sovereign-windows-v0.1.0-build3"
+    assert latest["release_url"] == RELEASE_PAGE_PREFIX + latest["tag"]
     asset = latest["asset"]
     assert isinstance(asset, dict)
     assert asset["sha256"] == sha
@@ -234,3 +241,94 @@ def test_committed_homebrew_and_winget_manifests_match_release_records() -> None
         text=True,
     )
     assert completed.returncode == 0, completed.stderr + completed.stdout
+
+
+def test_stable_desktop_prefers_published_release_over_future_preview(
+    tmp_path: Path,
+) -> None:
+    """An ordinary upgrade must not switch the user onto the testing track."""
+    tag = "sovereign-macos-v1.0.0-build28"
+    releases = [
+        {"tag_name": "sovereign-macos-v1.1.0-build29", "prerelease": True},
+        {"tag_name": tag, "prerelease": False},
+        {"tag_name": "sovereign-macos-v0.1.0-build26", "prerelease": True},
+    ]
+    (tmp_path / "build-receipt.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "sovereign.desktop-build.v2",
+                "inputs": {"version": "0.1.0", "build_number": "26"},
+            }
+        )
+    )
+    result = check_for_updates(tmp_path, fetcher=lambda: json.dumps(releases).encode())
+    assert result["status"] == "update_available"
+    latest = result["latest"]
+    assert isinstance(latest, dict) and latest["tag"] == tag
+
+
+@pytest.mark.parametrize("architecture", ["arm64", "aarch64", "riscv64"])
+def test_linux_never_offers_another_architectures_installer(
+    monkeypatch: pytest.MonkeyPatch, architecture: str
+) -> None:
+    monkeypatch.setattr("platform.machine", lambda: architecture)
+    tag = "sovereign-linux-v1.0.0-23"
+    name = "foxlight-sovereign_1.0.0-23_amd64.deb"
+    asset = {
+        "name": name,
+        "browser_download_url": RELEASE_DOWNLOAD_PREFIX + tag + "/" + name,
+    }
+    result = select_latest_release("linux", [{"tag_name": tag, "assets": [asset]}])
+    assert result is not None and result[1]["asset"] is None
+
+
+def test_only_offer_the_asset_belonging_to_the_selected_release() -> None:
+    tag = "sovereign-windows-v1.0.0-build6"
+    name = "Sovereign-1.0.0-build6-windows-x64.msi"
+    wrong = "sovereign-windows-v0.1.0-build4"
+    release = {
+        "tag_name": tag,
+        "html_url": RELEASE_PAGE_PREFIX + wrong,
+        "assets": [
+            {
+                "name": name,
+                "browser_download_url": RELEASE_DOWNLOAD_PREFIX + wrong + "/" + name,
+            }
+        ],
+    }
+    result = select_latest_release("windows", [release])
+    assert result is not None
+    assert result[1]["asset"] is None
+    assert result[1]["release_url"] == RELEASE_PAGE_PREFIX + tag
+
+
+def test_absent_channel_does_not_assert_up_to_date(tmp_path: Path) -> None:
+    with pytest.raises(PreservationError, match="update_check_unavailable"):
+        check_for_updates(tmp_path, fetcher=lambda: b"[]")
+
+
+@pytest.mark.parametrize(
+    ("architecture", "suffix"),
+    [("arm64", "arm64"), ("x86_64", "amd64"), ("AMD64", "amd64")],
+)
+def test_linux_offers_only_matching_asset_with_digest(
+    monkeypatch: pytest.MonkeyPatch, architecture: str, suffix: str
+) -> None:
+    monkeypatch.setattr("platform.machine", lambda: architecture)
+    tag = "sovereign-linux-v1.0.0-23"
+    assets = []
+    for arch in ("amd64", "arm64"):
+        name = f"foxlight-sovereign_1.0.0-23_{arch}.deb"
+        assets.append(
+            {
+                "name": name,
+                "browser_download_url": RELEASE_DOWNLOAD_PREFIX + tag + "/" + name,
+                "digest": "sha256:" + "b" * 64,
+            }
+        )
+    result = select_latest_release("linux", [{"tag_name": tag, "assets": assets}])
+    assert result is not None
+    asset = result[1]["asset"]
+    assert isinstance(asset, dict)
+    assert asset["name"] == f"foxlight-sovereign_1.0.0-23_{suffix}.deb"
+    assert asset["sha256"] == "b" * 64

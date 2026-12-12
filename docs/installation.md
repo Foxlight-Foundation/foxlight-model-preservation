@@ -6,11 +6,11 @@ Older releases provide only the Core-backed client. Installing
 software does not follow sources, trust model keys, set up Core, download models,
 install native peer software or grant public serving.
 
-The `v0.41.0` core and `library-v0.37.0` Library pre-releases provide one installation
+The `v0.41.0` core and `library-v0.38.1` Library pre-releases provide one installation
 archive each, plus `release.sigstore.json`, a detached build-attestation bundle.
 Each archive contains its primary wheel, source distribution, `INSTALL.json`, hash-locked
 runtime requirements, `install.py` and inner checksums. Library additionally
-contains its matching core wheel and independent desktop lock. An optional standalone
+contains the 0.41.1 core wheel and independent desktop lock. An optional standalone
 peer profile has its own lock; default installation needs no native peer runtime.
 The separately pinned compatible Core remains development source, not a stable
 or fully frozen Core release. See [Core setup](../capability/preview.md).
@@ -26,7 +26,7 @@ Choose the standalone core, or the optional Library with Python 3.13+:
 | Role | Tag | Archive |
 | --- | --- | --- |
 | Standalone | `v0.41.0` | `foxlight-model-preservation-0.41.0-install.zip` |
-| Optional Library | `library-v0.37.0` | `foxlight-preservation-library-0.37.0-install.zip` |
+| Optional Library | `library-v0.38.1` | `foxlight-preservation-library-0.38.1-install.zip` |
 
 Download the archive and `release.sigstore.json` from the same chosen release.
 Public asset downloads need no account. For the standalone core:
@@ -120,15 +120,15 @@ then install its desktop profile into a new environment:
 ```sh
 (
   set -e
-  base=https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.37.0
-  curl --fail --location --proto '=https' -O "$base/foxlight-preservation-library-0.37.0-install.zip"
+  base=https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.38.1
+  curl --fail --location --proto '=https' -O "$base/foxlight-preservation-library-0.38.1-install.zip"
   curl --fail --location --proto '=https' -O "$base/release.sigstore.json"
-  gh attestation verify foxlight-preservation-library-0.37.0-install.zip \
+  gh attestation verify foxlight-preservation-library-0.38.1-install.zip \
     --bundle release.sigstore.json \
     --repo Foxlight-Foundation/foxlight-model-preservation \
     --signer-workflow Foxlight-Foundation/foxlight-model-preservation/.github/workflows/release.yml \
-    --source-ref refs/tags/library-v0.37.0 --deny-self-hosted-runners
-  unzip foxlight-preservation-library-0.37.0-install.zip -d sovereign-desktop-install
+    --source-ref refs/tags/library-v0.38.1 --deny-self-hosted-runners
+  unzip foxlight-preservation-library-0.38.1-install.zip -d sovereign-desktop-install
   cd sovereign-desktop-install
   python3 install.py --directory "$HOME/sovereign-desktop" \
     --requirements requirements-desktop.lock

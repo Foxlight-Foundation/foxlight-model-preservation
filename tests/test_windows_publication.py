@@ -41,7 +41,7 @@ def test_records_agree_with_each_other_and_the_recipe():
     assert RECORD["inputs"]["schema_version"] == current["schema_version"]
     assert RECORD["inputs"]["architecture"] == current["architecture"]
     assert int(current["build_number"]) >= int(RECORD["inputs"]["build_number"])
-    assert RECORD["tag"] == "sovereign-windows-v0.1.0-build4"
+    assert RECORD["tag"] == "sovereign-windows-v1.0.0-build6"
     assert RECORD["predicate_type"] in WORKFLOW
     assert verify.common_name(RECORD["publisher"]["subject"]) == "FoxlightAI Inc"
     with pytest.raises(ValueError, match="signing record"):
@@ -54,6 +54,14 @@ def test_records_agree_with_each_other_and_the_recipe():
 def test_every_pe_file_and_the_msi_are_in_the_signing_record():
     files = SIGNING["files"]
     app = [f for f in files if f["path"].startswith("Sovereign/")]
+    assert [f for f in files if not f["path"].startswith("Sovereign/")] == [
+        {
+            "path": SIGNING["msi"]["file"],
+            "sha256": SIGNING["msi"]["sha256"],
+            "signed_here": True,
+            "signer": "FoxlightAI Inc",
+        }
+    ]
     assert len(app) == 62
     assert sum(f["signed_here"] for f in app) == 60
     assert {f["signer"] for f in app if not f["signed_here"]} == {
@@ -127,7 +135,7 @@ def test_inventory_requires_exactly_the_signed_files(tmp_path):
             }
             for name in ("Sovereign.exe", "python/python.exe")
         ]
-        + [{"path": "Sovereign-0.1.0-build4-windows-x64.msi", "sha256": "0" * 64}]
+        + [{"path": "Sovereign-1.0.0-build6-windows-x64.msi", "sha256": "0" * 64}]
     }
     assert set(verify.check_inventory(app, signing)) == {
         "Sovereign/Sovereign.exe",
@@ -167,14 +175,14 @@ def test_receipt_binds_recipe_and_inputs(tmp_path):
 
 def test_workflow_publishes_only_from_the_publisher_tag_with_the_phrase():
     assert (
-        "test \"$CONFIRMATION\" = 'verify Sovereign for Windows 0.1.0 build 4'"
+        "test \"$CONFIRMATION\" = 'verify Sovereign for Windows 1.0.0 build 6'"
         in WORKFLOW
     )
-    assert "NATIVE_TAG: sovereign-windows-v0.1.0-build4" in WORKFLOW
-    assert "VERIFIER_TAG: sovereign-windows-publisher-v0.1.0-build4" in WORKFLOW
+    assert "NATIVE_TAG: sovereign-windows-v1.0.0-build6" in WORKFLOW
+    assert "VERIFIER_TAG: sovereign-windows-publisher-v1.0.0-build6" in WORKFLOW
     assert f"desktop/windows/releases/{verify.RECORD.name}" in WORKFLOW
     assert next(iter(RECORD["artifacts"])) in WORKFLOW
     assert f"= {RECORD['source_revision']}" in WORKFLOW
     assert "runs-on: windows-2025" in WORKFLOW
     assert "--deny-self-hosted-runners" in WORKFLOW
-    assert "--draft=false --prerelease --latest=false" in WORKFLOW
+    assert "--draft=false --prerelease=false --latest=false" in WORKFLOW

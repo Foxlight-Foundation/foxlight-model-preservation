@@ -1,6 +1,6 @@
 # Foxlight model preservation
 
-Keep an authentic model available from storage you control. Package complete model
+Keep a model available from storage you control. Package complete model
 files into a signed bundle, download from interchangeable mirrors, and restore
 without a model hub, Foxlight account, GPU or Skulk cluster.
 
@@ -25,34 +25,54 @@ No Skulk, hosted account, GPU or manual Python setup is required by the native a
 New here? Follow [your first model with Sovereign](docs/getting-started.md):
 install, find, preserve, send a kit and recover on another computer.
 
-- **Mac (Apple silicon):** [download Sovereign 0.1.0 build 26](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v0.1.0-build26),
-  open the DMG and drag **Sovereign** to **Applications**.
+- **Mac (Apple silicon):** [download Sovereign 1.0.0 build 28](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.0.0-build28),
+  open the DMG and drag **Sovereign** to **Applications**. The app requires
+  macOS 13 or later. For Pirate Face swarm downloads and BitTorrent sharing,
+  use macOS 14 or later.
   [Verification and installation](docs/macos-distribution.md).
-- **Windows 11 (x64):** [download Sovereign 0.1.0 build 4](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v0.1.0-build4),
+- **Windows 11 (x64):** [download Sovereign 1.0.0 build 6](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.0.0-build6),
   open the MSI and start **Sovereign** from the Start menu. It installs for
   your account only and is signed by FoxlightAI Inc.
   [Verification and installation](docs/windows-distribution.md).
 - **Linux / APT (amd64 or arm64):** [graphical setup](docs/linux-distribution.md#graphical-setup-recommended) detects your processor and configures signed app updates. Guided terminal setup, manual apt and verified Debian packages are also available.
+  Ubuntu 24.04 is the tested baseline. Check the [desktop requirements](docs/linux-distribution.md#requirements-and-tested-systems), including AppArmor 4 and WebKitGTK 4.1, on other APT systems.
   Then open **Sovereign** from your applications menu.
 
 Choose **Browse public models** to find something useful, or **Open a recovery kit**
 to recover a copy you already have. **Library** keeps your saved copies searchable.
 **Settings → Storage → Backup folders** remembers backup drives; **Sharing**
 offers a one-hour public copy with a one-file recipient handoff, and the standing
-**Help keep models available** choice. Installing or opening the app starts no
-model download, inference or sharing until you turn on **Help keep models
-available**. That consent lasts a year; while it holds, opening the app resumes
-sharing, the router port mapping you allowed and the public announcements you
-chose. Find also searches Hugging Face unless you turn it off. See
-[what becomes public](docs/getting-started.md#what-becomes-public-and-how-to-turn-it-off).
-A model's trust checks remain separate from software signing, and an unfamiliar
-capture key still needs explicit review.
+**Help keep models available** choice. Downloading a model does not turn on
+sharing. If you opt in, opening the app resumes sharing during the one-year
+consent period, including any public announcements or port mapping you
+approved. Sharing all eligible models can include future saves. Find also
+searches Hugging Face unless you turn it off. Review
+[what becomes public and how to turn it off](docs/getting-started.md#what-becomes-public-and-how-to-turn-it-off).
+
+### Working with Pirate Face
+
+[Pirate Face](https://pirateface.co/) publishes model torrents. Sovereign
+can contribute matching files to the original swarm so people using the
+same magnet can help one another across clients. It checks the pieces
+against the torrent before offering them. A model name alone cannot establish
+a match.
+
+Pirate Face search, swarm downloads, rescue requests and public sharing are
+separate choices. Search sends your query to Pirate Face. A swarm download
+sends no model data to peers, but peers can see your IP address. Inside
+the sharing review, **Also share on Pirate Face** is selected by default
+when BitTorrent is available. You can clear it before consenting.
+
+A matching hash confirms file integrity against the selected record. A
+capture signature identifies the key that signed the copy. Neither proves
+who trained the model or whether it is safe to run. Check the model's
+licence before redistributing it.
 
 The [independent Library](docs/sovereign-desktop.md) also supports signed catalog
 browsing, independent source following and offline search. The public Library
-0.37.0 installation archive includes both independent public packages.
+0.38.1 installation archive includes Core 0.41.1 and the independent interface.
 For the independent interface, authenticate and extract the
-[Library 0.37.0 archive](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/library-v0.37.0),
+[Library 0.38.1 archive](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/library-v0.38.1),
 then select its desktop profile:
 
 ```sh
@@ -63,13 +83,22 @@ python3 install.py --directory "$HOME/sovereign-desktop" \
 
 This Python installation path needs Python 3.13+ and uv. Follow the
 [verification and offline installation guide](docs/installation.md) before
-executing the helper. The 0.37.0 desktop profile offers first-launch choices for **Browse public models**,
+executing the helper. The 0.38.1 desktop profile offers first-launch choices for **Browse public models**,
 **Open a recovery kit** and **Open a sharing file**, with reusable **Getting started** help.
 **Share** separates a kit to send from public-mirror review; **Recovery instructions**
 provides the saved copy’s public verification identifiers for separate comparison. No Skulk or managed SDK is required.
 
-## Current public previews
+## Sovereign releases
 
+- **Sovereign 1.0.0** for Mac (build 28), Windows (build 6) and Linux
+  (revision 23) includes Library 0.38.1 and Core 0.41.1. The graphical and
+  terminal Ubuntu installers both install revision 23.
+- **[Sovereign in Skulk](docs/sovereign-in-skulk.md)** is available separately
+  as capability 0.38.1. Skulk supplies the preservation service in that mode.
+
+- **Library 0.38.1** includes Core 0.41.1 in its independent desktop profile.
+  It keeps Pirate Face file lists complete when torrents include padding,
+  reuses connected peers across files and explains what sharing exposes.
 - **Standalone 0.41.0** includes persistent HTTP/IPFS/BitTorrent mirrors,
   offline local-copy intake, portable handoffs, signed source following,
   retained-copy inspection/recovery-kit export, offline completion recovery,
@@ -203,9 +232,10 @@ provides the saved copy’s public verification identifiers for separate compari
   and explicit earlier-kit cleanup work from Library/Guided. Pending copies
   also offer a durable offline local-byte check before kit preparation, without
   receiving, sharing or new trust.
-- Public releases are pre-releases. The v1 preservation format has its existing
-  compatibility commitment; PMF remains a separately versioned draft. Persistent
-  mirrors serve public v1 bundles and public PMF archives natively.
+- The desktop apps and Ubuntu setup tools are stable releases. The standalone
+  Python packages retain their own pre-release tags. The v1 preservation format
+  keeps its compatibility commitment. PMF remains a separately versioned draft.
+  Persistent mirrors serve public v1 bundles and public PMF archives natively.
 
 Ordinary IPFS/BitTorrent participation is not anonymous. The
 [I2P HTTP](docs/i2p-http.md) pilot is receive-only at the application level and

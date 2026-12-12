@@ -6,6 +6,24 @@
   against its hybrid torrent and an exact requested revision. No peers,
   model downloads or trust decisions are involved.
 
+- Windows update checks keep the release link and MSI checksum and omit the
+  unavailable WinGet command. Existing builds should use the signed MSI.
+
+## Sovereign desktop 1.0.0
+
+- Mac build 28, Windows build 6 and Linux revision 23 include Library 0.38.1
+  with Core 0.41.1. Both Ubuntu setup tools check the attested revision 23
+  package for amd64 or arm64 before requesting system permission.
+- The Skulk Store distributes Sovereign 0.38.1 separately. Skulk provides
+  the preservation service for that capability.
+
+## 0.41.1
+
+- Update checks only offer assets from the selected release and for the
+  current Linux architecture. Future 1.x previews stay out of ordinary
+  update recommendations. A missing release listing now reports an
+  unavailable check instead of claiming the installation is current.
+
 - Multi-file swarm saves keep a connected source between file requests,
   avoiding needless reconnect delays when only one peer is available.
 

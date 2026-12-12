@@ -25,6 +25,25 @@ install_release = _script("install_release")
 release_install = _script("release_install")
 
 
+def test_native_recipes_share_the_release_archive() -> None:
+    """Keep desktop clients on a single Library archive for this release."""
+    desktop = Path(__file__).parents[1] / "desktop"
+    mac, linux, windows = (
+        json.loads((desktop / platform / "inputs.json").read_bytes())
+        for platform in ("macos", "linux", "windows")
+    )
+    assert mac["version"] == linux["version"] == windows["version"]
+    assert mac["library"] == linux["library"] == windows["library"]
+    shell = desktop / "windows/shell"
+    version = windows["version"]
+    assert f'version="{version}.0"' in (shell / "sovereign.manifest").read_text()
+    for filename in ("Cargo.toml", "Cargo.lock"):
+        assert (
+            f'name = "sovereign"\nversion = "{version}"'
+            in (shell / filename).read_text()
+        )
+
+
 def assets(root: Path) -> Path:
     root.mkdir()
     wheel = "foxlight_model_preservation-0.12.0-py3-none-any.whl"

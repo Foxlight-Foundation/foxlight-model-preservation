@@ -4,28 +4,28 @@ Sovereign helps you find a model, keep its complete files, and recover them if
 their original host disappears. You do not need Skulk, an account or a GPU to
 keep or recover a model. Running it later needs a compatible model application.
 
-These instructions cover core 0.41.0 / Library 0.37.0: Mac build 26, Windows build 4 and Linux revision 21.
-The first-launch choices, Getting started help, recipient instructions,
-Share → Save kit to send and **Help keep models available** on the Sharing screen
-require that matching cohort. Older native installers
-retain their original controls. The independent [Python desktop profile](installation.md#select-the-independent-desktop-profile)
+These instructions cover Sovereign 1.0.0 on Mac (build 28), Windows (build 6)
+and Linux (revision 23). Each includes Core 0.41.1 and Library 0.38.1.
+Older installers may have different controls. The independent [Python desktop profile](installation.md#select-the-independent-desktop-profile)
 is also available without a native app or Skulk.
 
 ## Install and open
 
 - **Apple silicon Mac:** download the DMG from the
-  [public Mac release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v0.1.0-build26),
+  [public Mac release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.0.0-build28),
   open it, drag **Sovereign** to **Applications**, then open Sovereign normally.
   macOS checks the app's Developer ID and notarization. See
   [Mac installation](macos-distribution.md) for supported systems and independent
-  release verification. Intel Macs are not supported.
+  release verification. Intel Macs are not supported. The app requires macOS
+  13 or later. The bundled BitTorrent component targets macOS 14 or later.
+  Use macOS 14 or later for Pirate Face swarm downloads and sharing.
 - **Windows 11, x64 (build 22000 or later):** download the MSI from the
-  [public Windows release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v0.1.0-build4),
+  [public Windows release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.0.0-build6),
   open it, then start **Sovereign** from the Start menu. It installs for your
   account only, with no administrator prompt, and Windows shows **FoxlightAI
   Inc** as the publisher. See [Windows installation](windows-distribution.md)
-  for independent release verification. Windows on ARM and Windows 10 are not
-  supported.
+  for independent release verification. Use the signed MSI for upgrades even
+  if an older app suggests WinGet. Windows on ARM and Windows 10 are unsupported.
 - **Ubuntu 24.04, amd64 or arm64:** follow the
   [graphical setup](linux-distribution.md#graphical-setup-recommended), then open
   **Sovereign** from your applications menu. Setup checks the app and update key,
@@ -310,11 +310,13 @@ checks every byte, so nobody has to trust your computer.
      which models this computer shares, even when it can't be reached directly.
      The relays see your computer's address when it publishes or reads.
 4. **Pirate Face:** **Also share on Pirate Face**, on by default when the
-   BitTorrent component is included. Where a shared model's Pirate Face torrent
-   holds files you share (even if you kept only one version of the model), your
-   computer shares those files in that torrent too, straight from your stored
-   bytes with no second copy. Nothing is downloaded, and people in that swarm
-   see your computer's address.
+   BitTorrent component is included. Sovereign requests metadata from
+   [Pirate Face](https://pirateface.co/) for the models you choose to share.
+   It checks the pieces against the original torrent and offers matching files
+   in that same swarm. People using the original magnet can get those pieces
+   even if you only kept one variant. Sovereign uses your stored bytes and
+   does not fetch missing model files to share. Peers see your computer's
+   address. Clear this option to leave Pirate Face sharing off.
 5. **What others can see:**
    - Anyone who connects can download the shared models and sees this
      computer's address. Direct sharing isn't anonymous or encrypted.
@@ -373,7 +375,7 @@ it there.
 | BitTorrent sharing and its DHT listing | Anyone can look up which models your computer shares; people downloading see its address | Only after you agree to **Help keep models available** | **Turn off** under **Sharing → Help keep models available** |
 | DHT mirror announcement | Anyone can look up your computer's public address as a Sovereign mirror | Yes, inside the sharing consent | **Announce on the BitTorrent DHT** under **Change what's shared** |
 | Nostr cards and listing cards | Anyone can read your mirror's address, or which models your computer shares; relays see your address | Yes, inside the sharing consent | **Publish to Nostr relays** under **Change what's shared** |
-| Pirate Face sharing | People in that Pirate Face torrent's swarm see your computer's address | Yes, inside the sharing consent (when BitTorrent is included) | **Also share on Pirate Face** under **Change what's shared** |
+| Pirate Face sharing | pirateface.co sees lookups for shared repositories. Peers in the swarm see your address | Yes, inside the sharing consent (when BitTorrent is included) | **Also share on Pirate Face** under **Change what's shared** |
 | Router port mapping | Your router opens ports so people outside can reach this computer | Yes, inside the sharing consent, when no public address is entered | **Ask my router to open port …** under **Change what's shared** |
 | One-hour public copy | Anyone who can reach the address can download that copy and sees your computer's address | No | **Stop** in Activity; it also ends on its own after one hour |
 | Also mirror to Hugging Face | huggingface.co receives the mirrored model files, `SOVEREIGN_PROVENANCE.md`, and `sovereign-manifest.json` under your account (public or private, as you choose); a token entered in the mirror sheet stays in memory only (a reused Settings token stays in your OS keychain) | No | Opt-in per copy inside **Share**; **Stop** cancels an active upload, and you control or delete the repo on Hugging Face |
@@ -381,7 +383,9 @@ it there.
 Some contacts happen whatever you choose: updating listings contacts
 registry.foxlight.ai, reading community mirror lists shows your address to those
 mirrors, and every download shows your address to the site that sends the
-files. Saving, backing up and restoring never share anything.
+files. Saving or restoring a model does not turn on public sharing. If you
+already chose to share all eligible models, a new eligible copy can join
+automatically under that choice. Review the selection in **Sharing**.
 
 ## Recover, including on a replacement computer
 

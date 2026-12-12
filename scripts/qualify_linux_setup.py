@@ -292,7 +292,7 @@ def main() -> None:
                 ["/usr/bin/dpkg-query", "-W", "-f=${Version}", "foxlight-sovereign"],
                 text=True,
             )
-            require(installed == "0.1.0-21", "wrong app installed")
+            require(installed == "1.0.0-23", "wrong app installed")
             click("Open Sovereign")
             require(app.wait(timeout=15) == 0, "setup did not hand off to app")
             app = None
@@ -347,8 +347,8 @@ def main() -> None:
     (root / "qualification.json").write_text(
         json.dumps(
             {
-                "setup_package_version": "0.1.21-1",
-                "app_package_version": "0.1.0-21",
+                "setup_package_version": "1.0.0-1",
+                "app_package_version": "1.0.0-23",
                 "architecture": subprocess.check_output(
                     ["/usr/bin/dpkg", "--print-architecture"], text=True
                 ).strip(),  # noqa: S603
