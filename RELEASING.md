@@ -15,7 +15,7 @@ called native build provenance or a GitHub-built Python release.
 
 [`macos-release.yml`](.github/workflows/macos-release.yml) accepts only the final
 DMG/ZIP named and SHA-256 pinned in
-[`0.1.0-build26.json`](desktop/macos/releases/0.1.0-build26.json). That reviewed
+[`1.0.0-build28.json`](desktop/macos/releases/1.0.0-build28.json). That reviewed
 record separates binary source, published public Python inputs, Developer ID
 certificate, complete app CodeDirectory and Apple submission identities. No
 signing key, Keychain prompt or Apple credential enters this workflow. Changing
@@ -23,9 +23,9 @@ the files requires a new reviewed manifest and distinct release identity.
 
 After this lane is reviewed and merged:
 
-1. Create the record's native tag `sovereign-macos-v0.1.0-build26` at the binary recipe
-   `7cf8cb60db244f4f315a1705e23f91838680cd2a`.
-   Create `sovereign-macos-publisher-v0.1.0-build26` at the reviewed publisher
+1. Create the record's native tag `sovereign-macos-v1.0.0-build28` at the binary recipe
+   `d497e2f55ab5432002b6339e362164ebabd1b2ce`.
+   Create `sovereign-macos-publisher-v1.0.0-build28` at the reviewed publisher
    commit on `main`. Never replace either tag. The separate publisher tag allows
    repairing publication tooling without changing the native release identity
    or its exact container hashes. The binary source remains the manifest's
@@ -33,12 +33,12 @@ After this lane is reviewed and merged:
 2. Prepare release notes stating the exact supported architecture, verification
    scope/limits, installation steps and verification commands from
    [Mac distribution](docs/macos-distribution.md#public-download-verification).
-   Create a **draft** pre-release at that existing tag. Upload **only** the two
+   Create a **draft** release at that existing tag. Upload **only** the two
    final container files whose hashes match the reviewed manifest. This is
    untrusted staging for verification, never a manual public release. Do not
    upload local raw logs, private producer details, credentials or inventories.
 3. Dispatch `macos-release.yml` **at the publisher tag**, `mode=rehearse`, confirmation
-   `verify Sovereign 0.1.0 build 26`. Intake checks a closed two-file inventory and
+   `verify Sovereign 1.0.0 build 28`. Intake checks a closed two-file inventory and
    reviewed hashes. A fresh Apple silicon runner validates both containers,
    Apple Developer ID certificate, complete app CodeDirectory, stapled tickets,
    Gatekeeper and signed build receipts before running actual offline CLI PMF
@@ -50,7 +50,7 @@ After this lane is reviewed and merged:
 5. Dispatch the same publisher tag with `mode=publish` and the same confirmation. It repeats
    verification, checks every attested subject against the exact workflow, tag
    and verifier commit, re-downloads the draft to confirm unchanged bytes, adds
-   public evidence without replacing assets, then publishes the pre-release.
+   public evidence without replacing assets, then publishes the stable release.
    Only this final job publishes. If it fails after uploading evidence, resume
    that **failed publish job** with the same run's artifacts; a complete new run
    intentionally refuses a draft that already has extra files. Never clobber

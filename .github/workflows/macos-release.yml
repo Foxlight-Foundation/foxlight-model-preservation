@@ -10,16 +10,16 @@ on:
         default: rehearse
         required: true
       confirmation:
-        description: Type "verify Sovereign 0.1.0 build 26"
+        description: Type "verify Sovereign 1.0.0 build 28"
         type: string
         required: true
 permissions: {}
 concurrency:
-  group: sovereign-macos-v0.1.0-build26
+  group: sovereign-macos-v1.0.0-build28
   cancel-in-progress: false
 env:
-  NATIVE_TAG: sovereign-macos-v0.1.0-build26
-  VERIFIER_TAG: sovereign-macos-publisher-v0.1.0-build26
+  NATIVE_TAG: sovereign-macos-v1.0.0-build28
+  VERIFIER_TAG: sovereign-macos-publisher-v1.0.0-build28
   PREDICATE_TYPE: https://foxlight.ai/attestations/macos-verification/v1
 jobs:
   intake:
@@ -44,10 +44,10 @@ jobs:
         run: |
           test "$GITHUB_REPOSITORY" = Foxlight-Foundation/foxlight-model-preservation
           test "$GITHUB_REF" = "refs/tags/$VERIFIER_TAG"
-          test "$CONFIRMATION" = 'verify Sovereign 0.1.0 build 26'
+          test "$CONFIRMATION" = 'verify Sovereign 1.0.0 build 28'
           test "$MODE" = rehearse -o "$MODE" = publish
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          test "$(git rev-parse "refs/tags/$NATIVE_TAG^{commit}")" = 7cf8cb60db244f4f315a1705e23f91838680cd2a
+          test "$(git rev-parse "refs/tags/$NATIVE_TAG^{commit}")" = d497e2f55ab5432002b6339e362164ebabd1b2ce
           git merge-base --is-ancestor "refs/tags/$NATIVE_TAG" "$GITHUB_SHA"
       - name: Download the fixed draft without replacing assets
         id: intake
@@ -61,14 +61,14 @@ jobs:
           python - <<'PY'
           import json, os
           release = json.load(open('draft.json'))
-          manifest = json.load(open('desktop/macos/releases/0.1.0-build26.json'))
+          manifest = json.load(open('desktop/macos/releases/1.0.0-build28.json'))
           assert release['isDraft'] is True and release['tagName'] == manifest['tag']
           assert {a['name'] for a in release['assets']} == set(manifest['artifacts'])
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f"release-id={release['databaseId']}\n")
           PY
           gh release download "$NATIVE_TAG" --repo "$GITHUB_REPOSITORY" --dir incoming \
-            --pattern 'Sovereign-0.1.0-macos-arm64.*'
+            --pattern 'Sovereign-1.0.0-macos-arm64.*'
           python3 scripts/verify_macos_release.py --directory incoming --hash-only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -222,4 +222,4 @@ jobs:
             fi
           done
           gh release edit "$NATIVE_TAG" --repo "$GITHUB_REPOSITORY" \
-            --draft=false --prerelease --latest=false
+            --draft=false --prerelease=false --latest=false

@@ -19,6 +19,17 @@ verify = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verify)
 
 
+def test_stable_publication_uses_the_exact_reviewed_recipe_and_tags():
+    record = json.loads(verify.MANIFEST.read_bytes())
+    workflow = (ROOT / ".github/workflows/macos-release.yml").read_text()
+    assert record["tag"] == "sovereign-macos-v1.0.0-build28"
+    assert f"NATIVE_TAG: {record['tag']}" in workflow
+    assert "VERIFIER_TAG: sovereign-macos-publisher-v1.0.0-build28" in workflow
+    assert record["source_revision"] in workflow
+    assert record["app_notarization"] != record["dmg_notarization"]
+    assert "--draft=false --prerelease=false --latest=false" in workflow
+
+
 def test_closed_assets_refuse_tampering_extra_or_symlink(tmp_path):
     asset = tmp_path / "Sovereign.dmg"
     asset.write_bytes(b"reviewed final bytes")
