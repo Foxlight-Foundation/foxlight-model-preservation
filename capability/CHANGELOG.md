@@ -6,6 +6,10 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Pin the guided and graphical Ubuntu installers to the attested
+  Sovereign 1.0.0-23 packages for amd64 and arm64. Both installers
+  verify the exact app package before requesting system permission.
+
 - Prepare independent Sovereign 1.0.0 for Mac build 28, Windows build 6
   and Linux revision 23. All three use the same Library 0.38.1 archive
   with Core 0.41.1. Native signing and publication are separate steps.

@@ -136,9 +136,11 @@ jobs:
 
           A local .deb is trusted software: App Center's installation prompt does not itself authenticate Foxlight as publisher. This release publishes checksums and independently verifiable build provenance for advanced verification. The installed setup verifies its downstream inputs and preserves scoped APT signature/expiry checks; software authentication remains separate from model provenance and trust.
 
-          Fresh native amd64/arm64 tests exercise real review cancellation, actual OS permission cancellation/password authentication, installation and graphical app handoff. Reproducible setup bytes match across both architectures. It installs app 0.1.0-21, core 0.41.0 / Library 0.37.0, adding a unified Library model detail panel with file browser, live GGUF/safetensors header inspection, Ollama/LM Studio/llama.cpp runner commands, copy-to-destination and tracked background export jobs (Portable Kit, CAR archive, Hugging Face Mirror), unified Find & Import with in-place search, direct URL/repo paste, Hugging Face account sign-in for gated models, and local folder adoption, alongside the opt-in Help keep models available mirror (Pirate Face sharing on by default inside consent, including partial-repository sharing), copy-on-write restores, system tray and launch-at-login support, explicit Settings → Updates checking, and model copies on any connected drive or NAS. Full App Center download handoff, participant usability, other distributions and model inference remain separate qualification. Installing setup alone starts no service, sharing or model work. Removing setup retains the app, Library and operator-controlled update source.
+          This setup installs Sovereign 1.0.0-23 with Library 0.38.1 and Core 0.41.1. Setup checks the exact package for your architecture before asking for system permission. Installing the setup package alone starts no service, sharing or model work. Removing setup keeps the app and your Library.
+
+          On native Ubuntu 24.04 amd64 and arm64, the checks cover cancelling review, cancelling system permission, completing installation and opening the app. Other distributions, App Center download handoff and model execution remain unqualified.
 
           [Instructions and verification](https://github.com/Foxlight-Foundation/foxlight-model-preservation/blob/main/docs/linux-distribution.md#graphical-setup-recommended)
           MD
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --prerelease --title 'Sovereign graphical Linux setup 0.1.21' --notes-file notes.md
+            --verify-tag --latest=false --title 'Sovereign graphical Linux setup 1.0.0' --notes-file notes.md

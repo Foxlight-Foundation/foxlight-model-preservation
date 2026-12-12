@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Pin the guided and graphical Ubuntu installers to the attested
+  Sovereign 1.0.0-23 packages for amd64 and arm64. Both installers
+  verify the exact app package before requesting system permission.
+
 - Windows update checks keep the release link and MSI checksum and omit the
   unavailable WinGet command. Existing builds should use the signed MSI.
 
