@@ -230,8 +230,14 @@ def test_a_held_copy_is_found_and_saved_from_mirrors(
             )
             assert plan["origin"] == "mirror"
             assert plan["holders"] == [address]  # asked first for every file
-            # The torrent the mirror lists is one more source for this copy,
-            # used only once swarm downloads are turned on.
+            assert "swarm" not in plan and "file_swarms" not in plan
+            owner.control("pirate-face-swarm", {"enabled": True})
+            owner.control("sovereign-swarm", {"enabled": True})
+            plan = owner.control(
+                "plan",
+                {"kind": "receive", "origin": "mirror", "manifest": capture.identity},
+            )
+            assert plan["peer_sources"] == ["sovereign", "pirateface"]
             assert plan["swarm"] == {"infohash": "c" * 40}
             # Sovereign's own per-file swarm for one of its files.
             assert plan["file_swarms"] == {first_file: "d" * 40}

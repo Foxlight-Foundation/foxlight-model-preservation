@@ -800,6 +800,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-hub-review",
                         "api/desktop-pirate-face-consent",
                         "api/desktop-pirate-face-swarm",
+                        "api/desktop-sovereign-swarm",
                         "api/desktop-pirate-face-search",
                         "api/desktop-pirate-face-review",
                         "api/desktop-pirate-face-rescue",

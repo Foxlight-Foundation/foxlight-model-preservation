@@ -9,6 +9,7 @@ from test_local_owner import finish, submit
 from test_swarm_native import SETTINGS, repository
 
 from foxlight_model_preservation.local_host import owner as owner_module
+from foxlight_model_preservation.local_host import swarm_routes
 from foxlight_model_preservation.local_host.owner import LocalOwner
 from foxlight_model_preservation.models import PreservationError
 from foxlight_model_preservation.pirateface_find import SwarmEntry
@@ -58,7 +59,7 @@ def rescued(tmp_path, monkeypatch):
     while not seed.status().is_seeding and time.monotonic() < deadline:
         time.sleep(0.05)
     monkeypatch.setattr(
-        owner_module,
+        swarm_routes,
         "SwarmReceiver",
         functools.partial(
             SwarmReceiver,
@@ -120,6 +121,7 @@ def test_rescued_model_is_saved_from_the_swarm_only_after_both_choices(
         assert copy["copy_id"] == job["copy_id"]
         sources = (owner.home / "job-sources" / (job["job_id"] + ".json")).read_text()
         assert "swarm" in sources
+        assert owner._job_sources(job["job_id"])["pirateface_files"] == 2
         owner.control("pirate-face-rescue", {"repository": "gone/model"})
         assert ("rescue", "gone/model") in calls
     finally:
