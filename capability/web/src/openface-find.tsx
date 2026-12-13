@@ -1,0 +1,77 @@
+import {useEffect,useRef,useState} from 'react';
+import {api,bytes} from './client';
+import {Callout,Details,Mono,Pill} from './ui';
+
+export interface OpenFaceResult {selection_id:string;repository:string;revision:string;subset:string;part_index:number;part_total:number;size_bytes:number;reported_full_copies:number|null;reported_partial_copies:number|null;observed_at:string}
+interface Witness {fingerprint:string;label:string;label_bound:boolean;signed_at:string|null;enrolled:boolean}
+interface Review extends OpenFaceResult {include_prefixes:string[];file_count:number;files:{path:string;size_bytes:number;sha256:string}[];files_next_offset:number|null;entry_sha256:string;metainfo_sha256:string;infohash_v1:string;infohash_v2:string;cached:boolean;witness_verification:{status:string;valid_key_count:number;enrolled_key_count:number;witnesses:Witness[]}}
+
+/** Translate bounded discovery failures without exposing raw supplier errors. */
+export function openFaceError(code:string):string{
+  const messages:Record<string,string>={
+    openface_source_invalid:'Review the HTTPS catalog address in Settings and save it again.',
+    openface_search_not_enabled:'Turn on OpenFace search first, or search saved metadata only.',
+    openface_busy_try_again:'An earlier metadata request is stopping. Try again in a moment.',
+    openface_cancelled:'The metadata request stopped.',
+    openface_deadline_exceeded:'The metadata request took too long and was stopped.',
+    openface_metadata_budget_exceeded:'This request exceeded its metadata allowance and was stopped.',
+    openface_not_cached:'Those exact records are no longer in the metadata cache. Search online and review them again.',
+    openface_cache_invalid:'Saved OpenFace metadata could not be checked. Clear it in Settings and review fresh records.',
+    openface_cache_storage_unavailable:'There is not enough available space to retain this metadata.',
+    openface_not_listed:'This catalog no longer lists that selection.',
+    openface_rate_limited:'The catalog is limiting requests. Try again later.',
+    openface_unavailable:'The catalog could not be reached.',
+    openface_metadata_too_large:'The catalog sent metadata beyond the supported size limit.',
+    openface_selection_differs:'The catalog now lists a different version or archive. Search again and review the new selection.',
+    openface_witness_invalid:'A witness signature did not match. This metadata was refused.',
+    openface_witness_threshold_not_met:'The selected metadata-witness policy was not satisfied.',
+    openface_witness_profile_invalid:'This witness record uses an unsupported or invalid metadata profile.',
+  };
+  return messages[code]??'This OpenFace metadata could not be checked. No model was saved or shared.';
+}
+
+/** Review the exact observed selection; only subsequent file pages use cache. */
+export function OpenFaceReview({row,offline,onClose,explainError}:{row:OpenFaceResult;offline:boolean;onClose:()=>void;explainError:(code:string)=>string}){
+  const [review,setReview]=useState<Review|null>(null),[offset,setOffset]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState('');
+  const retained=useRef(false);
+  useEffect(()=>{
+    let live=true;const request_id=crypto.randomUUID();setLoading(true);setError('');
+    void api<Review>('desktop-openface-review',{selection_id:row.selection_id,offline:offline||retained.current,files_offset:offset,request_id})
+      .then(value=>{if(live){retained.current=true;setReview(value);}}).catch(err=>{if(live)setError(err instanceof Error?err.message:'openface_unavailable');})
+      .finally(()=>{if(live)setLoading(false);});
+    return()=>{live=false;void api('desktop-openface-cancel',{request_id}).catch(()=>{});};
+  },[row.selection_id,offline,offset]);
+  return <div className="sk-file-review" aria-label="OpenFace metadata review">
+    <h4>Exact OpenFace selection</h4>
+    {loading&&<p role="status">Checking metadata…</p>}
+    {error&&<Callout tone="bad" role="alert">{explainError(error)}</Callout>}
+    {review&&!loading&&!error&&<>
+      <p className="sk-meta">{review.subset||'Repository archive'} · {review.file_count} files · {bytes(review.size_bytes)}{review.cached?' · saved metadata':''}</p>
+      <Mono value={review.revision} label="exact revision"/>
+      <Callout>Manifest and torrent metadata agree. Model file bytes have not been checked. Saving and sharing through OpenFace are not available yet.</Callout>
+      <p><Pill tone="muted">{review.witness_verification.status==='unsigned'?'No witness signatures':`${review.witness_verification.valid_key_count} witness ${review.witness_verification.valid_key_count===1?'key':'keys'} checked`}</Pill> {review.witness_verification.enrolled_key_count===0?'No witness key has been enrolled for this review.':'The selected metadata-witness policy passed.'} Witness signatures do not establish publisher identity or permission to run a model.</p>
+      <Details summary="Archive scope"><p>{review.part_total>0?`Part ${review.part_index} of ${review.part_total}`:'Unnumbered archive'}</p><p>Declared path prefixes:</p>{review.include_prefixes?.length?<ul>{review.include_prefixes.map(prefix=><li className="sk-wrap" key={prefix}><code>{prefix}</code></li>)}</ul>:<p>No path-prefix filter declared.</p>}<p>This review covers this archive’s file table. It does not check sibling parts or establish a complete upstream repository.</p></Details>
+      <Details summary="Witness evidence">{review.witness_verification.witnesses.map((w,i)=><div key={`${w.fingerprint}-${i}`}><Mono value={w.fingerprint} label="witness key"/><p>{w.label_bound?w.label:'Legacy witness name and date are not signed.'}{w.signed_at&&` · ${w.signed_at}`}</p></div>)}</Details>
+      <Details summary={`Files · ${offset+1}–${offset+review.files.length} of ${review.file_count}`}><ul className="sk-list">{review.files.map(file=><li className="sk-list-row" key={file.path}><span className="sk-wrap">{file.path}</span><span className="sk-meta">{bytes(file.size_bytes)}</span></li>)}</ul></Details>
+      <div className="sk-actions">{offset>0&&<button className="sk-btn sk-quiet" onClick={()=>setOffset(Math.max(0,offset-100))}>Previous files</button>}{review.files_next_offset!==null&&<button className="sk-btn sk-outline" onClick={()=>setOffset(review.files_next_offset!)}>More files</button>}</div>
+      <Details summary="Original record fingerprints"><Mono value={review.entry_sha256} label="original catalog entry"/><Mono value={review.metainfo_sha256} label="original torrent document"/><Mono value={review.infohash_v1} label="torrent v1"/><Mono value={review.infohash_v2} label="torrent v2"/></Details>
+    </>}
+    <button className="sk-btn sk-quiet" onClick={onClose}>Close review</button>
+  </div>;
+}
+
+/** Separate endpoint/search choice, retained metadata and model-transfer grants. */
+export function OpenFaceSourceSetting({source,enabled,invalid,busy,onChange,explainError}:{source:string;enabled:boolean;invalid:boolean;busy:boolean;onChange:()=>Promise<void>;explainError:(code:string)=>string}){
+  const [address,setAddress]=useState(source),[working,setWorking]=useState(false),[error,setError]=useState(''),[cleared,setCleared]=useState(false);
+  useEffect(()=>{setAddress(source);},[source]);
+  async function change(body:Record<string,unknown>,clear=false){setWorking(true);setError('');setCleared(false);try{await api(clear?'desktop-openface-cache-clear':'desktop-openface-source',body);setCleared(clear);await onChange();}catch(err){setError(err instanceof Error?err.message:'openface_source_invalid');}finally{setWorking(false);}}
+  return <article className="sk-card sk-setting" aria-label="OpenFace search">
+    <div className="sk-model-head"><h3>Search OpenFace</h3><label className="sk-switch"><input type="checkbox" role="switch" aria-label="Search OpenFace" checked={enabled} disabled={busy||working||invalid} onChange={event=>void change({enabled:event.target.checked})}/><span>{enabled?'On':'Off'}</span></label></div>
+    <p>Your search words and metadata requests go to the catalog below. This does not enable model downloads, peer connections, sharing or availability reporting.</p>
+    <label className="sk-field"><span>OpenFace catalog address</span><input className="sk-input" type="url" maxLength={2048} value={address} onChange={event=>setAddress(event.target.value)} disabled={busy||working}/></label>
+    <div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy||working} onClick={()=>void change({source:address,enabled:invalid?false:enabled})}>Save catalog address</button><button className="sk-btn sk-quiet" disabled={busy||working} onClick={()=>void change({},true)}>Clear saved OpenFace metadata</button></div>
+    <p className="sk-hint">Saved metadata supports offline searching and review. Turning search off stops current requests and keeps these records until you clear them. Saved models are unaffected.</p>
+    {cleared&&<p className="sk-hint" role="status">Saved OpenFace metadata cleared.</p>}
+    {(invalid||error)&&<Callout tone="bad" role="alert">{explainError(error||'openface_source_invalid')}</Callout>}
+  </article>;
+}

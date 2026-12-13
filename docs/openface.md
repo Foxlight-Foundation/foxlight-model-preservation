@@ -1,4 +1,91 @@
-# Inspect OpenFace model metadata offline
+# OpenFace discovery and metadata inspection
+
+This document describes the **unreleased source preview**. OpenFace discovery
+requires a matching owner that advertises `openface_discovery`; older owners
+keep their existing Find controls. No app or Store update is published by
+building this source.
+
+## Read-only Find
+
+In a matching standalone owner, **Also search → OpenFace** is off by default.
+Enabling it permits search words and metadata requests to the selected catalog.
+The source defaults to `https://openface.co`; configure a different credential-free
+HTTPS base under **Settings → Search sources and privacy → Search OpenFace**.
+Saving an address contacts no endpoint and enrolls no witness key. Requests use
+the existing pinned-DNS connection policy without redirects, environment proxies
+or credentials. Plain HTTP/private addresses are not enabled by these controls.
+
+Find groups repository claims in one card across Sovereign, Pirate Face,
+OpenFace and Hugging Face. Each exact version, subset and saved capture keeps
+its own review action and evidence. Names alone do not make selections or
+files interchangeable. Existing Sovereign/Pirate Face receiving permissions
+remain separate. An OpenFace review offers metadata only; it cannot save a
+model, start peers, enable sharing or report availability.
+
+Online search reads one bounded model page at a time. **More OpenFace versions**
+requests the next page explicitly. A review resolves the exact previously
+observed revision, subset/part, prefixes and v1/v2 hashes; the current repository
+endpoint cannot substitute a newer entry. The adapter fetches only constructed
+catalog and torrent-document paths on the selected source. WebSeeds, trackers,
+links and DHT hints in returned records are not contacted.
+
+**Search saved metadata only** performs no new network search or mirror refresh.
+It searches previously retained repository/subset names and permits cached
+OpenFace review even with online search disabled. Such a review rechecks both
+original documents and the current witness policy. Observed counts retain their
+date and may be stale. Full-copy reports, partial-copy reports and aggregate
+replication are distinct; aggregate replication can be composed of partial peers
+and is never displayed as a full-copy count. Missing counts remain unknown.
+
+The private cache retains at most 32 records and 32 MiB of response data, plus
+small index/scratch overhead. It stores original entry/torrent bytes, validates
+their digests on read and isolates catalogs by source. Eviction affects metadata
+only. **Clear saved OpenFace metadata** cancels outstanding requests and requires
+them to finish stopping before erasing records. It never deletes a saved model.
+An evicted selection requires an explicit fresh search/review; offline lookup
+never falls back to the current remote entry.
+
+The adapter's default operation limit is 25 seconds, with five-second socket
+timeouts and a shared 16 MiB metadata allowance. Search responses are capped at
+2 MiB, entry/torrent documents at 8 MiB each, pages at 100 entries and offsets
+at 10,000. Cancellation/deadline checks span connection attempts and body reads.
+OS DNS resolution and filesystem stalls remain uninterruptible. New query,
+opt-out and owner close cancel outstanding OpenFace requests cooperatively;
+late browser replies cannot replace a newer query. No partial response becomes
+an accepted candidate.
+
+## Witness evidence
+
+`openface_witness.verify_witnesses` implements the closed Go manifest/v1 digest
+and legacy/v2 Ed25519 witness domains at
+[OpenFace 22b196a](https://github.com/openface-ai/openface/tree/22b196a6db34180dac74947a3e9de7b61dcc2a1f/pkg/manifest).
+This digest is distinct from Sovereign signed identities. It includes Go's
+field order, omitted empty fields, HTML escaping and UTC whole-second creation
+time. OpenFace excludes attestations and editorial summary/tier changes from
+that digest. Unknown signed-profile fields refuse rather than being silently
+projected out. At most 32 attestations are processed; bad signatures, weak or
+noncanonical keys/points and a present invalid v2 signature refuse review.
+
+Legacy signatures authenticate the manifest digest, not the witness's claimed
+name or date. Their display uses the key fingerprint. V2 additionally binds
+the witness name and UTC whole-second signing time. Neither form establishes
+upstream authorship, runtime safety or permission to execute repository code.
+
+The default review enrolls **no keys**, including keys embedded in the response,
+upstream defaults and environment settings. A mathematically valid signature is
+reported as unenrolled. Programmatic callers can supply a separate
+`WitnessPolicy(keys=(...), threshold=..., revoked=(...))` for metadata witnesses.
+Only distinct enrolled, non-revoked keys count; failure to meet a requested
+threshold refuses review. It confers no model-publisher or execution authority.
+This role never changes an existing Sovereign trust profile.
+
+`openface_find.search` and `lookup` expose the same read-only contracts for
+adapters, with `OpenFaceSelection`, `OpenFaceCache`, `TransferPolicy` and
+`OperationControl`. `OpenFaceCandidate` retains exact original documents;
+its review pages file metadata explicitly instead of truncating the inventory.
+Dataset discovery and unnamed prefix-only scopes remain unsupported.
+
+## Offline inspector
 
 The source preview accepts a local OpenFace API **repository entry** (JSON
 with a `manifest` field) and the matching hybrid `.torrent` file. Select the
@@ -69,5 +156,5 @@ exist, that the original repository is complete, or that the model will run.
 Witness authentication and all transfer/sharing permissions remain separate.
 
 To reproduce the local checks with synthetic metadata, run
-`uv run pytest tests/test_openface.py`. Add `--extra bittorrent` to
+`uv run pytest tests/test_openface*.py`. Add `--extra bittorrent` to
 `uv run` to include the optional native comparison.

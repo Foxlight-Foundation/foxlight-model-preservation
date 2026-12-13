@@ -98,6 +98,12 @@ registry listings uses the accepted signed catalog on this device and continues
 to work offline. Updating listings is an explicit action, separate from model
 downloads. The first-launch screen contacts nothing.
 
+The unreleased source preview adds [OpenFace metadata discovery](openface.md)
+behind an independent opt-in and host support detection. Network entries group
+by repository, with separate version/source reviews. **Search saved metadata
+only** uses retained Sovereign/OpenFace observations and starts no network search.
+OpenFace model downloads and sharing remain unavailable in this preview.
+
 Search in Find is not entirely local, though. Unless turned off, the same search
 words go to Hugging Face (see [Hugging Face as a source](#hugging-face-as-a-source)),
 and the first time Find shows its model list in a session it reads community
@@ -105,7 +111,7 @@ mirrors' signed lists (see [Community mirror holdings](#community-mirror-holding
 **Also search: Hugging Face / Pirate Face** switches sit beside the search box;
 the same choices are under **Settings → Search sources and privacy**.
 
-Find shows only listings with a complete supported signed file selection,
+The registry section shows only listings with a complete supported signed file selection,
 including required companions. **Also show listings Sovereign can't save yet**
 keeps incomplete or unsupported selections inspectable with their explanation.
 This is a preservation-format check, not a host reachability test or a claim

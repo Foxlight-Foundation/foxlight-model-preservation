@@ -17,6 +17,100 @@ POSIX_PICKER = pytest.mark.skipif(
 )
 
 
+async def test_openface_controls_preserve_ticket_consent_and_large_review_boundary(
+    tmp_path, monkeypatch
+):
+    from foxlight_model_preservation import openface_find
+
+    searches = []
+    monkeypatch.setattr(
+        openface_find,
+        "search",
+        lambda *args, **kwargs: (
+            searches.append((args, kwargs))
+            or {"results": [], "total": 0, "next_offset": None}
+        ),
+    )
+    monkeypatch.setattr(openface_find, "cached_selection", lambda *_a, **_kw: "pinned")
+
+    class Candidate:
+        def view(self, **_kwargs):
+            return {
+                "file_count": 100,
+                "files": [
+                    {
+                        "path": ("p" * 180 + "/") * 5 + f"file-{i}.bin",
+                        "sha256": "a" * 64,
+                        "size_bytes": 1,
+                    }
+                    for i in range(100)
+                ],
+            }
+
+    monkeypatch.setattr(openface_find, "lookup", lambda *_a, **_kw: Candidate())
+    client = DesktopClient(tmp_path / "owner")
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            page = (await browser.get(server.url + "api/library?offset=0")).json()
+            assert (
+                page["openface_discovery"] is True and page["openface_search"] is False
+            )
+            source = server.url + "api/desktop-openface-source"
+            assert (
+                await browser.post(source, json={"enabled": True})
+            ).status_code == 400
+            headers = {"X-Preservation-Action": "operator"}
+            forbidden = await browser.post(
+                source,
+                json={"enabled": True},
+                headers={**headers, "Origin": "https://attacker.invalid"},
+            )
+            assert forbidden.status_code == 403
+            search = server.url + "api/desktop-openface-search"
+            refused = await browser.post(
+                search, json={"query": "demo", "request_id": "before"}, headers=headers
+            )
+            assert (
+                refused.status_code >= 400
+                and refused.json()["error"] == "openface_search_not_enabled"
+            )
+            assert not searches
+            assert (
+                await browser.post(source, json={"enabled": True}, headers=headers)
+            ).status_code == 200
+            assert (
+                await browser.post(
+                    search,
+                    json={"query": "demo", "request_id": "after"},
+                    headers=headers,
+                )
+            ).status_code == 200
+            assert len(searches) == 1
+            reviewed = await browser.post(
+                server.url + "api/desktop-openface-review",
+                json={"selection_id": "b" * 64, "request_id": "review"},
+                headers=headers,
+            )
+            assert reviewed.status_code == 200 and len(reviewed.content) > 64 * 1024
+            assert len(reviewed.json()["files"]) == 100
+            assert (
+                await browser.post(
+                    server.url + "api/desktop-openface-cache-clear",
+                    json={},
+                    headers=headers,
+                )
+            ).status_code == 200
+            assert (
+                client.owner.read()["jobs"] == []
+                and client.owner.read()["copies"] == []
+            )
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()
+
+
 @pytest.mark.parametrize(
     "error,expected",
     [

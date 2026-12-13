@@ -106,6 +106,7 @@ from .catalog import RegistryCatalog, with_licence
 from .community import CommunityMirror
 from .impact import build_impact_summary, scarcity_info
 from .library import Library, move_tree
+from .openface import OpenFaceDiscovery
 from .presentation import (
     PURPOSE_WORDS,
     captured_card_metadata,
@@ -312,6 +313,8 @@ class LocalOwner:
             self.catalog = catalog or RegistryCatalog(home / "registry")
             self.library = Library(self.home)
             self.sources = SourceLibrary(self.home)
+            self.openface = OpenFaceDiscovery(self.home)
+            self._stack.callback(self.openface.close)
             self.backups = Backups(self.home)
             self.sharing = Sharing(self.home, self.library)
             self.community = CommunityMirror(self.home, self.sharing)
@@ -738,6 +741,7 @@ class LocalOwner:
                 self._idle.wait_for(lambda: self._closed)
                 return
             self._closing = True
+            self.openface.close()
             self._idle.notify_all()
             for control in self._controls.values():
                 control.cancel()
@@ -869,6 +873,7 @@ class LocalOwner:
                 "host_kind": "sovereign",
                 "software": installed_software(),
                 "hub_search": self.hub_search_enabled(),
+                **self.openface.read(),
                 "library": library,
                 "pirate_face_search": self.pirate_face_enabled(),
                 "pirate_face_swarm": self.pirate_face_enabled("swarm"),
@@ -1912,6 +1917,11 @@ class LocalOwner:
                     identity_json({"enabled": body["enabled"]}),
                 )
             return {action.replace("-", "_"): body["enabled"]}
+        if action.startswith("openface-"):
+            self._open_check()
+            result = self.openface.control(action, body)
+            if result is not None:
+                return result
         hub_result = self._hub_control(action, body)
         if hub_result is not None:
             return hub_result

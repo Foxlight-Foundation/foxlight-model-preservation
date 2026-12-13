@@ -66,6 +66,7 @@ LARGE_CONTROL_ACTIONS: Final[frozenset[str]] = frozenset(
         "desktop-adopt-review",
         "desktop-hub-review",
         "desktop-pirate-face-review",
+        "desktop-openface-review",
         "desktop-community-read",
         "desktop-held-search",
         "desktop-hf-mirror-review",
@@ -118,6 +119,8 @@ CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     "desktop-hub-review": 30,
     # Pirate Face search and review make bounded requests to pirateface.co;
     # a review also fetches the model's torrent file.
+    "desktop-openface-search": 35,
+    "desktop-openface-review": 35,
     "desktop-pirate-face-search": 30,
     "desktop-pirate-face-review": 60,
     "desktop-pirate-face-rescue": 30,
@@ -801,6 +804,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-pirate-face-consent",
                         "api/desktop-pirate-face-swarm",
                         "api/desktop-sovereign-swarm",
+                        "api/desktop-openface-source",
+                        "api/desktop-openface-search",
+                        "api/desktop-openface-review",
+                        "api/desktop-openface-cancel",
+                        "api/desktop-openface-cache-clear",
                         "api/desktop-pirate-face-search",
                         "api/desktop-pirate-face-review",
                         "api/desktop-pirate-face-rescue",

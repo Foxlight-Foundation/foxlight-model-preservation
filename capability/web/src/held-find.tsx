@@ -20,6 +20,19 @@ let generation=0;
 const rediscovered=new Set<()=>void>();
 export function rediscoverHeld(){discovered=false;discovering=null;generation++;for(const listener of rediscovered)listener();}
 
+/** Share one explicitly bounded mirror discovery across Find presentations. */
+export function prepareHeldFind():Promise<void>{
+  if(discovered)return Promise.resolve();
+  const current=generation;
+  discovering??=api('desktop-held-refresh',{}).then(()=>undefined,()=>undefined).finally(()=>{if(current===generation)discovered=true;});
+  return discovering;
+}
+
+/** Observe a changed peer-discovery grant without refreshing other providers. */
+export function subscribeHeldFind(listener:()=>void):()=>void{
+  rediscovered.add(listener);return()=>{rediscovered.delete(listener);};
+}
+
 /** Copies community mirrors keep, found from their signed holdings and searched on this device. */
 export function HeldFind({query,swarm=false,separate=false,busy,explainError,onSwarm,onPlan,onFound}:{query:string;swarm?:boolean;separate?:boolean;busy:boolean;explainError:(code:string)=>string;onSwarm?:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onFound?:(rows:HeldModel[])=>void}) {
   const [results,setResults]=useState<HeldModel[]|null>(null),[error,setError]=useState(''),[refreshing,setRefreshing]=useState(!discovered);

@@ -1,0 +1,124 @@
+import {test,expect,type Page} from '@playwright/test';
+import {join} from 'node:path';
+
+const repo='example/demo',revision='a'.repeat(40),first='1'.repeat(64),second='2'.repeat(64);
+const observed='2026-12-12T23:00:00Z';
+const row=(selection_id=first,rev=revision)=>({selection_id,repository:repo,revision:rev,subset:selection_id===first?'':'weights-p001-of-002',part_index:selection_id===first?0:1,part_total:selection_id===first?0:2,size_bytes:2048,reported_full_copies:0,reported_partial_copies:null,observed_at:observed});
+
+async function fixture(page:Page,{supported=true,enabled=false,otherSources=true}={}){
+  const state={enabled,source:'https://openface.co',searches:[] as Record<string,unknown>[],reviews:[] as Record<string,unknown>[],cancelled:[] as string[],plans:0,starts:0,refreshes:0,clears:0};
+  await page.route('**/api/**',async route=>{
+    const action=new URL(route.request().url()).pathname.split('/api/')[1],body=route.request().postData()?route.request().postDataJSON():{};
+    let json:unknown={};
+    switch(action){
+      case 'library':json={host_kind:'sovereign',copies:[],jobs:[],next_offset:null,hub_search:otherSources,pirate_face_search:otherSources,pirate_face_swarm:false,sovereign_swarm:false,...(supported?{openface_discovery:true,openface_search:state.enabled,openface_source:state.source}:{})};break;
+      case 'desktop-search':json={catalog_id:'c'.repeat(64),results:[],total:0,next_offset:null};break;
+      case 'desktop-source-read':json={sources:[]};break;
+      case 'desktop-source-search':case 'desktop-copy-search':json={results:[],total:0,stored_total:0,next_offset:null};break;
+      case 'desktop-held-refresh':state.refreshes++;json={mirrors:1};break;
+      case 'desktop-held-search':json={results:otherSources?[{manifest:'d'.repeat(64),name:'A preserved variant',origin_repository:repo,origin_revision:'b'.repeat(40),format:'gguf',size_bytes:1024,mirror_count:1,computers:0}]:[]};break;
+      case 'desktop-hub-search':json={results:[{repository:repo,name:'demo',owner:'example',downloads:10,likes:0,task:null,library:null,gated:false}]};break;
+      case 'desktop-pirate-face-search':json={results:[{repository:repo,name:'demo',owner:'example',revision:'c'.repeat(40),infohash:'c'.repeat(40),size_bytes:1024,seeds:2}]};break;
+      case 'desktop-openface-source':if('enabled' in body)state.enabled=body.enabled;if('source' in body)state.source=body.source;json={openface_search:state.enabled,openface_source:state.source};break;
+      case 'desktop-openface-search':state.searches.push(body);json={results:[row(),row(second,'e'.repeat(40))],next_offset:null,total:2};break;
+      case 'desktop-openface-review':state.reviews.push(body);json={...row(body.selection_id as string,body.selection_id===first?revision:'e'.repeat(40)),include_prefixes:body.selection_id===first?[]:['weights/'],file_count:2,files:[{path:'config.json',size_bytes:20,sha256:'f'.repeat(64)},{path:'model.safetensors',size_bytes:2028,sha256:'e'.repeat(64)}],files_next_offset:null,entry_sha256:'5'.repeat(64),metainfo_sha256:'6'.repeat(64),infohash_v1:'7'.repeat(40),infohash_v2:'8'.repeat(64),cached:body.offline,witness_verification:{status:'unenrolled',valid_key_count:1,enrolled_key_count:0,witnesses:[{fingerprint:'ed25519:'+'9'.repeat(64),label:'signed witness label',label_bound:true,signed_at:observed,enrolled:false}]}};break;
+      case 'desktop-openface-cancel':state.cancelled.push(body.request_id);json={cancel_requested:true};break;
+      case 'desktop-openface-cache-clear':state.clears++;json={cleared:true};break;
+      case 'desktop-plan':state.plans++;break;
+      case 'desktop-start':state.starts++;break;
+    }
+    await route.fulfill({json});
+  });
+  return state;
+}
+
+test('one repository card keeps three networks and exact OpenFace variants distinct',async({page},info)=>{
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>{if(['error','warning'].includes(message.type()))errors.push(message.text());});
+  const state=await fixture(page);
+  await page.goto('/');
+  await expect(page).toHaveTitle(/Sovereign/);
+  await expect(page.locator('vite-error-overlay')).toHaveCount(0);
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  await expect(page.getByRole('article',{name:repo,exact:true})).toHaveCount(1);
+  expect(state.searches).toHaveLength(0);
+  await page.getByRole('switch',{name:'OpenFace',exact:true}).click();
+  await expect(page.getByRole('switch',{name:'OpenFace',exact:true})).toBeChecked();
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await expect(card.getByRole('button',{name:'Review OpenFace metadata'})).toHaveCount(2);
+  await expect(card.getByText('Sovereign',{exact:true})).toBeVisible();
+  await expect(card.getByText('Pirate Face',{exact:true})).toBeVisible();
+  await expect(card.getByText('Hugging Face',{exact:true})).toBeVisible();
+  await expect(card).toContainText('0 full copies; unknown partial copies');
+  if(process.env.SOVEREIGN_QA_SCREENSHOT_DIR){await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:join(process.env.SOVEREIGN_QA_SCREENSHOT_DIR,`network-${info.project.name}.png`)});}
+  await card.getByRole('button',{name:'Review OpenFace metadata'}).nth(1).click();
+  await expect(page.getByRole('heading',{name:'Exact OpenFace selection'})).toBeVisible();
+  await expect(page.getByText('No witness key has been enrolled for this review.',{exact:false})).toBeVisible();
+  await expect(page.getByText('Saving and sharing through OpenFace are not available yet.',{exact:false})).toBeVisible();
+  await page.getByText('Archive scope',{exact:true}).click();
+  await expect(page.getByText('Part 1 of 2',{exact:true})).toBeVisible();
+  await expect(page.getByText('weights/',{exact:true})).toBeVisible();
+  expect(state.reviews[0]).toMatchObject({selection_id:second,offline:false});
+  expect(state.plans).toBe(0);expect(state.starts).toBe(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
+  expect(errors).toEqual([]);
+  if(process.env.SOVEREIGN_QA_SCREENSHOT_DIR){await page.locator('[aria-label="OpenFace metadata review"]').evaluate(element=>window.scrollTo(0,element.getBoundingClientRect().top+window.scrollY-100));await page.screenshot({path:join(process.env.SOVEREIGN_QA_SCREENSHOT_DIR,`openface-${info.project.name}.png`)});}
+});
+
+test('saved metadata search and review work with online source disabled',async({page})=>{
+  const state=await fixture(page,{otherSources:false});
+  await page.goto('/');
+  await page.getByRole('checkbox',{name:'Search saved metadata only'}).check();
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  await expect(page.getByRole('button',{name:'Review OpenFace metadata'})).toHaveCount(2);
+  await page.getByRole('button',{name:'Review OpenFace metadata'}).first().click();
+  await expect.poll(()=>state.reviews.length).toBe(1);
+  expect(state.searches.every(body=>body.offline===true)).toBe(true);
+  expect(state.reviews[0].offline).toBe(true);
+  expect(state.enabled).toBe(false);expect(state.plans).toBe(0);expect(state.starts).toBe(0);
+});
+
+test('older hosts expose no unsupported OpenFace control',async({page})=>{
+  const state=await fixture(page,{supported:false});
+  await page.goto('/');
+  await expect(page.getByRole('switch',{name:'OpenFace',exact:true})).toHaveCount(0);
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  await expect(page.getByRole('article',{name:repo,exact:true})).toBeVisible();
+  expect(state.searches).toHaveLength(0);
+  await page.getByRole('navigation',{name:'Sovereign areas'}).getByRole('button',{name:'Settings',exact:true}).click();
+  await expect(page.getByRole('article',{name:'OpenFace search'})).toHaveCount(0);
+});
+
+test('changing the query cancels the old request and ignores its late result',async({page})=>{
+  const state=await fixture(page,{enabled:true,otherSources:false});
+  let release:()=>void=()=>{};const late=new Promise<void>(resolve=>{release=resolve;});
+  let oldId='';
+  await page.route('**/api/desktop-openface-search',async route=>{
+    const body=route.request().postDataJSON();state.searches.push(body);
+    if(body.query==='old'){oldId=body.request_id;await late;}
+    await route.fulfill({json:{results:[{...row(),repository:`example/${body.query}`}],next_offset:null,total:1}});
+  });
+  await page.goto('/');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('old');
+  await expect.poll(()=>oldId).not.toBe('');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('new');
+  await expect(page.getByRole('article',{name:'example/new',exact:true})).toBeVisible();
+  await expect.poll(()=>state.cancelled.includes(oldId)).toBe(true);
+  release();
+  await expect(page.getByRole('article',{name:'example/old',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('article',{name:'example/new',exact:true})).toBeVisible();
+});
+
+test('source settings and clearing metadata do not start a search or save',async({page})=>{
+  const state=await fixture(page,{otherSources:false});
+  await page.goto('/');
+  await page.getByRole('navigation',{name:'Sovereign areas'}).getByRole('button',{name:'Settings',exact:true}).click();
+  const setting=page.getByRole('article',{name:'OpenFace search'});
+  await setting.getByRole('switch',{name:'Search OpenFace'}).click();
+  await expect(setting.getByRole('switch',{name:'Search OpenFace'})).toBeChecked();
+  await setting.getByRole('textbox',{name:'OpenFace catalog address'}).fill('https://catalog.example/metadata');
+  await setting.getByRole('button',{name:'Save catalog address'}).click();
+  await expect.poll(()=>state.source).toBe('https://catalog.example/metadata');
+  await setting.getByRole('button',{name:'Clear saved OpenFace metadata'}).click();
+  await expect(setting.getByRole('status')).toHaveText('Saved OpenFace metadata cleared.');
+  expect(state.clears).toBe(1);expect(state.searches).toHaveLength(0);expect(state.plans).toBe(0);expect(state.starts).toBe(0);
+});
