@@ -56,4 +56,5 @@ jobs:
             ${{ runner.temp }}/openface-build/BUILD.json
             ${{ runner.temp }}/openface-build/OPENFACE-LICENSE.txt
             ${{ runner.temp }}/of-tests/**/driver.log
+            ${{ runner.temp }}/openface-installed/tests/**/driver.log
           retention-days: 7

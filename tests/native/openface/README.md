@@ -70,6 +70,10 @@ hash-failed blocks, protocol overhead and native payload totals are distinct.
 Upload accounting uses the persistent native owner's actual payload totals.
 The owner applies its global rate class to LAN peers too, pauses before
 spending the final 64 KiB of reserved credit, and retains counters after close.
+Budget drainage gets up to 40 seconds while the Go request stays active for
+60 seconds. Every observation checks the payload and ledger caps. Native rate
+quanta can make the last usable credit slow to drain; the five-second owner
+shutdown bound is measured separately after the stop request.
 This cooperative watchdog is not a hard wire-level ceiling under arbitrary
 process stalls. Simultaneous Sovereign traffic in this harness uses supplied
 metainfo; magnet-first metadata/reconnect latency is outside this profile.

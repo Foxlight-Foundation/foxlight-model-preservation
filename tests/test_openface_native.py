@@ -496,13 +496,29 @@ def test_persistent_owner_stops_under_load_and_charges_its_real_go_peer(
             receiving.add(packed)
             receiving.call("connect", peer=f"127.0.0.1:{port}")
             target = tmp_path / "out"
-            receiving.fetch(packed, LARGE, target)
+            receiving.fetch(packed, LARGE, target, seconds=60)
             wait_for(lambda: receiving.call("stats")["read"] > 0)
             sovereign_bytes = 0
             if limit is not None:
-                wait_for(lambda: manager.paused, seconds=10)
-                assert manager.sharer.uploaded() <= limit
-                assert ledger.read().egress_day_used <= limit
+
+                def drained():
+                    # Rate updates leave a conservative tail. Native bandwidth
+                    # is granted in quanta; draining the last usable credit is
+                    # separate from the five-second shutdown bound below.
+                    uploaded = manager.sharer.uploaded()
+                    charged = ledger.read().egress_day_used
+                    assert uploaded <= limit, (uploaded, charged, limit)
+                    assert charged <= limit, (uploaded, charged, limit)
+                    return manager.paused
+
+                try:
+                    wait_for(drained, seconds=40)
+                except AssertionError as error:
+                    raise AssertionError(
+                        f"budget did not settle: uploaded={manager.sharer.uploaded()}, "
+                        f"reserved={manager._charged}, "
+                        f"peer={receiving.call('stats')}, paused={manager.paused}"
+                    ) from error
                 assert not target.exists()
             else:
                 # The same owner also serves a Sovereign file torrent, with
@@ -551,6 +567,8 @@ def test_persistent_owner_stops_under_load_and_charges_its_real_go_peer(
             time.sleep(0.5)
             assert receiving.call("stats")["read"] == received
             assert ledger.read().egress_day_used >= received + sovereign_bytes
+            if limit is not None:
+                assert ledger.read().egress_day_used <= limit
     finally:
         manager.close()
     assert stored_snapshot(store) == before
