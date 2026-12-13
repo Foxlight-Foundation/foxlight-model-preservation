@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {api,bytes,errorText,type Copy} from './client';
 import {Announce,LicenceFamilies,LicenceList,SUGGESTED_LIMITS,ShareChoice,UploadLimits,describeLicences,licenceMatches,limitsValid,listed,type LicenceDefinition} from './community-parts';
+import {OpenFaceSharing,type OpenFaceState} from './openface-sharing';
 import {PeerAccess,type PeerGrant} from './peer';
 import {Callout,Consent,Details,Icon,Pill,Progress,Row,Sheet,Step,type Tone} from './ui';
 
@@ -17,7 +18,7 @@ interface MirrorPage {
  configured:boolean;available:boolean;policy_id:string|null;configuration:MirrorConfiguration|null;paused:boolean;
  restart_expires:number|null;restart_allowed:boolean;controller_job_id:string|null;
  activity:{running:boolean;http_port:number|null;native_workers:number}|null;models:HeldModel[];model_count:number;
- intake?:Intake|null;
+ intake?:Intake|null;openface_sharing?:string;
 }
 type Step_='stopping'|'configuring'|'keeping'|'permitting'|'starting';
 interface Progress_ {state:'idle'|'working'|'done'|'failed'|'stopped';step:Step_|null;kept:number;total:number;skipped:{copy_id:string;reason:string}[];error_code:string|null;expires:number|null}
@@ -70,14 +71,41 @@ function useLicenceReview(licenses:string[]|null,identities:Identity[],held:stri
  return [review,key];
 }
 
+interface ManagedOffers extends OpenFaceState {can_add:boolean}
+
+/** A slow status read must never restore an offer after a confirmed Stop. */
+function ManagedOpenFace({adding,onDialogChange}:{adding:boolean;onDialogChange:(open:boolean)=>void}){
+ const [offers,setOffers]=useState<ManagedOffers|null>(null),[failed,setFailed]=useState(false);
+ const epoch=useRef(0),reading=useRef(false);
+ const refresh=useCallback(async()=>{
+  const mine=++epoch.current;
+  reading.current=true;
+  try{
+   const current=await api<ManagedOffers>('mirror-openface',{action:'read'});
+   if(mine===epoch.current){setOffers(current);setFailed(false);}
+  }catch{if(mine===epoch.current)setFailed(true);}
+  finally{if(mine===epoch.current)reading.current=false;}
+ },[]);
+ useEffect(()=>{
+  void refresh();
+  const timer=setInterval(()=>{if(!reading.current)void refresh();},4000);
+  return()=>{clearInterval(timer);epoch.current++;};
+ },[refresh]);
+ return <>
+  {failed&&<Callout tone="bad" role="alert">Couldn’t check OpenFace. {offers?.choices.length?'The last known list is shown. You can still choose Stop. ':''}<button className="sk-btn sk-outline" onClick={()=>void refresh()}>Try again</button></Callout>}
+  {offers&&<OpenFaceSharing managed state={offers} canAdd={adding&&!failed&&offers.available&&offers.can_add} refresh={refresh} onDialogChange={onDialogChange}/>}
+ </>;
+}
+
 /** Sovereign's one-switch community mirror, over this host's persistent mirror. */
 export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDialogChange}:{copies:Copy[];features:Record<string,boolean>|null;bittorrentAvailable:boolean;onDialogChange?:(open:boolean)=>void}) {
  const [page,setPage]=useState<MirrorPage|null>(null),[state,setState]=useState<Switch|null>(null),[readError,setReadError]=useState('');
  const [setup,setSetup]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [openFaceDialog,setOpenFaceDialog]=useState(false);
  const live=useRef(true);
  const supported=features?.['Persistent mirrors']===true&&features?.['Public copy review']===true;
  useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
- useEffect(()=>{onDialogChange?.(setup);return()=>onDialogChange?.(false);},[setup,onDialogChange]);
+ useEffect(()=>{onDialogChange?.(setup||openFaceDialog);return()=>onDialogChange?.(false);},[setup,openFaceDialog,onDialogChange]);
  const working=state?.progress.state==='working';
  const refresh=useCallback(async()=>{
   try{const [snapshot,current]=await Promise.all([api<MirrorPage>('mirror-read',{offset:0}),api<Switch>('mirror-share-read',{})]);if(live.current){setPage(snapshot);setState(current);setReadError('');}}
@@ -110,6 +138,7 @@ export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDial
   <div className="sk-page-head"><div><h2>Help keep models available</h2><p>Let this host serve verified public copies to anyone who needs them. Every copy is checked byte for byte by whoever downloads it, so nobody has to trust this host.</p></div>
    {working?<Pill tone="info">Setting up…</Pill>:on?<Pill tone="live">{`Sharing ${serving} ${serving===1?'model':'models'}`}</Pill>:<Pill tone="muted">Off</Pill>}</div>
   {!setup&&alert}
+  {page?.openface_sharing==='sovereign.openface-sharing.v1'&&<ManagedOpenFace adding={on&&!working&&!busy&&!readError&&!page.paused&&configuration?.torrent===true} onDialogChange={setOpenFaceDialog}/>}
   {!page&&!readError&&<p className="sk-hint" role="status">Reading this host’s mirror…</p>}
   {working&&progress&&<>
    <Progress label="Setting up sharing"/>

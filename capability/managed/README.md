@@ -19,6 +19,39 @@ recipe; its opt-in `qualification` group adds the disposable driver's HTTP serve
 without including it in the shipped runtime closure. No private repository
 credential is required.
 
+## Optional OpenFace sharing interface
+
+The source adapter in [managed_openface.py](../src/foxlight_preservation_library/managed_openface.py)
+reuses the Sharing screen when the first managed mirror page explicitly returns
+`openface_sharing: "sovereign.openface-sharing.v1"`. Without this marker the
+controls stay hidden and no OpenFace requests are made. The adapter tests use
+a synthetic host. The published capability and existing mirror API do not
+provide this operation.
+
+The adapter uses the existing operator ticket and local Core client. Each
+`POST /preservation/mirror/openface` carries `schema_version` (the marker),
+`owner_id` (derived from the Library owner), `action` and a strict `input`.
+The response echoes the first three fields and carries a bounded `result`.
+The [contract tests](../tests/test_managed_openface.py) give request and
+response examples. The host must enforce these rules independently.
+
+- `read` returns availability, permission to add and all current offers,
+  including paused and failed offers. `models` lists eligible public holdings.
+  Neither operation contacts a catalog.
+- `search` and `lookup` are explicit metadata requests. Compare the selected
+  public manifest, member and catalog with the owner's records before any
+  network access. Derive the destination from host settings and the query
+  from the eligible copy. Respect offline mode and owner policy. `cancel`
+  targets a single request.
+- `review` binds the manifest, exact selection, held files, exposure, limits,
+  expiry and current permission to a plan. `approve` rechecks these choices,
+  requires explicit public peer consent and returns the accepted plan ID and
+  binding ID. Use the existing mirror, byte checks and upload budget.
+- `files` and `stop` echo the binding ID. `stop-all` applies only to OpenFace.
+  Keep both stop operations available without a current grant or cached
+  listing. Confirm withdrawal only once the live offer and restart permission
+  are removed. Keep the copy and unrelated sharing intact.
+
 ## Contributor checks
 
 From `capability/`, run:

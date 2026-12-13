@@ -749,3 +749,38 @@ test('paused and failed choices can be stopped together and a refused stop stays
   await expect(panel.getByText(/Stopped sharing/)).toBeVisible();
   await expect(all).toHaveCount(0);
 });
+
+/** Follow the active theme and input device exactly as existing Sharing controls do. */
+async function expectSharingButton(button:Locator,reference:Locator){
+  const appearance=(target:Locator)=>target.evaluate(element=>{
+    const style=getComputedStyle(element);
+    return [style.minHeight,style.padding,style.borderRadius,style.border,style.backgroundColor,
+      style.color,style.fontFamily,style.fontSize,style.fontWeight,style.lineHeight,style.boxShadow];
+  });
+  await expect(button).toBeVisible();
+  await expect(reference).toBeVisible();
+  await expect.poll(()=>appearance(button)).toEqual(await appearance(reference));
+}
+
+test('OpenFace uses the existing Sharing buttons in Noon and Night',async({page},info)=>{
+  await page.route('**/api/desktop-impact-read',r=>r.fulfill({json:{saved_copies:0}}));
+  await page.route('**/api/desktop-community-read',r=>r.fulfill({json:sharing([choice])}));
+  await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
+  await page.goto('/');
+  await page.getByRole('button',{name:'Sharing',exact:true}).click();
+  const reference=page.getByRole('button',{name:'Change what’s shared'});
+  const panel=page.getByRole('region',{name:'OpenFace sharing'});
+  for(const theme of ['noon','night']){
+    if(theme==='night'){
+      await page.getByRole('button',{name:'Change theme'}).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+    }
+    await page.mouse.move(0,0);
+    await expectSharingButton(panel.getByRole('button',{name:'Add a model'}),reference);
+    const stop=panel.getByRole('button',{name:/Stop sharing hexgrad/});
+    await expectSharingButton(stop,reference);
+    await expect(stop).toBeInViewport();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if(process.env.OPENFACE_SHOTS)await page.screenshot({animations:'disabled',scale:'css',path:process.env.OPENFACE_SHOTS+'/'+info.project.name+'-'+theme+'.png'});
+  }
+});

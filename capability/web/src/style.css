@@ -790,7 +790,6 @@ li[data-state="waiting"] .sk-ring-fill {stroke:transparent;}
 .sk-openface .sk-list-row > .sk-wrap {flex:1 1 200px;min-width:0;}
 .sk-openface .sk-list-row > details.sk-wrap {flex-basis:100%;}
 .sk-openface .sk-list-row .sk-actions {flex-wrap:nowrap;}
-.sk-openface .sk-list-row .sk-btn {min-height:44px;}
 .sk-openface .sk-list + .sk-btn {margin-bottom:12px;}
 .sk-openface-review {display:grid;gap:12px;}
 .sk-openface-review > p {margin:0;}
