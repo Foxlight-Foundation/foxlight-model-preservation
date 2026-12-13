@@ -141,6 +141,39 @@ test('source switches control searches independently and saved-only mode keeps t
   expect(state.plans).toBe(0);
 });
 
+test('bare filenames search selected networks without a local lookup or an extra click',async({page})=>{
+  const state=await fixture(page,{enabled:true,downloads:true});
+  const requests:string[]=[];
+  page.on('request',request=>{
+    const match=new URL(request.url()).pathname.match(/\/api\/desktop-(resolve-input|(?:hub|pirate-face|openface|held)-search)$/);
+    if(match&&!request.postDataJSON().offline)requests.push(match[1]+' '+request.postDataJSON().query);
+  });
+  await page.goto('/');
+  const search=page.getByRole('searchbox',{name:'Search models'});
+  const saved=page.getByRole('checkbox',{name:'Search saved listings only'});
+  for(const name of ['model.gguf','weights.safetensors','My Model.Q4_K_M.GGUF','checkpoint.bin']){
+    await search.fill(name);
+    await expect(page.getByRole('button',{name:'Search again',exact:true})).toBeEnabled();
+    await expect(page.getByRole('button',{name:'Search online',exact:true})).toHaveCount(0);
+    await expect(page.getByRole('region',{name:'Local model path'})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Keep a copy',exact:true})).toHaveCount(1);
+    const sent=requests.splice(0).filter(entry=>entry.endsWith(' '+name)).sort();
+    expect(sent).toEqual(['held-search','hub-search','openface-search','pirate-face-search'].map(action=>action+' '+name));
+  }
+  await saved.check();
+  await page.getByRole('switch',{name:'Pirate Face',exact:true}).click();
+  await expect(page.getByRole('switch',{name:'Pirate Face',exact:true})).not.toBeChecked();
+  await search.fill('other.gguf');
+  await expect.poll(()=>state.searches.at(-1)).toMatchObject({offline:true,query:'other.gguf'});
+  expect(requests.filter(entry=>!entry.startsWith('held-search '))).toEqual([]);
+  requests.length=0;
+  await saved.uncheck();
+  await expect(page.getByRole('button',{name:'Search again',exact:true})).toBeEnabled();
+  expect(requests.sort()).toEqual(['held-search other.gguf','hub-search other.gguf','openface-search other.gguf']);
+  expect(state.plans).toBe(0);
+  expect(state.starts).toBe(0);
+});
+
 test('a local path stays private until requested for that exact text and source choice',async({page})=>{
   const state=await fixture(page,{enabled:true,downloads:true});
   const calls:string[]=[];
@@ -175,7 +208,7 @@ test('a local path stays private until requested for that exact text and source 
   await online.click();
   await expect(page.getByRole('button',{name:'Search again',exact:true})).toBeEnabled();
   expect(calls.splice(0).sort()).toEqual(['hub '+path,'openface '+path]);
-  for(const local of [String.raw`C:\private\folder`,path,'~/models','../folder',String.raw`\\computer\folder`,'weights.safetensors']){
+  for(const local of [String.raw`C:\private\folder`,path,'~/models','../folder',String.raw`\\computer\folder`,'./weights.safetensors','models/model.gguf','folder/subfolder/weights.bin','file:///private/model.gguf']){
     await search.fill(local);
     await expect(online).toBeVisible();
     await expect.poll(()=>state.searches.at(-1)).toMatchObject({offline:true,query:local});
