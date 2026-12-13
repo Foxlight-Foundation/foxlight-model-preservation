@@ -15,7 +15,7 @@ type Open={kind:'hub';repository:string}|{kind:'pirate';repository:string}|{kind
 interface OpenFacePage {results:OpenFaceResult[];next_offset:number|null}
 
 /** Group repository claims for presentation, without merging exact selections. */
-export function NetworkFind({openfacePeers,onOpenFacePeers,query,hub,pirate,openface,supportsOpenFace,source,offline,onOffline,swarm,pirateSwarm,separatePeers,busy,onSovereignPeers,onPiratePeers,onPlan,explainError}:{openfacePeers?:boolean;onOpenFacePeers:()=>Promise<boolean>;query:string;hub:boolean;pirate:boolean;openface:boolean;supportsOpenFace:boolean;source:string;offline:boolean;onOffline:(value:boolean)=>void;swarm:boolean;pirateSwarm:boolean;separatePeers:boolean;busy:boolean;onSovereignPeers:()=>Promise<boolean>;onPiratePeers:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;explainError:(code:string)=>string}){
+export function NetworkFind({openfacePeers,onOpenFacePeers,query,hub,pirate,openface,supportsOpenFace,source,offline,swarm,pirateSwarm,separatePeers,busy,onSovereignPeers,onPiratePeers,onPlan,explainError}:{openfacePeers?:boolean;onOpenFacePeers:()=>Promise<boolean>;query:string;hub:boolean;pirate:boolean;openface:boolean;supportsOpenFace:boolean;source:string;offline:boolean;swarm:boolean;pirateSwarm:boolean;separatePeers:boolean;busy:boolean;onSovereignPeers:()=>Promise<boolean>;onPiratePeers:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;explainError:(code:string)=>string}){
   const [rows,setRows]=useState<Rows>(empty),[pending,setPending]=useState<Partial<Record<Source,boolean>>>({}),[errors,setErrors]=useState<Partial<Record<Source,string>>>({});
   const [open,setOpen]=useState<Open|null>(null),[next,setNext]=useState<number|null>(null),[shown,setShown]=useState('');
   const [round,setRound]=useState(0);
@@ -24,7 +24,13 @@ export function NetworkFind({openfacePeers,onOpenFacePeers,query,hub,pirate,open
   useEffect(()=>subscribeHeldFind(()=>reloadHeld.current()),[]);
   useEffect(()=>{
     const current=++sequence.current,active=new Set<string>();requests.current=active;
-    setRows(empty());setErrors({});setPending(hub&&!offline&&words?{hub:true}:{});setNext(null);setOpen(null);setShown(key);
+    // Count the debounce interval as searching so an empty result never flashes.
+    const scheduled={
+      hub:Boolean(hub&&!offline&&words),
+      pirate:Boolean(pirate&&!offline&&words),
+      openface:supportsOpenFace&&(offline||Boolean(openface&&words)),
+    };
+    setRows(empty());setErrors({});setPending(scheduled);setNext(null);setOpen(null);setShown(key);
     function load<K extends Source>(provider:K,read:()=>Promise<Rows[K]>){
       setPending(old=>({...old,[provider]:true}));
       void read().then(found=>{if(sequence.current===current)setRows(old=>({...old,[provider]:found}));})
@@ -34,10 +40,9 @@ export function NetworkFind({openfacePeers,onOpenFacePeers,query,hub,pirate,open
     const held=()=>load('held',()=>Promise.resolve(offline?undefined:prepareHeldFind()).then(()=>api<{results:HeldModel[]}>('desktop-held-search',{query:words})).then(value=>value.results));
     reloadHeld.current=held;held();
     const timer=setTimeout(()=>{
-      if(!words&&!offline)return;
-      if(hub&&!offline&&words)load('hub',()=>api<{results:HubResult[]}>('desktop-hub-search',{query:words}).then(value=>value.results));
-      if(pirate&&!offline&&words)load('pirate',()=>api<{results:PirateResult[]}>('desktop-pirate-face-search',{query:words}).then(value=>value.results));
-      if(supportsOpenFace&&(openface||offline))load('openface',()=>{
+      if(scheduled.hub)load('hub',()=>api<{results:HubResult[]}>('desktop-hub-search',{query:words}).then(value=>value.results));
+      if(scheduled.pirate)load('pirate',()=>api<{results:PirateResult[]}>('desktop-pirate-face-search',{query:words}).then(value=>value.results));
+      if(scheduled.openface)load('openface',()=>{
         const request_id=crypto.randomUUID();active.add(request_id);
         return api<OpenFacePage>('desktop-openface-search',{query:words,offline,request_id}).then(value=>{if(sequence.current===current)setNext(value.next_offset);return value.results;}).finally(()=>active.delete(request_id));
       });
@@ -64,13 +69,17 @@ export function NetworkFind({openfacePeers,onOpenFacePeers,query,hub,pirate,open
     if(item.mirror_count===0&&(item.computers??0)>0&&!swarm&&!await onSovereignPeers())return;
     await onPlan({kind:'receive',origin:'mirror',manifest:item.manifest});
   }
+  const searching=shown!==key||Object.values(pending).some(Boolean);
   return <section className="sk-hub" aria-label="Model network results">
-    <h2 className="sk-section-title">Across model networks <Help label="About network sources">Repository names group related listings. Versions, files, signatures and permissions remain distinct. Availability counts are each source’s observations.</Help></h2>
-    <button className="sk-btn sk-quiet" disabled={busy||Object.values(pending).some(Boolean)||(!words&&!offline)} onClick={()=>setRound(value=>value+1)}>{offline?'Search saved metadata again':'Search again'}</button>
-    <label className="sk-check sk-pad"><input type="checkbox" checked={offline} onChange={event=>onOffline(event.target.checked)}/> Search saved metadata only</label>
-    <p className="sk-hint sk-pad sk-wrap">{offline?'Search stays on this device and covers previously observed Sovereign and OpenFace entries.':`Community listings are searched on this device. Online searches also send words to ${[hub&&'huggingface.co',pirate&&'pirateface.co',supportsOpenFace&&openface&&source].filter(Boolean).join(', ')||'no enabled external search source'}.`}</p>
+    <div className="sk-network-heading">
+      <h2 className="sk-section-title">Across model networks <Help label="About network sources">Sovereign searches community listings on this device. Listings with the same repository name appear together. Each version keeps its own files, signatures and permissions. Each source reports its own availability.</Help></h2>
+      <button className="sk-btn sk-quiet" disabled={busy||searching||(!words&&!offline)} onClick={()=>setRound(value=>value+1)}>{offline?'Search saved listings again':'Search again'}</button>
+    </div>
     {Object.entries(errors).map(([provider,code])=><Callout key={provider} tone="bad" role="alert">{labels[provider as Source]}: {explainError(code)}</Callout>)}
-    {Object.values(pending).some(Boolean)&&<p className="sk-hint sk-pad" role="status">Looking for model sources…</p>}
+    {searching&&<p className="sk-hint sk-pad" role="status">Looking for model sources…</p>}
+    {words&&!searching&&!groups.length&&!Object.keys(errors).length&&next===null&&<p className="sk-hint" role="status">
+      {offline?'No matches in saved network listings.':'No matches on the networks searched.'}
+    </p>}
     <div className="sk-cards">{shown===key&&groups.map(group=>typeof openfacePeers==='boolean'&&!offline?
       <KeepResult key={JSON.stringify([key,group.key])} group={group} source={source} busy={busy||Boolean(pending.hub)}
         swarm={swarm} pirateSwarm={pirateSwarm} openfacePeers={openfacePeers}

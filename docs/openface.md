@@ -29,10 +29,13 @@ endpoint cannot substitute a newer entry. The adapter fetches only constructed
 catalog and torrent-document paths on the selected source. WebSeeds, trackers,
 links and DHT hints in returned records are not contacted.
 
-**Search saved metadata only** performs no new network search or mirror refresh.
-It searches previously retained repository/subset names and permits cached
-OpenFace review even with online search disabled. Such a review rechecks both
-original documents and the current witness policy. Observed counts retain their
+**Search saved listings only** sits beside the search controls. It pauses
+online searches and mirror refreshes without changing your source switches.
+You can search previously saved repository and subset names and review
+cached OpenFace results even with online search disabled. Clearing the
+checkbox sends any words still in the box to the selected search sites.
+
+A cached review rechecks both original documents and the current witness policy. Observed counts retain their
 date and may be stale. Full-copy reports, partial-copy reports and aggregate
 replication are distinct; aggregate replication can be composed of partial peers
 and is never displayed as a full-copy count. Missing counts remain unknown.
@@ -61,7 +64,7 @@ The standalone owner advertises this path with the boolean `openface_swarm`.
 by default. Turn it on only if you are comfortable with public BitTorrent
 peers seeing your internet address. This is separate from search, other peer
 networks and sharing. Search and peer downloads must both be on to use
-OpenFace peers. **Search saved metadata only** stays read-only.
+OpenFace peers. **Search saved listings only** stays read-only.
 
 When you select an archive, Sovereign checks its documents and asks Hugging
 Face about that exact revision. If the selected files match, it tries the

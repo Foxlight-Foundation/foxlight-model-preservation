@@ -29,7 +29,7 @@ test('universal paste resolves IPFS CID, exact manifest ID, and local folder pat
   await page.route('**/api/desktop-adopt-review',r=>r.fulfill({json:{path:'/tmp/local-gguf',name:'local-gguf',detected_repository:null,detected_revision:null,format:'gguf',licence:'apache-2.0',files:[{path:'model.gguf',size_bytes:2048,weight:true}],default_files:['model.gguf'],total_bytes:2048,same_volume:true}}));
 
   await page.goto('/');
-  const search=page.getByPlaceholder('Search by name, use, or paste a Hugging Face link');
+  const search=page.getByRole('searchbox',{name:'Search models'});
 
   await search.fill(`ipfs://${cid}/model.gguf`);
   await expect(page.getByRole('region',{name:'Recognized model reference'})).toBeVisible();
@@ -83,7 +83,7 @@ test('Hub review shows local deduplication savings and reduced download size',as
   }}));
 
   await page.goto('/');
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('acme/tiny');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('acme/tiny');
   await page.getByRole('button',{name:'Choose files on Hugging Face'}).click();
   await expect(page.getByText(/Already on this device:/)).toBeVisible();
   await expect(page.getByRole('button',{name:/to download/})).toBeVisible();
@@ -208,7 +208,7 @@ test('named Hugging Face branch URL does not forward non-hex revision to hub rev
     }});
   });
   await page.goto('/');
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('https://huggingface.co/acme/tiny/tree/main');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('https://huggingface.co/acme/tiny/tree/main');
   await page.getByRole('button',{name:'Choose files on Hugging Face'}).click();
   await expect.poll(()=>seenBodies.length).toBe(1);
   expect(seenBodies[0]).toEqual({repository:'acme/tiny'});

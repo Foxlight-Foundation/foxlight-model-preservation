@@ -99,10 +99,22 @@ to work offline. Updating listings is an explicit action, separate from model
 downloads. The first-launch screen contacts nothing.
 
 The unreleased source preview adds [OpenFace metadata discovery](openface.md)
-behind an independent opt-in and host support detection. Network entries group
-by repository. **Keep a copy** uses the usual selection. Other versions and
-file choices are under **Versions and files**. **Search saved metadata
-only** uses retained Sovereign/OpenFace observations and starts no network search.
+on supported hosts. In **Find**, choose Hugging Face, Pirate Face and
+OpenFace independently. The line below the switches shows where your search
+words go. **Search saved listings only** pauses online searches without
+changing those choices. Clear the search box before resuming if you want
+to keep the current words private.
+
+Find keeps recognizable local paths on your device by default. You can still
+inspect a local model. Choosing **Search online** sends the path as search
+text to the sites shown beside the button. Editing the text or changing
+your source choices resets this permission. Ordinary `owner/model` names
+are online search terms when the corresponding sites are enabled.
+
+Results from the same repository appear together. **Keep a copy** opens
+a review. Choose **Versions and files** to pick a specific version or file
+selection. Search does not enable peer downloads or sharing.
+
 To offer a backup you already share, choose **Sharing → OpenFace → Add a
 model**. Review the matching files and choose **Share on OpenFace**.
 Each choice has a visible status and **Stop** button, even while paused.

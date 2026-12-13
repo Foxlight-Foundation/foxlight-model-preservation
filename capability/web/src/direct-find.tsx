@@ -54,6 +54,16 @@ export function parseDirectRepository(raw:string):string|null {
   return null;
 }
 
+/** Decide before scheduling online searches, even if the local resolver is slow or unavailable. */
+export function looksLikeLocalPath(raw:string):boolean {
+  const text=raw.trim();
+  if(/^(?:[\\/]|~[\\/]|\.\.?[\\/]|[A-Za-z]:[\\/]|file:)/i.test(text))return true;
+  if(/^(?:[a-z][a-z0-9+.-]*:\/\/|magnet:|pirateface:|sovereign:|pmf:)/i.test(text))return false;
+  // Keep ordinary owner/model queries searchable. Local file suffixes match input_resolver.
+  return text.includes('\\')||/^[^/]+\/[^/]+\//.test(text)||
+    /\.(torrent|gguf|safetensors|bin|onnx|pt|pth|pmf|tar|zip)$/i.test(text);
+}
+
 function looksResolvable(raw:string):boolean {
   const text=raw.trim();
   if(!text||text.length>2048)return false;

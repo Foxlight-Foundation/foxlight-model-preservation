@@ -16,7 +16,7 @@ test('copies kept by community mirrors are found after browsing, and saved by th
   await page.route('**/api/desktop-plan',r=>{plans.push(r.request().postDataJSON());return r.fulfill({json:{plan_id:'p'.repeat(64),kind:'receive',origin:'mirror',name:held.name,size_bytes:5_000_000,file_count:3,details:{license:'apache-2.0',origin_check:'unconfirmed',mirrors:['one.example','two.example']},members:['gone-org/rare-model'],required_free_bytes:1,free_bytes:10**12,terms:{accept:[],licences:[]}}});});
   await page.route('**/api/desktop-start',r=>{starts.push(r.request().postDataJSON());return r.fulfill({json:{job_id:'j'.repeat(64),kind:'receive',state:'queued',name:held.name}});});
   await page.goto('/');
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('rare');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('rare');
   const card=page.getByRole('article',{name:held.origin_repository});
   await expect(card).toBeVisible();
   await expect(card.getByText('2 mirrors, 0 peer listings',{exact:false})).toBeVisible();
@@ -64,7 +64,7 @@ test('a mirror discovery that ends while the search changes never leaves Browse 
   await page.route('**/api/desktop-held-search',r=>r.fulfill({json:{source:'mirrors',results:[held]}}));
   await page.route('**/api/desktop-hub-search',r=>r.fulfill({json:{source:'huggingface',results:[]}}));
   await page.goto('/');
-  const search=page.getByPlaceholder('Search by name, use, or paste a Hugging Face link');
+  const search=page.getByRole('searchbox',{name:'Search models'});
   await search.fill('rare');
   await expect(page.getByText('Looking for model sources…')).toBeVisible();
   await search.fill('');
@@ -72,7 +72,7 @@ test('a mirror discovery that ends while the search changes never leaves Browse 
   await search.fill('rare');
   await expect(page.getByRole('article',{name:held.origin_repository})).toBeVisible();
   await expect(page.getByText('Looking for model sources…')).toHaveCount(0);
-  await expect(page.getByText('Online searches also send words to huggingface.co',{exact:false})).toBeVisible();
+  await expect(page.getByText('Your search also goes to huggingface.co',{exact:false})).toBeVisible();
 });
 
 test('copies kept by computers sharing over BitTorrent say so, and need swarm downloads to keep',async({page})=>{
@@ -89,7 +89,7 @@ test('copies kept by computers sharing over BitTorrent say so, and need swarm do
   await page.route('**/api/desktop-pirate-face-swarm',r=>r.fulfill({json:{}}));
   await page.route('**/api/desktop-plan',r=>swarm?r.fulfill({json:{plan_id:'p'.repeat(64),kind:'receive',origin:'mirror',peer_sources:['sovereign','pirateface'],name:homeOnly.name,size_bytes:5_000_000,file_count:3,details:{license:'apache-2.0',origin_check:'unconfirmed',mirrors:[],computers:2},members:['gone-org/rare-model'],required_free_bytes:1,free_bytes:10**12,expires_at:2000000000}}):r.fulfill({status:409,json:{error:'held_copy_needs_swarm'}}));
   await page.goto('/');
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('model');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('model');
   await expect(page.getByRole('listitem',{name:'Widely kept model'}).getByText('1 mirror, 1 peer listing',{exact:false})).toBeVisible();
   const home=page.getByRole('listitem',{name:'Home-only model'});
   await expect(home.getByText('0 mirrors, 2 peer listings',{exact:false})).toBeVisible();
@@ -114,13 +114,13 @@ for(const split of [false,true])test('turning on peer downloads refreshes listin
   await page.route('**/api/desktop-held-search',r=>r.fulfill({json:{source:'mirrors',results:state.swarm?[{...held,mirrors:[],mirror_count:0,computers:1}]:[]}}));
   await page.route(split?'**/api/desktop-sovereign-swarm':'**/api/desktop-pirate-face-swarm',r=>{state.swarm=r.request().postDataJSON().enabled;return r.fulfill({json:{}});});
   await page.goto('/');
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('rare');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('rare');
   await expect.poll(()=>refreshes).toBe(1);
   await page.getByRole('button',{name:'Settings',exact:true}).first().click();
   await page.getByRole('article',{name:split?'Sovereign peer downloads':'Swarm downloads'}).getByRole('switch',{name:split?'Sovereign peer downloads':'Swarm downloads'}).click();
   await expect.poll(()=>state.swarm).toBe(true);
   await page.getByRole('button',{name:'Find',exact:true}).first().click();
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('rare');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('rare');
   await expect.poll(()=>refreshes).toBe(2);
   await expect(page.getByRole('article',{name:held.origin_repository}).getByText('0 mirrors, 1 peer listing',{exact:false})).toBeVisible();
 });
