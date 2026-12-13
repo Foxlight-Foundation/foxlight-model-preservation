@@ -74,7 +74,7 @@ class OpenFaceDiscovery:
 
     @contextmanager
     def _request(
-        self, request_id: str, kind: str, offline: bool
+        self, request_id: str, kind: str, offline: bool, expected_source: JsonValue
     ) -> Generator[tuple[_Settings, OperationControl]]:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", request_id):
             raise PreservationError("invalid_control")
@@ -82,6 +82,8 @@ class OpenFaceDiscovery:
             if self._closing:
                 raise PreservationError("sovereign_owner_closing")
             settings = self._settings()
+            if expected_source is not None and expected_source != settings.source:
+                raise PreservationError("openface_source_changed")
             if not offline and not settings.enabled:
                 raise PreservationError("openface_search_not_enabled")
             for old_kind, control in self._active.values():
@@ -156,6 +158,7 @@ class OpenFaceDiscovery:
             if action == "openface-search"
             else {"request_id", "offline", "selection_id", "files_offset"}
         )
+        allowed.add("expected_source")
         if action not in {"openface-search", "openface-review"} or set(body) - allowed:
             raise PreservationError("invalid_control")
         request_id, offline = body.get("request_id"), body.get("offline", False)
@@ -169,7 +172,9 @@ class OpenFaceDiscovery:
             or not 0 <= offset <= 10_000
         ):
             raise PreservationError("invalid_control")
-        with self._request(request_id, action, offline) as (settings, control):
+        with self._request(
+            request_id, action, offline, body.get("expected_source")
+        ) as (settings, control):
             if action == "openface-search":
                 query = body.get("query")
                 if not isinstance(query, str) or len(query) > 200:
@@ -217,6 +222,20 @@ class OpenFaceDiscovery:
                 cache=self.cache,
                 control=control,
             ).view(files_offset=offset)
+
+    @contextmanager
+    def cached(self, selection_id: str) -> Generator[provider.OpenFaceCandidate]:
+        """Pin the selected catalog through an offline sharing decision."""
+        with self._lock:
+            if self._closing:
+                raise PreservationError("sovereign_owner_closing")
+            source = self._settings().source
+            selection = provider.cached_selection(
+                self.cache, selection_id, source=source
+            )
+            yield provider.lookup(
+                selection, source=source, offline=True, cache=self.cache
+            )
 
     def close(self) -> None:
         """Refuse new calls and cooperatively cancel every outstanding request."""

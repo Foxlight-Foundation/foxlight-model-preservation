@@ -29,7 +29,7 @@ jobs:
       - name: Exchange synthetic archives without discovery or public peers
         env:
           SOVEREIGN_OPENFACE_CONFORMANCE: ${{ runner.temp }}/openface-build/openface-conformance${{ runner.os == 'Windows' && '.exe' || '' }}
-        run: uv run --extra bittorrent pytest -ra --tb=short tests/test_openface_native.py --basetemp="${{ runner.temp }}/of-tests"
+        run: uv run --extra bittorrent pytest -ra --tb=short tests/test_openface_native.py tests/test_local_openface_sharing.py --basetemp="${{ runner.temp }}/of-tests"
       - run: uv build
       - name: Qualify the built Core wheel outside the checkout
         shell: python
@@ -47,7 +47,7 @@ jobs:
           wheel, = (source / 'dist').glob('*.whl')
           subprocess.run(['uv', 'pip', 'install', '--python', str(python), str(wheel), 'pytest', 'libtorrent==2.0.14'], check=True)
           subprocess.run([str(python), '-c', 'import foxlight_model_preservation as core; from pathlib import Path; assert Path(core.__file__).is_relative_to(Path(__import__("sys").prefix))'], cwd=root, check=True)
-          subprocess.run([str(python), '-m', 'pytest', '-ra', '--tb=short', str(source / 'tests/test_openface_native.py'), '--basetemp=' + str(root / 'tests')], cwd=root, check=True)
+          subprocess.run([str(python), '-m', 'pytest', '-ra', '--tb=short', str(source / 'tests/test_openface_native.py'), str(source / 'tests/test_local_openface_sharing.py'), '--basetemp=' + str(root / 'tests')], cwd=root, check=True)
       - uses: actions/upload-artifact@v4
         if: always()
         with:

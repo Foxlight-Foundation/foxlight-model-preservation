@@ -37,7 +37,8 @@ MAX_RECORDS = 32
 MAX_BYTES = 32 * 1024**2
 
 
-def _origin(member: ManifestMember | PMFMember) -> tuple[str | None, str | None]:
+def member_origin(member: ManifestMember | PMFMember) -> tuple[str | None, str | None]:
+    """Return the recorded repository and revision without guessing either."""
     if isinstance(member, ManifestMember):
         return member.origin_repository, member.origin_revision
     return (
@@ -148,7 +149,7 @@ def _mapping(
     members = [
         member
         for member in document.members
-        if _origin(member) == (selection.repository, selection.revision)
+        if member_origin(member) == (selection.repository, selection.revision)
     ]
     if not members:
         raise PreservationError("openface_sharing_revision_differs")
@@ -216,11 +217,15 @@ def approve(
     plan: OpenFaceSharingPlan,
     *,
     acknowledge_public_peers: bool = False,
+    enable_transport: bool = False,
 ) -> OpenFaceShare:
     """Keep a reviewed mapping under the separate OpenFace transport choice.
 
-    The owner must first configure OpenFace in ``mirror transports``. Approval
-    clears restart authority; an explicit run or new restart grant is needed.
+    By default the operator configures OpenFace in ``mirror transports``.
+    A host already sharing files can explicitly enable the transport with
+    this one binding in the same transaction. Dormant grants cannot ride
+    along on that change. Approval clears restart authority. A new run
+    or restart grant is required.
     It writes only finite metadata, while the service is stopped, and starts no
     networking. Re-enabling a withdrawn mapping requires this same new review.
     """
@@ -228,7 +233,15 @@ def approve(
         raise PreservationError("openface_sharing_consent_required")
     with ledger.service_lock():
         current = ledger.read()
-        if current.native_policy is None or not current.native_policy.openface:
+        native = current.native_policy
+        if native is None or (
+            not native.openface
+            and not (
+                enable_transport
+                and native.file_torrents
+                and not any(item.enabled for item in current.openface.values())
+            )
+        ):
             raise PreservationError("openface_sharing_not_enabled")
         if not _current_review(current, plan):
             raise PreservationError("openface_sharing_plan_changed")
@@ -299,8 +312,17 @@ def approve(
                         != checked.share.objects
                     ):
                         raise PreservationError("openface_sharing_mapping_differs")
+                    policy = state.native_policy
+                    if policy is None or (
+                        not policy.openface
+                        and any(item.enabled for item in state.openface.values())
+                    ):
+                        raise PreservationError("openface_sharing_plan_changed")
                     return state.model_copy(
                         update={
+                            "native_policy": policy.model_copy(
+                                update={"openface": True}
+                            ),
                             "openface": {
                                 **state.openface,
                                 key: checked.share.model_copy(
@@ -324,24 +346,37 @@ def withdraw(ledger: MirrorLedger, key: str) -> None:
     kept as a bounded tombstone; enabling it again needs a fresh approval.
     """
 
-    def apply(state: MirrorState) -> MirrorState:
-        record = state.openface.get(key)
-        if record is None:
-            raise PreservationError("openface_sharing_unknown")
-        return state.model_copy(
-            update={
-                "openface": {
-                    **state.openface,
-                    key: record.model_copy(
-                        update={
-                            "enabled": False,
-                            "verified": False,
-                            "generation": record.generation + 1,
-                        }
-                    ),
-                }
+    ledger.update(lambda state: _withdraw(state, key))
+
+
+def _withdraw(state: MirrorState, key: str) -> MirrorState:
+    record = state.openface.get(key)
+    if record is None:
+        raise PreservationError("openface_sharing_unknown")
+    return state.model_copy(
+        update={
+            "openface": {
+                **state.openface,
+                key: record.model_copy(
+                    update={
+                        "enabled": False,
+                        "verified": False,
+                        "generation": record.generation + 1,
+                    }
+                ),
             }
-        )
+        }
+    )
+
+
+def withdraw_all(ledger: MirrorLedger) -> None:
+    """Revoke all enabled OpenFace choices together, leaving other grants intact."""
+
+    def apply(state: MirrorState) -> MirrorState:
+        for key, item in state.openface.items():
+            if item.enabled:
+                state = _withdraw(state, key)
+        return state
 
     ledger.update(apply)
 

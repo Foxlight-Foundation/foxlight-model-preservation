@@ -6,6 +6,11 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- In Sovereign, **Sharing → OpenFace** shows the models you choose to share
+  there. Check for an exact match, review the files and stop one or all
+  OpenFace shares without deleting your backups. Requires a matching standalone
+  owner. Managed Library and older owners keep their existing controls.
+
 - On hosts with separate peer permissions, Settings and Find distinguish
   Sovereign peer downloads from Pirate Face downloads. The save review names
   possible peer sources. Activity reports which networks actually supplied files

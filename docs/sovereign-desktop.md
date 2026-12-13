@@ -102,7 +102,12 @@ The unreleased source preview adds [OpenFace metadata discovery](openface.md)
 behind an independent opt-in and host support detection. Network entries group
 by repository, with separate version/source reviews. **Search saved metadata
 only** uses retained Sovereign/OpenFace observations and starts no network search.
-OpenFace model downloads and sharing remain unavailable in this preview.
+To offer a backup you already share, choose **Sharing → OpenFace → Add a
+model**. Review the matching files and choose **Share on OpenFace**.
+Each choice has a visible status and **Stop** button, even while paused.
+Stopping leaves your files and other networks alone. See
+[OpenFace sharing](openface.md#share-from-sovereign). OpenFace model
+downloads remain unavailable in this preview.
 
 Search in Find is not entirely local, though. Unless turned off, the same search
 words go to Hugging Face (see [Hugging Face as a source](#hugging-face-as-a-source)),

@@ -107,6 +107,7 @@ from .community import CommunityMirror
 from .impact import build_impact_summary, scarcity_info
 from .library import Library, move_tree
 from .openface import OpenFaceDiscovery
+from .openface_sharing import control as openface_sharing_control
 from .presentation import (
     PURPOSE_WORDS,
     captured_card_metadata,
@@ -330,6 +331,8 @@ class LocalOwner:
             self._move: dict[str, JsonValue] | None = None
             # Set while the community pool itself is being moved.
             self._community_hold = False
+            self._openface_pause: threading.Event | None = None
+            self._openface_epoch = uuid.uuid4().hex
             # Set by each worker once it has fully stopped touching the pool.
             self._community_parked = threading.Event()
             self._gossip_parked = threading.Event()
@@ -1917,6 +1920,10 @@ class LocalOwner:
                     identity_json({"enabled": body["enabled"]}),
                 )
             return {action.replace("-", "_"): body["enabled"]}
+        if action.startswith("community-openface-"):
+            return self._openface_sharing(
+                action.removeprefix("community-openface-"), body
+            )
         if action.startswith("openface-"):
             self._open_check()
             result = self.openface.control(action, body)
@@ -1954,6 +1961,8 @@ class LocalOwner:
                 return self.community.bucket_model_keys(manifest_id)
             if action == "community-configure":
                 try:
+                    if "enabled" in body:
+                        self._openface_epoch = uuid.uuid4().hex
                     policy = self.community.configure(body)
                 finally:
                     # Any policy change re-runs discovery under the new choice,
@@ -4517,6 +4526,59 @@ class LocalOwner:
         # the job's working folder are a redundant second copy.
         self._discard_work([job.job_id])
 
+    def _openface_sharing(
+        self, action: str, body: dict[str, JsonValue]
+    ) -> dict[str, JsonValue]:
+        """Serialize approvals with pool moves, policy changes and controller runs.
+
+        Only approval needs the service lock. Drain the existing owner outside
+        the UI lock so a Stop can still win. Recompute the complete decision
+        after the drain and always release the worker, even on refusal.
+        """
+
+        def apply(*, preflight: bool = False) -> dict[str, JsonValue]:
+            self._open_check()
+            if self._move_thread is not None:
+                raise PreservationError("library_moving")
+            return openface_sharing_control(
+                self.community,
+                self.openface,
+                self._journal.copies,
+                action,
+                body,
+                epoch=self._openface_epoch,
+                preflight=preflight,
+            )
+
+        with self._lock:
+            if action == "stop-all":
+                # Fence even an approval for a previously unshared copy
+                # that is waiting for the controller to drain.
+                self._openface_epoch = uuid.uuid4().hex
+            if action != "approve":
+                return apply()
+            if self._openface_pause is not None:
+                raise PreservationError("sharing_busy_try_again")
+            # Refuse stale or malformed requests before disrupting service.
+            apply(preflight=True)
+            parked = self._openface_pause = threading.Event()
+            if not self._community_thread or not self._community_thread.is_alive():
+                parked.set()
+            if self._community_control is not None:
+                self._community_control.cancel()
+            self._community_wake.set()
+        try:
+            if not parked.wait(15):
+                raise PreservationError("sharing_busy_try_again")
+            with self._lock:
+                return apply()
+        finally:
+            with self._lock:
+                self._openface_pause = None
+                self._community_wake.set()
+                if not self._closing and self.community.consented():
+                    self._community_refresh()
+
     def _community_refresh(self) -> None:
         """Re-sync and restart the community mirror, starting it if needed."""
         with self._lock:
@@ -4683,7 +4745,10 @@ class LocalOwner:
             with self._lock:
                 self._community_wake.clear()
                 stop = self._closing or not self.community.consented()
-                if stop:
+                pause = self._openface_pause
+                if pause is not None:
+                    pause.set()
+                if stop or pause is not None:
                     self._community_control = None
                 else:
                     self._community_control = control
@@ -4704,6 +4769,9 @@ class LocalOwner:
                     self.community.last_error = None
                     self._community_thread = None
                 return
+            if pause is not None:
+                self._community_wake.wait(5)
+                continue
             try:
                 before = self.community.held()
                 self.community.sync(copies, control)
