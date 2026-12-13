@@ -824,6 +824,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-pirate-face-consent",
                         "api/desktop-pirate-face-swarm",
                         "api/desktop-sovereign-swarm",
+                        "api/desktop-openface-swarm",
                         "api/desktop-openface-source",
                         "api/desktop-openface-search",
                         "api/desktop-openface-review",

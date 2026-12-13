@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
+import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,6 +13,7 @@ from pydantic import JsonValue, field_validator
 
 from .. import openface_find as provider
 from ..models import PreservationError, Record
+from ..openface import OpenFaceSelection
 from ..openface_cache import OpenFaceCache
 from ..operations import (
     BudgetExceeded,
@@ -222,6 +224,38 @@ class OpenFaceDiscovery:
                 cache=self.cache,
                 control=control,
             ).view(files_offset=offset)
+
+    def selection(self, key: str, source: str) -> OpenFaceSelection:
+        """Resolve a displayed selection only in the still-enabled catalog."""
+        with self._lock:
+            settings = self._settings()
+            if self._closing or not settings.enabled or settings.source != source:
+                raise PreservationError("openface_source_changed")
+            return provider.cached_selection(self.cache, key, source=source)
+
+    def for_download(
+        self, key: str, source: str, deadline: float
+    ) -> provider.OpenFaceCandidate:
+        """Fetch the exact selection only when local documents are missing."""
+        selected = self.selection(key, source)
+        with self._request(
+            uuid.uuid4().hex, "openface-download-" + key[:16], False, source
+        ) as (_, control):
+            control.limit_deadline(deadline)
+            try:
+                return provider.lookup(
+                    selected,
+                    source=source,
+                    offline=True,
+                    cache=self.cache,
+                    control=control.fork(),
+                )
+            except PreservationError as exc:
+                if str(exc) != "openface_not_cached":
+                    raise
+            return provider.lookup(
+                selected, source=source, cache=self.cache, control=control.fork()
+            )
 
     @contextmanager
     def cached(self, selection_id: str) -> Generator[provider.OpenFaceCandidate]:

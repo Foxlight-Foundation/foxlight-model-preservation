@@ -6,7 +6,7 @@ import {Select} from './select';
 export interface HubResult {repository:string;name:string;owner:string;downloads:number;likes:number;task:string|null;library:string|null;gated:boolean}
 interface HubFile {path:string;size_bytes:number;weight:boolean}
 export interface DedupPreview {total_files:number;total_bytes:number;reused_files:number;reused_bytes:number;download_files:number;download_bytes:number;unknown_hash_files:number;reused_paths:string[]}
-interface HubReview {repository:string;revision:string;licence:string|null;gated:boolean;task:string|null;library:string|null;variants:string[];files:HubFile[];default_files:string[];dedup?:DedupPreview}
+export interface HubReview {repository:string;revision:string;licence:string|null;gated:boolean;task:string|null;library:string|null;variants:string[];files:HubFile[];default_files:string[];dedup?:DedupPreview}
 
 const count=(value:number)=>value>=1e6?`${(value/1e6).toFixed(1)}M`:value>=1e3?`${Math.round(value/1e3)}k`:String(value);
 const fileName=(path:string)=>path.split('/').at(-1)??path;
@@ -34,12 +34,12 @@ export function HubFind({query,enabled,busy,kept={},seeds={},pirateFace=false,ex
   </section>;
 }
 
-export function HubFiles({repository,revision,busy,pirateFace=false,explainError,onClose,onPlan,onCheckPirate}:{repository:string;revision?:string|null;busy:boolean;pirateFace?:boolean;explainError:(code:string)=>string;onClose:()=>void;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onCheckPirate?:()=>void}) {
+export function HubFiles({repository,revision,initial,busy,pirateFace=false,explainError,onClose,onPlan,onCheckPirate}:{repository:string;revision?:string|null;initial?:HubReview;busy:boolean;pirateFace?:boolean;explainError:(code:string)=>string;onClose:()=>void;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onCheckPirate?:()=>void}) {
   const [review,setReview]=useState<HubReview|null>(null),[selected,setSelected]=useState<Set<string>>(new Set()),[variant,setVariant]=useState<string|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
   const reads=useRef(0),pinnedFor=useRef<{repo:string;rev:string}|null>(null);
   useEffect(()=>{if(pinnedFor.current&&pinnedFor.current.repo!==repository){pinnedFor.current=null;setReview(null);setVariant(null);setSelected(new Set());setError('');}},[repository]);
-  useEffect(()=>{const sequence=++reads.current;setLoading(true);const rev=pinnedFor.current?.repo===repository?pinnedFor.current.rev:revision;void api<HubReview>('desktop-hub-review',{repository,...(rev?{revision:rev}:{}),...(variant?{variant}:{})}).then(value=>{if(sequence!==reads.current)return;pinnedFor.current={repo:repository,rev:value.revision};setReview(value);setSelected(new Set(value.default_files));setError('');}).catch(err=>{if(sequence===reads.current)setError(err instanceof Error?err.message:'hub_unavailable');}).finally(()=>{if(sequence===reads.current)setLoading(false);});return()=>{reads.current++;};
-  },[repository,revision,variant]);
+  useEffect(()=>{const sequence=++reads.current;setLoading(true);const rev=pinnedFor.current?.repo===repository?pinnedFor.current.rev:revision;const read=initial&&!variant&&initial.repository===repository&&initial.revision===rev?Promise.resolve(initial):api<HubReview>('desktop-hub-review',{repository,...(rev?{revision:rev}:{}),...(variant?{variant}:{})});void read.then(value=>{if(sequence!==reads.current)return;pinnedFor.current={repo:repository,rev:value.revision};setReview(value);setSelected(new Set(value.default_files));setError('');}).catch(err=>{if(sequence===reads.current)setError(err instanceof Error?err.message:'hub_unavailable');}).finally(()=>{if(sequence===reads.current)setLoading(false);});return()=>{reads.current++;};
+  },[repository,revision,variant,initial]);
   if(error)return <><Callout tone="bad" role="alert">{explainError(error)}</Callout>{error==='hub_not_found'&&onCheckPirate&&<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={onCheckPirate}>Check Pirate Face for a rescued copy</button><button className="sk-btn sk-quiet" onClick={onClose}>Close</button></div>}{!(error==='hub_not_found'&&onCheckPirate)&&<div className="sk-actions"><button className="sk-btn sk-quiet" onClick={onClose}>Close</button></div>}</>;
   if(!review)return <p className="sk-hint" role="status">Reading this model’s files…</p>;
   const total=review.files.filter(file=>selected.has(file.path)).reduce((sum,file)=>sum+file.size_bytes,0);

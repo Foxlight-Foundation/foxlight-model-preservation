@@ -68,6 +68,20 @@ async def test_openface_controls_preserve_ticket_consent_and_large_review_bounda
                 headers={**headers, "Origin": "https://attacker.invalid"},
             )
             assert forbidden.status_code == 403
+            peers = server.url + "api/desktop-openface-swarm"
+            assert page["openface_swarm"] is False
+            assert (
+                await browser.post(peers, json={"enabled": True})
+            ).status_code == 400
+            assert (
+                await browser.post(peers, json={"enabled": True}, headers=headers)
+            ).json() == {"openface_swarm": True}
+            page = (await browser.get(server.url + "api/library?offset=0")).json()
+            assert page["openface_swarm"] is True
+            assert not page["openface_search"] and not page["sovereign_swarm"]
+            assert (
+                await browser.post(peers, json={"enabled": False}, headers=headers)
+            ).json() == {"openface_swarm": False}
             search = server.url + "api/desktop-openface-search"
             refused = await browser.post(
                 search, json={"query": "demo", "request_id": "before"}, headers=headers

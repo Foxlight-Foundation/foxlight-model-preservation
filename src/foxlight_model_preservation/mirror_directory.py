@@ -718,13 +718,15 @@ class MirrorDirectory:
 
     def torrents(
         self,
-        manifest: str,
+        manifest: str | None,
         *,
         policy: TransferPolicy = DEFAULT_POLICY,
         now: int | None = None,
     ) -> list[dict[str, str]]:
         """Torrents that live mirrors say carry a copy, most widely listed first.
 
+        With no manifest, return only content-addressed Sovereign objects.
+        This also works before a Hub selection has ever been packed.
         A Sovereign torrent carries one file of the copy: its entry names that
         file's SHA-256 as ``object``.
 
@@ -748,7 +750,11 @@ class MirrorDirectory:
             except (FileNotFoundError, ValueError, PreservationError):
                 continue
             for entry in listed.entries:
-                if entry.manifest == manifest:
+                if (
+                    entry.source == "sovereign"
+                    if manifest is None
+                    else entry.manifest == manifest
+                ):
                     key = (entry.infohash, entry.source, entry.object or "")
                     counts[key] = counts.get(key, 0) + 1
         # And the torrents in listings read from computers sharing them.
@@ -760,7 +766,11 @@ class MirrorDirectory:
             except (OSError, ValueError, PreservationError):
                 continue
             for entry in listed.entries:
-                if entry.manifest == manifest:
+                if (
+                    entry.source == "sovereign"
+                    if manifest is None
+                    else entry.manifest == manifest
+                ):
                     key = (entry.infohash, entry.source, entry.object or "")
                     counts[key] = counts.get(key, 0) + 1
         ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))

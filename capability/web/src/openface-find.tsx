@@ -9,6 +9,7 @@ interface Review extends OpenFaceResult {include_prefixes:string[];file_count:nu
 /** Translate bounded discovery failures without exposing raw supplier errors. */
 export function openFaceError(code:string):string{
   const messages:Record<string,string>={
+    openface_source_changed:'The OpenFace catalog changed. Search again to see its current listings.',
     openface_source_invalid:'Review the HTTPS catalog address in Settings and save it again.',
     openface_search_not_enabled:'Turn on OpenFace search first, or search saved metadata only.',
     openface_busy_try_again:'An earlier metadata request is stopping. Try again in a moment.',
@@ -31,7 +32,7 @@ export function openFaceError(code:string):string{
 }
 
 /** Review the exact observed selection; only subsequent file pages use cache. */
-export function OpenFaceReview({row,offline,onClose,explainError}:{row:OpenFaceResult;offline:boolean;onClose:()=>void;explainError:(code:string)=>string}){
+export function OpenFaceReview({row,offline,onClose,explainError,canSave=false,onSave,busy}:{onSave?:()=>void;busy?:boolean;row:OpenFaceResult;offline:boolean;canSave?:boolean;onClose:()=>void;explainError:(code:string)=>string}){
   const [review,setReview]=useState<Review|null>(null),[offset,setOffset]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState('');
   const retained=useRef(false);
   useEffect(()=>{
@@ -48,13 +49,14 @@ export function OpenFaceReview({row,offline,onClose,explainError}:{row:OpenFaceR
     {review&&!loading&&!error&&<>
       <p className="sk-meta">{review.subset||'Repository archive'} · {review.file_count} files · {bytes(review.size_bytes)}{review.cached?' · saved metadata':''}</p>
       <Mono value={review.revision} label="exact revision"/>
-      <Callout>Manifest and torrent metadata agree. Model file bytes have not been checked. You can’t save this listing from OpenFace yet.</Callout>
+      <Callout>Manifest and torrent metadata agree. Model file bytes have not been checked. {canSave?'You can keep this version from Find.':'You can’t save this listing from OpenFace yet.'}</Callout>
       <p><Pill tone="muted">{review.witness_verification.status==='unsigned'?'No witness signatures':`${review.witness_verification.valid_key_count} witness ${review.witness_verification.valid_key_count===1?'key':'keys'} checked`}</Pill> {review.witness_verification.enrolled_key_count===0?'No witness key has been enrolled for this review.':'The selected metadata-witness policy passed.'} Witness signatures do not establish publisher identity or permission to run a model.</p>
       <Details summary="Archive scope"><p>{review.part_total>0?`Part ${review.part_index} of ${review.part_total}`:'Unnumbered archive'}</p><p>Declared path prefixes:</p>{review.include_prefixes?.length?<ul>{review.include_prefixes.map(prefix=><li className="sk-wrap" key={prefix}><code>{prefix}</code></li>)}</ul>:<p>No path-prefix filter declared.</p>}<p>This review covers this archive’s file table. It does not check sibling parts or establish a complete upstream repository.</p></Details>
       <Details summary="Witness evidence">{review.witness_verification.witnesses.map((w,i)=><div key={`${w.fingerprint}-${i}`}><Mono value={w.fingerprint} label="witness key"/><p>{w.label_bound?w.label:'Legacy witness name and date are not signed.'}{w.signed_at&&` · ${w.signed_at}`}</p></div>)}</Details>
       <Details summary={`Files · ${offset+1}–${offset+review.files.length} of ${review.file_count}`}><ul className="sk-list">{review.files.map(file=><li className="sk-list-row" key={file.path}><span className="sk-wrap">{file.path}</span><span className="sk-meta">{bytes(file.size_bytes)}</span></li>)}</ul></Details>
       <div className="sk-actions">{offset>0&&<button className="sk-btn sk-quiet" onClick={()=>setOffset(Math.max(0,offset-100))}>Previous files</button>}{review.files_next_offset!==null&&<button className="sk-btn sk-outline" onClick={()=>setOffset(review.files_next_offset!)}>More files</button>}</div>
       <Details summary="Original record fingerprints"><Mono value={review.entry_sha256} label="original catalog entry"/><Mono value={review.metainfo_sha256} label="original torrent document"/><Mono value={review.infohash_v1} label="torrent v1"/><Mono value={review.infohash_v2} label="torrent v2"/></Details>
+      {onSave&&<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={onSave}>Keep a copy</button></div>}
     </>}
     <button className="sk-btn sk-quiet" onClick={onClose}>Close review</button>
   </div>;

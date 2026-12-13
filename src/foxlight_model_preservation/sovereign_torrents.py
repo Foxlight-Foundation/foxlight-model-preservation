@@ -1162,7 +1162,7 @@ class SwarmSource(Protocol):
 class SwarmRoute:
     """A reviewed transport hint. Only a matching, permitted file may open it."""
 
-    provider: Literal["sovereign", "pirateface"]
+    provider: Literal["sovereign", "pirateface", "openface"]
     allowed: Callable[[], bool]
     # Repository torrents must not be tried for a different companion member.
     # Object torrents are addressed by digest and length across all members.
@@ -1280,6 +1280,14 @@ class SwarmSources:
             return
         checkpoint()
         raise failure or SourcesExhausted("swarm_file_unknown")
+
+    def stop_transfers(self) -> None:
+        """Quiesce native writers before moving a raced file. Keep future routes."""
+        with contextlib.ExitStack() as cleanup:
+            for item in self._receivers:
+                receiver = item.receiver if isinstance(item, SwarmRoute) else item
+                if receiver is not None:
+                    cleanup.callback(receiver.close)
 
     def close(self) -> None:
         """Close every receiver even if a previous close fails."""

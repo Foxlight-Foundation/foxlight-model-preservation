@@ -1,6 +1,6 @@
 """Receive selected files from a public BitTorrent swarm, verified by SHA-256.
 
-Used for Pirate Face torrents after the person turned swarm downloads on (peers
+Used for Pirate Face and sanitized OpenFace torrents after opt-in (peers
 in a public swarm can see this computer's address). One session serves one
 save: files are requested as the save needs them, each is checked against its
 expected SHA-256 before it is accepted, and the session ends with the save.
@@ -78,11 +78,13 @@ class SwarmReceiver:
         swarm: SwarmTorrent,
         staging: Path,
         *,
+        fingerprints: dict[str, tuple[int, str]] | None = None,
         stall_seconds: float = STALL_SECONDS,
         settings: dict[str, str | int | bool] | None = None,
         peers: tuple[tuple[str, int], ...] = (),
     ) -> None:
         self.swarm = swarm
+        self._fingerprints = fingerprints
         self.staging = staging
         self.stall_seconds = stall_seconds
         self._settings = settings
@@ -96,7 +98,14 @@ class SwarmReceiver:
     def has(self, path: str, size: int, sha256: str | None = None) -> bool:
         """Whether this torrent holds the file at that path and size."""
         item = self._files.get(path)
-        return item is not None and item.size_bytes == size
+        return (
+            item is not None
+            and item.size_bytes == size
+            and (
+                self._fingerprints is None
+                or self._fingerprints.get(path) == (size, sha256)
+            )
+        )
 
     def _start(self) -> None:
         engine = torrent_engine()
@@ -154,7 +163,7 @@ class SwarmReceiver:
         save hashes every file again while moving it into the signed store.
         """
         item = self._files.get(path)
-        if item is None:
+        if item is None or not self.has(path, item.size_bytes, sha256):
             raise SourcesExhausted("swarm_file_unknown")
         index, size = item.index, item.size_bytes
         control.checkpoint()

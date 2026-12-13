@@ -488,7 +488,9 @@ def download_file(
                     parent, partial.name, os.O_WRONLY | os.O_CREAT | os.O_APPEND
                 )
             with os.fdopen(descriptor, "ab") as output:
-                while chunk := stream.read(
+                # A trickling response must reach cancellation and rate checks
+                # without waiting to fill a whole application buffer.
+                while chunk := stream.read1(
                     min(256 * 1024, file.size_bytes - count + 1)
                 ):
                     control.checkpoint()
