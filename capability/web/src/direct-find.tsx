@@ -59,9 +59,10 @@ export function looksLikeLocalPath(raw:string):boolean {
   const text=raw.trim();
   if(/^(?:[\\/]|~[\\/]|\.\.?[\\/]|[A-Za-z]:[\\/]|file:)/i.test(text))return true;
   if(/^(?:[a-z][a-z0-9+.-]*:\/\/|magnet:|pirateface:|sovereign:|pmf:)/i.test(text))return false;
-  // Keep ordinary owner/model queries searchable. Local file suffixes match input_resolver.
+  // A filename alone is a search term. A relative path such as models/model.gguf
+  // has a directory as well as the suffix. Keep plain owner/model names searchable.
   return text.includes('\\')||/^[^/]+\/[^/]+\//.test(text)||
-    /\.(torrent|gguf|safetensors|bin|onnx|pt|pth|pmf|tar|zip)$/i.test(text);
+    /\/[^/]*\.(torrent|gguf|safetensors|bin|onnx|pt|pth|pmf|tar|zip)$/i.test(text);
 }
 
 function looksResolvable(raw:string):boolean {
@@ -69,7 +70,7 @@ function looksResolvable(raw:string):boolean {
   if(!text||text.length>2048)return false;
   if(/^[0-9a-fA-F]{64}$/.test(text))return true;
   if(/^(magnet:\?|ipfs:\/\/|\/ipfs\/|s3:\/\/|r2:\/\/|gs:\/\/|https?:\/\/|pirateface:|sha256:|sovereign:manifest:|pmf:|\/|~\/|\.\.?\/|[A-Za-z]:[\\/])/i.test(text))return true;
-  if(/\.(torrent|gguf|safetensors|pmf)$/i.test(text))return true;
+  if(/[\\/][^\\/]*\.(torrent|gguf|safetensors|pmf)$/i.test(text))return true;
   if(parseDirectRepository(text)!==null)return true;
   return /^[^/\s]+\/[^/\s]+@[^\s]+$/.test(text);
 }

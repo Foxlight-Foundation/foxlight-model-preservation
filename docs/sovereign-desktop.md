@@ -105,11 +105,12 @@ words go. **Search saved listings only** pauses online searches without
 changing those choices. Clear the search box before resuming if you want
 to keep the current words private.
 
-Find keeps recognizable local paths on your device by default. You can still
-inspect a local model. Choosing **Search online** sends the path as search
-text to the sites shown beside the button. Editing the text or changing
-your source choices resets this permission. Ordinary `owner/model` names
-are online search terms when the corresponding sites are enabled.
+Type a filename like `model.gguf` or a repository name like `owner/model`
+to search the selected networks. To inspect a local file, include its path,
+such as `./model.gguf` or `models/model.gguf`. Find keeps recognizable paths
+on this device unless you choose **Search online**. That sends the path as
+search text to the sites shown beside the button. Editing the text or
+changing your source choices resets this permission.
 
 Results from the same repository appear together. **Keep a copy** opens
 a review. Choose **Versions and files** to pick a specific version or file
