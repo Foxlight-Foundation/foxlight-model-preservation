@@ -710,3 +710,28 @@ async def test_peer_controls_change_only_the_selected_network(tmp_path):
     finally:
         await asyncio.to_thread(server.close)
         await client.close()
+
+
+async def test_openface_sharing_is_a_separate_operator_only_control(tmp_path):
+    client = DesktopClient(tmp_path / "owner")
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            headers = {"X-Preservation-Action": "operator"}
+            base = server.url + "api/desktop-community-"
+            report = await browser.post(base + "read", json={}, headers=headers)
+            assert report.json()["openface_sharing"]["choices"] == []
+            for action in ("models", "review", "approve", "files", "stop", "stop-all"):
+                url = base + "openface-" + action
+                assert (await browser.post(url, json={})).status_code == 400
+                response = await browser.post(url, json={}, headers=headers)
+                assert response.status_code == 409
+                assert response.json()["error"] in {
+                    "community_consent_required",
+                    "openface_sharing_not_enabled",
+                }
+            assert not (client.owner.home / "sharing/community/mirror").exists()
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()

@@ -1,4 +1,4 @@
-# OpenFace discovery and metadata inspection
+# OpenFace discovery, inspection and sharing
 
 This document describes the **unreleased source preview**. OpenFace discovery
 requires a matching owner that advertises `openface_discovery`; older owners
@@ -53,6 +53,40 @@ OS DNS resolution and filesystem stalls remain uninterruptible. New query,
 opt-out and owner close cancel outstanding OpenFace requests cooperatively;
 late browser replies cannot replace a newer query. No partial response becomes
 an accepted candidate.
+
+## Share from Sovereign
+
+In a matching standalone app, open **Sharing → OpenFace → Add a model**.
+Only backups you already share through **Help keep models available** with
+BitTorrent enabled are eligible. Turning that switch on does not opt any
+model into OpenFace. Older owners without `openface_sharing` keep their
+existing controls.
+
+1. Choose **Check for a match** beside a model. With Search OpenFace off,
+   Sovereign uses saved listings only. With it on, the selected repository
+   name goes to the displayed catalog. If several archives match the same
+   revision, choose the part you want to review.
+2. Check the file count, size, public exposure, upload limits and end date.
+   **Files and details** lists the matching files. Only **Share on OpenFace**
+   approves them. The mirror briefly restarts to apply the change. Peers
+   can see your IP address and which model you share. Missing files are
+   never downloaded.
+3. See **Checking**, **Sharing**, **Paused** or **Check failed** beside each
+   choice. Sharing means a checked offer in the local session. It does not
+   promise a reachable peer or a download. **Files and details** shows your
+   shared files even after you clear search history. Choose **Stop** beside any entry,
+   or **Stop all on OpenFace** for several. A stopped choice needs a new
+   review. The saved files and independent sharing permissions remain.
+
+Approval binds the exact held public manifest, catalog evidence, file
+mapping, current policy and this owner's review. The owner rechecks these
+after the controller drains. Sharing can resume under the existing community
+consent until it expires. Renewing that consent or turning it off clears
+OpenFace approvals. A withheld or ineligible model cannot serve. Stopping
+also works after clearing the search cache. It withdraws authority immediately,
+with the native session reconciling cooperatively. Buffered data can still
+arrive. Identical files may still be offered under a separate permission.
+The [operator limits](#operator-preview-share-an-exact-held-copy) also apply.
 
 ## Witness evidence
 
@@ -176,7 +210,7 @@ Go cancellation remains limited; ending the entire isolated engine is a
 separate lifecycle check. See the harness record for exact bounds.
 
 This is development conformance. Find still offers OpenFace metadata review
-only. Desktop/managed sharing controls, receiving, public-network operation,
+only. Managed sharing controls, receiving, public-network operation,
 gateway acceptance and installed app qualification remain separate work.
 
 ## Operator preview: share an exact held copy

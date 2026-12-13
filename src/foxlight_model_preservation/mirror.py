@@ -1516,6 +1516,7 @@ def run_mirror(
     ready: Callable[[int], None] | None = None,
     prepared: Callable[[int | None], None] | None = None,
     observe: Callable[[MirrorObservation], None] | None = None,
+    observe_openface: Callable[[frozenset[str], bool], None] | None = None,
     serving_selection: Callable[[tuple[str, ...]], None] | None = None,
     expected_policy_id: str | None = None,
     native_peer_runner: PeerSessionRunner | None = None,
@@ -1749,7 +1750,19 @@ def run_mirror(
                     break
                 native.tick()
                 uploads.check(ledger)
-                if observe is not None and time.monotonic() >= next_observation:
+                if time.monotonic() < next_observation:
+                    stop.wait(0.1)
+                    continue
+                next_observation = time.monotonic() + 1
+                if observe_openface is not None:
+                    files = native.files
+                    observe_openface(
+                        files.repositories.ready_openface
+                        if files and files.sharer
+                        else frozenset(),
+                        not files or not files.sharer or files.paused,
+                    )
+                if observe is not None:
                     observe(
                         MirrorObservation(
                             running=True,
@@ -1762,7 +1775,6 @@ def run_mirror(
                             ),
                         )
                     )
-                    next_observation = time.monotonic() + 1
                 stop.wait(0.1)
         finally:
             stop.set()

@@ -57,6 +57,7 @@ class RepositorySharing:
         self._pf: dict[str, SwarmTorrent] = {}
         self._of: dict[str, SwarmTorrent] = {}
         self._active: tuple[_Active, ...] = ()
+        self.ready_openface: frozenset[str] = frozenset()
         # Native handles and their allowed mapping snapshot move together.
         # The watchdog must never prune a newly rebuilt handle using an old union.
         self._lock = threading.RLock()
@@ -229,6 +230,7 @@ class RepositorySharing:
                         self.ledger, key, verified=False, error=str(error)[:400]
                     )
         active: list[_Active] = []
+        ready_keys: set[str] = set()
         for infohash, (swarm, choices) in groups.items():
             objects: list[str | None] = [None] * len(swarm.files)
             accepted: list[_Choice] = []
@@ -298,6 +300,8 @@ class RepositorySharing:
                 continue
             if not checking and ready:
                 for choice in accepted:
+                    if choice.provider == "openface":
+                        ready_keys.add(choice.key)
                     if not choice.verified:
                         self._status(infohash, choice, verified=True)
             hints = any(
@@ -315,3 +319,4 @@ class RepositorySharing:
         for infohash in sharer.repository_shared() - wanted:
             sharer.stop_repository(infohash)
         self._active = tuple(active)
+        self.ready_openface = frozenset(ready_keys)

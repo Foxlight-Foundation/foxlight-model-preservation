@@ -6,7 +6,9 @@
   already held by a mirror, with native piece checks and no missing-file
   downloads. Matching Pirate Face mappings share one upload handle and
   allowance; withdrawing either choice preserves independently allowed bytes.
-  This operator preview does not add desktop/managed controls or receiving.
+  The standalone owner now supports a separate per-copy review, live
+  status and withdrawal in Sharing. Managed controls and receiving remain
+  separate.
 
 - Persistent sharing applies its shared upload rate to local peers and retains
   the final payload count when stopping. A pinned, optional OpenFace Go/Core

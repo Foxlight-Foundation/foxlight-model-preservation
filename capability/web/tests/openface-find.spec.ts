@@ -53,7 +53,7 @@ test('one repository card keeps three networks and exact OpenFace variants disti
   await card.getByRole('button',{name:'Review OpenFace metadata'}).nth(1).click();
   await expect(page.getByRole('heading',{name:'Exact OpenFace selection'})).toBeVisible();
   await expect(page.getByText('No witness key has been enrolled for this review.',{exact:false})).toBeVisible();
-  await expect(page.getByText('Saving and sharing through OpenFace are not available yet.',{exact:false})).toBeVisible();
+  await expect(page.getByText('You can’t save this listing from OpenFace yet.',{exact:false})).toBeVisible();
   await page.getByText('Archive scope',{exact:true}).click();
   await expect(page.getByText('Part 1 of 2',{exact:true})).toBeVisible();
   await expect(page.getByText('weights/',{exact:true})).toBeVisible();

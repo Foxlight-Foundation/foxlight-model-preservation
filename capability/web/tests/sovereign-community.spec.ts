@@ -631,3 +631,121 @@ test('the router choice can be turned off, and what the router did is said plain
  await sent(page,page.getByRole('button',{name:'Save changes',exact:true}),'desktop-community-configure');
  expect(configured).toMatchObject({open_router_port:false});
 });
+
+const repo='hexgrad/Kokoro-82M', revision='19ac74e2'+'b'.repeat(32);
+const selection_id='e'.repeat(64), manifest='d'.repeat(64), binding_id='f'.repeat(64);
+const model={repository:repo,revision,manifest};
+const scope={subset:'voices-p001-of-002',part_index:1,part_total:2};
+const choice={...model,...scope,source:'https://openface.co',selection_id,binding_id,held_files:2,archive_files:3,status:'sharing'};
+const sharing=(choices:unknown[])=>view(true,{
+  policy:{...policy,enabled:true,consent_expires:2000000000,bittorrent_consent:true},
+  copies:[{...copies[0],name:repo,status:'sharing',public_manifest_id:manifest}],
+  openface_sharing:{available:true,choices},
+});
+
+test('review just the matching saved files and stop OpenFace without turning off the mirror',async({page},info)=>{
+  const errors:string[]=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  page.on('console',msg=>{if(['error','warning'].includes(msg.type()))errors.push(msg.location().url+' '+msg.text());});
+  const calls:string[]=[];
+  await page.route('**/api/desktop-impact-read',r=>r.fulfill({json:{saved_copies:0}}));
+  let enabled=false;
+  await page.route('**/api/desktop-community-read',r=>r.fulfill({json:sharing(enabled?[choice]:[])}));
+  await page.route('**/api/desktop-community-openface-models',r=>r.fulfill({json:{models:[model],next_offset:null,openface_search:false,openface_source:choice.source}}));
+  await page.route('**/api/desktop-openface-search',r=>{
+    calls.push('search');
+    expect(r.request().postDataJSON()).toMatchObject({offline:true,query:repo,expected_source:choice.source});
+    return r.fulfill({json:{results:[{...choice,revision:'c'.repeat(40),selection_id:other},choice],next_offset:null}});
+  });
+  await page.route('**/api/desktop-openface-review',r=>{
+    calls.push('lookup');
+    expect(r.request().postDataJSON()).toMatchObject({offline:true,selection_id,expected_source:choice.source});
+    return r.fulfill({json:choice});
+  });
+  await page.route('**/api/desktop-community-openface-review',r=>{
+    calls.push('review');
+    expect(r.request().postDataJSON()).toEqual({manifest,selection_id});
+    return r.fulfill({json:{...choice,plan_id:id,selection:choice,size_bytes:81000000,
+      consent_expires:2000000000,daily_upload_bytes:2**30,monthly_upload_bytes:null,
+      files:[{path:'voices/af_heart.bin',size_bytes:81000000},{path:'LICENSE',size_bytes:512}],next_offset:null}});
+  });
+  await page.route('**/api/desktop-community-openface-approve',r=>{
+    calls.push('approve');
+    expect(r.request().postDataJSON()).toEqual({plan_id:id,manifest,selection_id,public_peers:true});
+    enabled=true;return r.fulfill({json:{binding_id}});
+  });
+  await page.route('**/api/desktop-community-openface-files',r=>{
+    calls.push('files');
+    const {offset}=r.request().postDataJSON();
+    expect(r.request().postDataJSON()).toEqual({binding_id,offset});
+    return r.fulfill({json:offset===0
+      ? {files:[{path:'voices/af_heart.bin',size_bytes:81000000}],next_offset:1}
+      : {files:[{path:'LICENSE',size_bytes:512}],next_offset:null}});
+  });
+  await page.route('**/api/desktop-community-openface-stop',r=>{
+    calls.push('stop');
+    expect(r.request().postDataJSON()).toEqual({binding_id});
+    enabled=false;return r.fulfill({json:{withdrawn:true}});
+  });
+  await page.goto('/');
+  await expect(page).toHaveTitle(/Sovereign/);
+  await expect(page).toHaveURL(/127\.0\.0\.1:4178/);
+  await page.getByRole('button',{name:'Sharing',exact:true}).click();
+  const panel=page.getByRole('region',{name:'OpenFace sharing'});
+  await panel.getByRole('button',{name:'Add a model'}).click();
+  await expect(page.locator('#sovereign-main')).toHaveAttribute('inert','');
+  await expect(page.getByText(/Checking saved listings only/)).toBeVisible();
+  expect(calls).toEqual([]);
+  await page.getByRole('button',{name:'Check for a match'}).click();
+  await expect(page.getByText(/Part 1 of 2 · 2 of 3 files/)).toBeVisible();
+  await expect(page.getByText(/can see your IP address/)).toBeVisible();
+  await expect(page.getByText(/1.0 GB a day/)).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect(calls).toEqual(['search','lookup','review']);
+  if(process.env.OPENFACE_SHOTS)await page.screenshot({scale:'css',path:process.env.OPENFACE_SHOTS+'/'+info.project.name+'-review.png'});
+  await page.getByText('Files and details',{exact:true}).click();
+  await expect(page.getByText(/voices\/af_heart.bin/)).toBeVisible();
+  await page.getByRole('button',{name:'Share on OpenFace',exact:true}).click();
+  await expect(panel.getByText('Sharing',{exact:true})).toBeVisible();
+  await expect(panel.getByText(/Kokoro-82M · Part 1 of 2/)).toBeVisible();
+  const stop=panel.getByRole('button',{name:/Stop sharing hexgrad/});
+  await expect(stop).toBeInViewport();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  if(process.env.OPENFACE_SHOTS)await page.screenshot({scale:'css',path:process.env.OPENFACE_SHOTS+'/'+info.project.name+'-sharing.png'});
+  await panel.getByText('Files and details').click();
+  await expect(panel.getByText(/voices\/af_heart.bin/)).toBeVisible();
+  await panel.getByRole('button',{name:'More files'}).click();
+  await expect(panel.getByText(/LICENSE · 512 B/)).toBeVisible();
+  await expect(stop).toBeInViewport();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await stop.click();
+  await expect(panel.getByText(/Stopped sharing/)).toBeVisible();
+  await expect(stop).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Turn off',exact:true})).toBeVisible();
+  expect(calls).toEqual(['search','lookup','review','approve','files','files','stop']);
+  await expect(page.locator('vite-error-overlay')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('paused and failed choices can be stopped together and a refused stop stays visible',async({page})=>{
+  let count=0;
+  await page.route('**/api/desktop-community-read',r=>r.fulfill({json:sharing(count<2?[
+    {...choice,status:'paused'},{...choice,repository:'example/demo',binding_id:other,status:'error'}
+  ]:[])}));
+  await page.route('**/api/desktop-community-openface-stop-all',r=>{
+    expect(r.request().postDataJSON()).toEqual({});
+    if(++count===1)return r.fulfill({status:409,json:{error:'library_moving'}});
+    return r.fulfill({json:{withdrawn:true}});
+  });
+  await page.goto('/');await page.getByRole('button',{name:'Sharing',exact:true}).click();
+  const panel=page.getByRole('region',{name:'OpenFace sharing'});
+  await expect(panel.getByText('Paused',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Check failed',{exact:true})).toBeVisible();
+  const all=panel.getByRole('button',{name:'Stop all on OpenFace'});
+  await all.click();
+  await expect(panel.getByRole('alert')).toContainText('Couldn’t confirm');
+  await expect(panel.getByRole('button',{name:/Stop sharing/})).toHaveCount(2);
+  await all.click();
+  await expect(panel.getByText(/Stopped sharing/)).toBeVisible();
+  await expect(all).toHaveCount(0);
+});
