@@ -314,10 +314,13 @@ def test_stopping_counts_every_byte_already_sent_even_once_serving_is_off(
     assert ledger.read().egress_month_used >= 1_000_100
 
 
-def test_a_small_upload_total_still_shares_and_stops_exactly_at_it(
+def test_a_small_upload_total_still_shares_and_stops_with_native_headroom(
     tmp_path: Path, capture
 ) -> None:
-    from foxlight_model_preservation.sovereign_torrents import RESERVE_BYTES
+    from foxlight_model_preservation.sovereign_torrents import (
+        RESERVE_BYTES,
+        UPLOAD_HEADROOM,
+    )
 
     # A total far smaller than one reservation step still lets sharing start.
     total = 3 * 1024 * 1024
@@ -327,9 +330,10 @@ def test_a_small_upload_total_still_shares_and_stops_exactly_at_it(
     sharing.spend(session)  # type: ignore[arg-type]
     assert not session.paused
     assert ledger.read().egress_day_used == used + min(total - used, RESERVE_BYTES)
-    # The rate is held to what is left per second: it can't overrun between checks.
+    # Native quotas and blocks need a conservative tail; do not round the
+    # remaining few bytes up to a fresh 1 KiB/s grant on every check.
     assert session.rate is not None and 0 < session.rate <= total
-    session.sent = total - used  # everything allowed has gone out
+    session.sent = total - used - UPLOAD_HEADROOM
     sharing.spend(session)  # type: ignore[arg-type]
     assert session.paused
     assert ledger.read().egress_day_used <= total

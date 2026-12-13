@@ -158,3 +158,23 @@ Witness authentication and all transfer/sharing permissions remain separate.
 To reproduce the local checks with synthetic metadata, run
 `uv run pytest tests/test_openface*.py`. Add `--extra bittorrent` to
 `uv run` to include the optional native comparison.
+
+## Optional cross-client regression harness
+
+The [isolated native harness](../tests/native/openface/README.md) reproducibly
+builds a pinned OpenFace Go packer/peer and exchanges synthetic full, subset
+and part archives with Core's libtorrent adapter in both directions. It runs
+only with an explicitly selected local test binary. Normal tests never fetch
+the Go sources or launch that process. The dedicated CI workflow exercises
+the same loopback profile on Linux, macOS and Windows.
+
+The harness covers real corrupt-piece traffic, receive-only behavior under a
+competing reader, cancellation, conservative failed-attempt allowances,
+immutable object mappings, shared upload accounting and bounded teardown.
+Core HTTP recovery is exercised independently. OpenFace's upstream per-file
+Go cancellation remains limited; ending the entire isolated engine is a
+separate lifecycle check. See the harness record for exact bounds.
+
+This is development conformance. Find still offers OpenFace metadata review
+only. Product receiving/sharing integration, public-network operation,
+gateway acceptance and installed app qualification remain separate work.

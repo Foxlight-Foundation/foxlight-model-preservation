@@ -64,9 +64,10 @@ FILES_DIRECTORY = "scratch/native/files"
 # With upload totals set, allowance is reserved in steps of at most this, and
 # only from what is left; without totals, uploads are charged as they happen.
 RESERVE_BYTES = 64 * 1024**2
-# How often the upload watchdog checks. With totals set, the session's rate is
-# held to the remaining credit per second, so between two checks it can never
-# send more than a fraction of what is left.
+# The watchdog is cooperative. Native bandwidth grants and queued blocks can
+# outlive a rate update, so keep a conservative tail unused under upload totals.
+UPLOAD_HEADROOM = 64 * 1024
+# How often the upload watchdog checks.
 WATCH_SECONDS = 0.2
 # Without totals, uploads are charged once this much is owed, or a few seconds
 # after the last charge, so an idle or quiet mirror isn't rewriting its ledger.
@@ -267,9 +268,19 @@ class FileSharer:
                 "alert_mask": 0,
                 **(settings or {}),
                 "upload_rate_limit": upload_rate,
-                "download_rate_limit": 1,
+                # Upload mode forbids model acquisition. Peer requests and
+                # acknowledgements must still arrive without a one-byte/s
+                # throttle when all addresses join the global rate class.
+                "download_rate_limit": 0,
             }
         )
+        # Local peers otherwise bypass the global bandwidth class, so the
+        # owner's one shared upload allowance would not apply on a LAN.
+        peers = engine.ip_filter()
+        mask = 1 << self.session.global_peer_class_id
+        peers.add_rule("0.0.0.0", "255.255.255.255", mask)  # noqa: S104 - IP filter
+        peers.add_rule("::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", mask)
+        self.session.set_peer_class_filter(peers)
 
     def port(self) -> int:
         """The listening port, for status and tests."""
@@ -494,14 +505,17 @@ class FileSharer:
     def close(self) -> None:
         """Stop sharing everything now, not when this object is collected."""
         with self._lock:
+            self.session.pause()
             for handle in self._all():
+                # status() runs after the pause on the native thread. Retain
+                # its final counter before removal invalidates the handle.
+                self._earlier += int(handle.status().total_payload_upload)
                 self.session.remove_torrent(handle)
             self._handles.clear()
             self._pirate_face.clear()
             self._pirate_face_mappings.clear()
             self._listings.clear()
             self._current = None
-            self.session.pause()
 
 
 def held_files(store: Path, manifest: str) -> tuple[tuple[str, int, str], ...]:
@@ -826,8 +840,9 @@ class FileSharing:
 
         Without upload totals, what was sent is charged as it happens and the
         rate is never limited. With totals, allowance is reserved from what is
-        left, in small steps, and the session's rate is held to the credit
-        remaining per second, so a check never lets it overrun the total.
+        left, in small steps. Rate updates leave room for queued native blocks;
+        the final small tail stays reserved but unused. This is a cooperative
+        payload bound, not a hard packet or operating-system traffic meter.
         Serving hours and a paused mirror pause sharing too.
         """
         uploaded = sharer.uploaded()
@@ -863,13 +878,13 @@ class FileSharing:
             if self.ledger.reserve(step, now=now):
                 self._charged += step
                 credit += step
-        if credit <= 0:
+        if credit <= UPLOAD_HEADROOM:
             self._pause(sharer, True)
             return
         self._pause(sharer, False)
-        # At most the remaining credit per second: never more than a fraction
-        # of it between two checks.
-        sharer.set_upload_rate(max(1024, credit))
+        # A block can already have bandwidth granted when the next update
+        # arrives. Do not spend the tail by rounding a tiny credit up forever.
+        sharer.set_upload_rate(max(1024, (credit - UPLOAD_HEADROOM) // 2))
 
     def _pause(self, sharer: FileSharer, paused: bool) -> None:
         if paused and not self.paused:

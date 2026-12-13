@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Persistent sharing applies its shared upload rate to local peers and retains
+  the final payload count when stopping. A pinned, optional OpenFace Go/Core
+  conformance harness exercises synthetic transfers and failure/stop behavior
+  without public discovery; OpenFace Find remains metadata-only.
+
 - Find groups Sovereign, Pirate Face and OpenFace entries by repository while
   keeping exact versions and source reviews distinct. OpenFace search is a
   separate opt-in and supports bounded, cancellable metadata lookup, named

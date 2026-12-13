@@ -1,0 +1,77 @@
+# Isolated OpenFace conformance driver
+
+This optional development harness builds the real OpenFace packer and peer
+engine at `22b196a6db34180dac74947a3e9de7b61dcc2a1f`, using Go 1.27.5
+and the upstream locked modules (including anacrolix/torrent 1.66.0).
+It is not shipped in the Sovereign wheel, Library or app. Building downloads
+public development sources; running tests transfers generated synthetic bytes
+only. No model weights, public node, gateway, account or GPU is required.
+
+```sh
+uv sync --frozen --dev --extra bittorrent
+python scripts/build_openface_conformance.py \
+  --directory /tmp/openface-build --go /path/to/go \
+  --allow-source-download
+SOVEREIGN_OPENFACE_CONFORMANCE=/tmp/openface-build/openface-conformance \
+  uv run --extra bittorrent pytest -ra tests/test_openface_native.py
+```
+
+Use a fresh build directory. On Windows, select the resulting `.exe` and set
+the environment variable with your shell's syntax. Without an explicitly
+selected binary these tests skip; normal test collection builds nothing and
+starts no Go process. `BUILD.json` records the upstream revision, Go version,
+module-file digests, helper-source digests and executable digest. The tests
+check the selected binary and helper digests. This is local build provenance,
+not an upstream signature or a production runtime attestation.
+
+The build adds `main.go` as a new upstream command and `isolated.go` as a
+test-only constructor in `pkg/p2p`. These helper files are original project
+code under this repository's license. Upstream code remains MIT licensed;
+the recipe retains its LICENSE beside the binary. No upstream packing,
+selection, file verification, serving or fetching algorithm is replaced.
+
+The constructor binds TCP to literal IPv4 loopback and disables DHT, PEX,
+trackers, WebSeeds, WebTorrent, uTP, IPv6 and router mapping. Driver requests
+refuse non-loopback peer addresses and torrent routing hints. The mutable
+upstream default tracker roster is cleared before engine calls. Because the
+packer requires a nonempty tracker list, it receives an inert loopback hint;
+the driver then strips only outer routing fields, preserving original raw
+info bytes and both torrent identities. Peer-wire encryption is disabled
+in this test profile so a loopback relay can alter a real piece block.
+These are isolation choices, not production transport settings.
+
+The Python suite uses Core's actual optional libtorrent engine, per-save
+receivers and persistent sharing/accounting owner. Repository torrents use
+the existing lower-level `share_pirate_face` mapping seam; this does not add
+OpenFace product sharing permission or an adapter. Full repositories, named
+subsets and numbered parts are packed by Go; complete and partial object
+mappings are read from immutable synthetic objects. Padding retains native
+indices. Data is checked independently by SHA-256 in both directions.
+
+Corruption is injected into actual peer-wire piece messages. Tests distinguish
+payload counters from accepted bytes, verify receive-only behavior with a
+competing Go reader, cancel after payload arrives, exhaust a cumulative
+object allowance before a second route, inject a local ENOSPC refusal, and
+stop the persistent owner under load. Ordinary Core HTTP hash recovery is
+tested independently against loopback servers. It is not an OpenFace `/ws/`
+gateway, redirect, WebSeed, public-network or fresh-app acceptance test.
+
+Upstream `FetchFileWithTorrent` can remain blocked after its context is
+cancelled while waiting for an unavailable piece: it closes the reader but
+waits for its copying goroutine. The harness ends the entire owned engine
+and requires its process/listener/response thread to stop within five seconds;
+repeated EOF tests observe an active temporary fetch first. This does not
+qualify upstream per-file cancellation or optional managed Go services.
+Sovereign receiving uses its own cancellation path and uploads no payload.
+
+The fallback allowance conservatively charges the selected object's length
+for each attempted peer source, including failure. It is not wire billing;
+hash-failed blocks, protocol overhead and native payload totals are distinct.
+Upload accounting uses the persistent native owner's actual payload totals.
+The owner applies its global rate class to LAN peers too, pauses before
+spending the final 64 KiB of reserved credit, and retains counters after close.
+This cooperative watchdog is not a hard wire-level ceiling under arbitrary
+process stalls. Simultaneous Sovereign traffic in this harness uses supplied
+metainfo; magnet-first metadata/reconnect latency is outside this profile.
+No public reachability, all-peer budget bound, installed-app journey or model
+qualification claim follows from a synthetic loopback pass.
