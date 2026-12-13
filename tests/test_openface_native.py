@@ -23,8 +23,12 @@ from openface_lab import (
 )
 
 from foxlight_model_preservation.ledger import TransferBudget
-from foxlight_model_preservation.mirror_native import configure
-from foxlight_model_preservation.mirror_state import MirrorLedger
+from foxlight_model_preservation.mirror_native import NativeMirrors, configure
+from foxlight_model_preservation.mirror_state import (
+    MirrorLedger,
+    grant_restart,
+    restart_allowed,
+)
 from foxlight_model_preservation.models import FileIdentity
 from foxlight_model_preservation.operations import (
     BudgetExceeded,
@@ -32,6 +36,7 @@ from foxlight_model_preservation.operations import (
     OperationControl,
 )
 from foxlight_model_preservation.sovereign_torrents import (
+    UPLOAD_HEADROOM,
     FileSharer,
     FileSharing,
     SwarmRoute,
@@ -454,6 +459,152 @@ def test_go_rejects_corrupted_shared_content_before_a_clean_client_can_recover(
     assert stored_snapshot(store) == before
 
 
+def _sharing_ledger(tmp_path, daily, monthly):
+    ledger = MirrorLedger.initialize(
+        tmp_path / "mirror",
+        name="Synthetic conformance",
+        disk_bytes=256 * 1024**2,
+        ingress_daily=32 * 1024**2,
+        egress_daily=daily,
+        egress_monthly=monthly,
+        port=0,
+    )
+    configure(ledger, file_torrents=True, pirate_face=True)
+    return ledger
+
+
+@pytest.mark.parametrize("stop", ["budget", "expiry"])
+def test_two_go_readers_and_a_sovereign_reader_share_one_grant(tmp_path, binary, stop):
+    packed = archive(binary, tmp_path / "source")
+    store = tmp_path / "objects"
+    mapping = packed.objects(store)
+    before = stored_snapshot(store)
+    identity = digest(packed.contents[LARGE])
+    built = build_torrent(store / identity, identity)
+    # The budget case has less than one transfer left. In the expiry case
+    # even three complete transfers could not exhaust the reservation.
+    prior = 64 * 1024
+    limit = 448 * 1024 if stop == "budget" else 4 * 1024**2
+    ledger = _sharing_ledger(tmp_path, 2 * limit, limit)
+    assert ledger.reserve(prior)
+    expires = int(time.time()) + 3600
+    grant_restart(ledger, expires)
+    now = expires - 1
+    owner = NativeMirrors(
+        ledger,
+        lambda state: restart_allowed(state, now=now),
+        file_settings={**SETTINGS, "allow_multiple_connections_per_ip": True},
+    )
+    own = lt.session({**SETTINGS, **RECEIVE_ONLY})
+    no_unchoke_bypass(own)
+    try:
+        owner.tick()
+        manager = owner.files
+        assert manager is not None and manager.sharer is not None
+        watchdog = manager._watch
+        assert watchdog and watchdog.is_alive()
+        manager.sharer.share_pirate_face(
+            packed.swarm.infohash,
+            packed.swarm.data,
+            mapping,
+            complete=True,
+            verified=False,
+            upload_rate=64 * 1024 if stop == "expiry" else 0,
+        )
+        manager.sharer.share(built, store / identity)
+        if stop == "expiry":
+            # Pace both senders so all readers have an unfinished request
+            # at expiry, without throttling reads of already-buffered data.
+            manager.sharer._handles[identity].set_upload_limit(64 * 1024)
+        wait_for(lambda: manager.sharer.pirate_face_check(packed.swarm.infohash)[1])
+        port = manager.sharer.port()
+        held = own.add_torrent(
+            {
+                "ti": lt.torrent_info(lt.bdecode(built.data)),
+                "save_path": str(tmp_path / "sovereign-out"),
+            }
+        )
+        with Peer(binary, tmp_path / "a") as a, Peer(binary, tmp_path / "b") as b:
+            for peer in (a, b):
+                peer.add(packed)
+            for peer, destination in ((a, "out-a"), (b, "out-b")):
+                peer.call("connect", peer=f"127.0.0.1:{port}")
+                peer.fetch(packed, LARGE, tmp_path / destination, seconds=60)
+            held.connect_peer(("127.0.0.1", port))
+
+            def counters():
+                reads = (
+                    a.call("stats")["read"],
+                    b.call("stats")["read"],
+                    held.status().total_payload_download,
+                )
+                uploaded = manager.sharer.uploaded()
+                state = ledger.read()
+                assert prior + uploaded <= state.egress_month_used <= limit, (
+                    reads,
+                    uploaded,
+                )
+                assert state.egress_day_used == state.egress_month_used
+                assert held.status().total_payload_upload == 0
+                return reads
+
+            def stopped():
+                counters()
+                return manager.paused and manager.sharer.active_peers() == 0
+
+            try:
+                wait_for(lambda: all(counters()), seconds=15)
+                if stop == "expiry":
+                    # Hold the controller between ticks and advance only the
+                    # restart grant clock. Keep real accounting and peer I/O.
+                    assert not manager.paused
+                    now = expires
+                wait_for(stopped, seconds=5 if stop == "expiry" else 40)
+            except AssertionError as error:
+                raise AssertionError(
+                    f"{stop}: received={counters()}, "
+                    f"uploaded={manager.sharer.uploaded()}, "
+                    f"reserved={manager._charged}, paused={manager.paused}"
+                ) from error
+            sent = manager.sharer.uploaded()
+            # A peer can still consume bytes already in its socket after the
+            # sender pauses. Observe both ends disconnect before comparing.
+            wait_for(
+                lambda: (
+                    not held.status().num_peers
+                    and not a.call("stats")["peers"]
+                    and not b.call("stats")["peers"]
+                ),
+                seconds=5,
+            )
+            settled = counters()
+            time.sleep(1)
+            assert counters() == settled and manager.paused
+            assert sum(settled) <= sent == manager.sharer.uploaded()
+            remaining = manager._charged - sent
+            if stop == "expiry":
+                assert remaining > UPLOAD_HEADROOM
+            else:
+                assert remaining <= UPLOAD_HEADROOM
+            assert not (tmp_path / "out-a").exists()
+            assert not (tmp_path / "out-b").exists()
+            assert not held.status().is_seeding
+            started = time.monotonic()
+            owner.close()
+            assert time.monotonic() - started < 5
+            assert manager.sharer is None and manager._watch is None
+            assert not watchdog.is_alive()
+            wait_for(lambda: port_closed(port), seconds=5)
+            final = ledger.read()
+            assert prior + sum(settled) <= final.egress_month_used <= limit
+            assert final.egress_day_used == final.egress_month_used
+    finally:
+        owner.close()
+        own.pause()
+        del own
+    assert stored_snapshot(store) == before
+
+
 @pytest.mark.parametrize(
     "limit,stop",
     [(None, "close"), (128 * 1024, "close"), (None, "revoke")],
@@ -466,16 +617,7 @@ def test_persistent_owner_stops_under_load_and_charges_its_real_go_peer(
     store = tmp_path / "objects"
     mapping = packed.objects(store)
     before = stored_snapshot(store)
-    ledger = MirrorLedger.initialize(
-        tmp_path / "mirror",
-        name="Synthetic conformance",
-        disk_bytes=256 * 1024**2,
-        ingress_daily=32 * 1024**2,
-        egress_daily=limit,
-        egress_monthly=limit,
-        port=0,
-    )
-    configure(ledger, file_torrents=True, pirate_face=True)
+    ledger = _sharing_ledger(tmp_path, limit, limit)
     manager = FileSharing(ledger, settings=SETTINGS)
     manager.tick(ledger.read(), lambda _identity: True)
     try:

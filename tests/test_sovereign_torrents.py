@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -279,6 +280,76 @@ def _limited(tmp_path: Path, capture, daily: int | None, monthly: int | None):
         )
     )
     return ledger, FileSharing(ledger)
+
+
+@pytest.mark.parametrize(
+    "committed", [False, True], ids=["before-charge", "after-charge"]
+)
+def test_revocation_while_reserving_never_opens_the_session(
+    tmp_path: Path, capture, monkeypatch, committed: bool
+) -> None:
+    from foxlight_model_preservation.mirror_native import NativeMirrors, configure
+    from foxlight_model_preservation.mirror_state import grant_restart, restart_allowed
+
+    ledger, _ = _limited(tmp_path, capture, 1024**2, 1024**2)
+    configure(ledger, file_torrents=True)
+    state = grant_restart(ledger, int(time.time()) + 3600)
+    reserve = ledger.reserve
+    reserving = threading.Event()
+    proceed = threading.Event()
+    resumed = threading.Event()
+
+    def delayed(*args, **kwargs):
+        if committed:
+            assert reserve(*args, **kwargs)
+        reserving.set()
+        assert proceed.wait(10)
+        return committed or reserve(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "reserve", delayed)
+    owner = NativeMirrors(ledger, restart_allowed, file_settings=LAB)
+    try:
+        owner.tick()
+        assert reserving.wait(5)
+        assert owner.files and owner.files.sharer
+        assert owner.files.sharer.session.is_paused()
+        monkeypatch.setattr(owner.files.sharer, "resume", resumed.set)
+        ledger.update(lambda current: current.model_copy(update={"restart": None}))
+    finally:
+        proceed.set()
+        # Closing joins the watchdog, including the delayed reservation.
+        owner.close()
+    assert not resumed.is_set()
+    # A completed reservation stays charged, but conveys no authority.
+    expected = 1024**2 if committed else state.egress_day_used
+    assert ledger.read().egress_day_used == expected
+
+
+def test_unreadable_ledger_pauses_uploads_until_authority_can_be_checked(
+    tmp_path: Path, capture, monkeypatch
+) -> None:
+    from test_mirror_native import await_condition
+
+    from foxlight_model_preservation.mirror_native import NativeMirrors, configure
+
+    ledger, _ = _limited(tmp_path, capture, None, None)
+    configure(ledger, file_torrents=True)
+    owner = NativeMirrors(ledger, lambda _state: True, file_settings=LAB)
+
+    def unreadable():
+        raise OSError("ledger unavailable")
+
+    try:
+        owner.tick()
+        assert owner.files and owner.files.sharer
+        session = owner.files.sharer.session
+        await_condition(lambda: not session.is_paused(), timeout=5)
+        with monkeypatch.context() as patch:
+            patch.setattr(ledger, "read", unreadable)
+            await_condition(session.is_paused, timeout=5)
+        await_condition(lambda: not session.is_paused(), timeout=5)
+    finally:
+        owner.close()
 
 
 def test_without_upload_totals_sharing_is_never_slowed_and_is_counted(

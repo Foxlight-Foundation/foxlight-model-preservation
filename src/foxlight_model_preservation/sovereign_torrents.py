@@ -571,16 +571,20 @@ class FileSharing:
     time in the background (reading the stored file once). Upload is reserved
     from the mirror's egress allowance in steps ahead of what is sent; when the
     owner's daily or monthly total is reached, sharing pauses until it frees.
+    The controller supplies its run authorization check so the watchdog can
+    enforce expiry between ticks, including while spending reserved credit.
     """
 
     def __init__(
         self,
         ledger: MirrorLedger,
         *,
+        authorized: Callable[[MirrorState], bool] | None = None,
         settings: dict[str, str | int | bool] | None = None,
         listing_key: Callable[[], Ed25519PrivateKey] | None = None,
     ) -> None:
         self.ledger = ledger
+        self._authorized = authorized
         self.listing_key = listing_key
         # The listing the DHT pointer last named, and when it was stored.
         self._pointed: tuple[str, float] | None = None
@@ -609,7 +613,11 @@ class FileSharing:
     def tick(self, state: MirrorState, allowed: Callable[[str], bool]) -> None:
         """Bring sharing in line with the policy and the copies it may serve."""
         policy = state.native_policy
-        if policy is None or not (policy.file_torrents or policy.pirate_face):
+        if (
+            policy is None
+            or not (policy.file_torrents or policy.pirate_face)
+            or (self._authorized is not None and not self._authorized(state))
+        ):
             self.stop()
             return
         store = self.ledger.path / "store"
@@ -629,7 +637,10 @@ class FileSharing:
                 return
             self._router = policy.map_ports
             self._charged = 0
-            self.paused = False
+            # No handles can upload before the watchdog checks the current
+            # grant and installs the rate for the first reservation.
+            self.sharer.pause()
+            self.paused = True
             self._watching.set()
             self._watch = threading.Thread(target=self._watchdog, daemon=True)
             self._watch.start()
@@ -831,9 +842,18 @@ class FileSharing:
         while self._watching.is_set():
             sharer = self.sharer
             if sharer is not None:
-                with contextlib.suppress(PreservationError, OSError, RuntimeError):
+                try:
                     self.spend(sharer)
+                except (ValueError, OSError, RuntimeError):
+                    # A failed ledger read or reservation leaves no current
+                    # evidence that uploading may continue. Retry while paused.
+                    self._pause(sharer)
             time.sleep(WATCH_SECONDS)
+
+    def _can_upload(self, state: MirrorState, now: int | None) -> bool:
+        return _serving(state, now) and (
+            self._authorized is None or self._authorized(state)
+        )
 
     def spend(self, sharer: FileSharer, now: int | None = None) -> None:
         """Charge uploads to the mirror's allowance, within its limits.
@@ -847,10 +867,9 @@ class FileSharing:
         """
         uploaded = sharer.uploaded()
         state = self.ledger.read()
-        if not _serving(state, now):
-            # Paused, left, or outside serving hours: nothing goes out, and
-            # nothing is written to find that out.
-            self._pause(sharer, True)
+        if not self._can_upload(state, now):
+            # A prior reservation never extends the owner's grant.
+            self._pause(sharer)
             return
         period = _period(now)
         if period != self._period:
@@ -861,37 +880,43 @@ class FileSharing:
         left = _allowance_left(state, now)
         if left is None:
             owed = max(0, uploaded - self._charged)
-            ok = True
             if owed >= CHARGE_BYTES or (
                 owed > 0 and time.monotonic() - self._charged_at >= CHARGE_SECONDS
             ):
-                ok = self.ledger.reserve(owed, now=now)
-                if ok:
-                    self._charged += owed
-                    self._charged_at = time.monotonic()
-            self._pause(sharer, not ok)
-            sharer.set_upload_rate(0)
+                if not self.ledger.reserve(owed, now=now, authorized=self._authorized):
+                    self._pause(sharer)
+                    return
+                self._charged += owed
+                self._charged_at = time.monotonic()
+            self._apply_rate(sharer, 0, now)
             return
         credit = self._charged - uploaded
         if credit < RESERVE_BYTES // 4 and left > 0:
             step = min(RESERVE_BYTES, left)
-            if self.ledger.reserve(step, now=now):
-                self._charged += step
-                credit += step
+            if not self.ledger.reserve(step, now=now, authorized=self._authorized):
+                self._pause(sharer)
+                return
+            self._charged += step
+            credit += step
         if credit <= UPLOAD_HEADROOM:
-            self._pause(sharer, True)
+            self._pause(sharer)
             return
-        self._pause(sharer, False)
         # A block can already have bandwidth granted when the next update
         # arrives. Do not spend the tail by rounding a tiny credit up forever.
-        sharer.set_upload_rate(max(1024, (credit - UPLOAD_HEADROOM) // 2))
+        self._apply_rate(sharer, max(1024, (credit - UPLOAD_HEADROOM) // 2), now)
 
-    def _pause(self, sharer: FileSharer, paused: bool) -> None:
-        if paused and not self.paused:
+    def _pause(self, sharer: FileSharer) -> None:
+        if not self.paused:
             sharer.pause()
-        elif not paused and self.paused:
+            self.paused = True
+
+    def _apply_rate(self, sharer: FileSharer, rate: int, now: int | None) -> None:
+        sharer.set_upload_rate(rate)
+        # A durable reservation can finish after the grant has changed.
+        # Recheck before activating a new or previously paused session.
+        if self.paused and self._can_upload(self.ledger.read(), now):
             sharer.resume()
-        self.paused = paused
+            self.paused = False
 
     def _make(self, stored: Path, sha256: str) -> None:
         try:

@@ -687,6 +687,7 @@ class NativeMirrors:
 
             self.files = FileSharing(
                 self.ledger,
+                authorized=self.authorized,
                 settings=(
                     self.file_settings
                     if self.file_settings is not None

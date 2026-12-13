@@ -56,6 +56,21 @@ stop the persistent owner under load. Ordinary Core HTTP hash recovery is
 tested independently against loopback servers. It is not an OpenFace `/ws/`
 gateway, redirect, WebSeed, public-network or fresh-app acceptance test.
 
+The mixed-load cases require payload at two independent Go readers of one
+repository torrent and one receive-only libtorrent reader of a Sovereign
+file torrent. All three request the same synthetic object from one mirror.
+The owner allows multiple connections from the same loopback address for
+these cases. Both use supplied metainfo and start with prior egress charged.
+
+* The tighter monthly allowance leaves 384 KiB for all three readers combined.
+  The test checks the owner's payload against its durable reservation and
+  checks both ledger totals through pause and final shutdown.
+* The expiry case leaves enough credit for three complete transfers. Once
+  every reader receives payload, the test advances only the restart grant's
+  clock to its expiry and withholds further controller ticks. The watchdog
+  must pause within five seconds with usable credit left. The test checks
+  for stable counters after disconnect, unchanged objects and bounded teardown.
+
 Upstream `FetchFileWithTorrent` can remain blocked after its context is
 cancelled while waiting for an unavailable piece: it closes the reader but
 waits for its copying goroutine. The harness ends the entire owned engine
