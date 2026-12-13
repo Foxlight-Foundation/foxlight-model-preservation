@@ -1039,3 +1039,140 @@ def test_http_recovery_of_go_packed_file_is_independent_of_peer_success(
     )
     assert control.progress.bytes_received >= 3 * len(data)
     assert budget.remaining <= len(data)
+
+
+def test_find_openface_to_private_kit_and_fresh_restore(binary, tmp_path, monkeypatch):
+    """Go seed → actual reviewed download → offline recovery without a peer."""
+    import uuid
+
+    from test_local_backups import destination
+    from test_local_owner import finish, submit
+
+    from foxlight_model_preservation import hub
+    from foxlight_model_preservation.local_host import openface_receive
+    from foxlight_model_preservation.local_host.owner import LocalOwner
+    from foxlight_model_preservation.models import PreservationError
+    from foxlight_model_preservation.openface_find import DEFAULT_SOURCE
+    from foxlight_model_preservation.signing import canonical_bytes
+    from foxlight_model_preservation.transfer import SourcesExhausted
+
+    packed = archive(binary, tmp_path / "source")
+    model = packed.entry["manifest"]
+    model.update(
+        created_at="2026-12-12T00:00:00Z",
+        security={"status": "unknown", "has_pickle_files": False},
+    )
+    selection = OpenFaceSelection(
+        repository=model["repo_id"],
+        revision=model["revision"],
+        infohash_v1=model["infohash_v1"],
+        infohash_v2=model["infohash_v2"],
+    )
+    key = digest(
+        canonical_bytes(
+            {"source": DEFAULT_SOURCE, "selection": selection.model_dump(mode="json")}
+        )
+    )
+    owner = LocalOwner(tmp_path / "owner")
+
+    def unavailable(*args, **kwargs):
+        raise PreservationError("hub_not_found")
+
+    def missing(*args, **kwargs):
+        raise SourcesExhausted("none")
+
+    monkeypatch.setattr(hub, "snapshot", unavailable)
+    monkeypatch.setattr(owner, "_save_from_mirrors", missing)
+    try:
+        owner.openface.cache.put(
+            key,
+            {"entry": json.dumps(packed.entry).encode(), "torrent": packed.swarm.data},
+            "2026-12-12T00:00:00Z",
+            namespace=digest(DEFAULT_SOURCE.encode()),
+        )
+        owner.control("openface-source", {"enabled": True})
+        owner.control("openface-swarm", {"enabled": True})
+        received = []
+        with Peer(binary, packed.root.parent, seed=True) as source:
+            source.add(packed, seed=True)
+            wait_for(
+                lambda: (
+                    source.call("stats")["completed"]
+                    == sum(map(len, packed.contents.values()))
+                )
+            )
+
+            def local_receiver(*args, **kwargs):
+                receiver = SwarmReceiver(
+                    *args,
+                    **kwargs,
+                    settings=SETTINGS,
+                    peers=(("127.0.0.1", source.port),),
+                    stall_seconds=20,
+                )
+                assert not receiver.has(
+                    "config.json", len(packed.contents["config.json"]), "f" * 64
+                )
+                received.append(receiver)
+                return receiver
+
+            monkeypatch.setattr(openface_receive, "SwarmReceiver", local_receiver)
+            plan = owner.control(
+                "plan",
+                {
+                    "kind": "receive",
+                    "origin": "openface",
+                    "selection_id": selection.key,
+                    "expected_source": DEFAULT_SOURCE,
+                },
+            )
+            assert not received
+            job = finish(
+                owner,
+                owner.control(
+                    "start",
+                    {
+                        "plan_id": plan["plan_id"],
+                        "operation_id": str(uuid.uuid4()),
+                        "confirmed": True,
+                        "accept_unconfirmed_origin": True,
+                        "accepted_terms": plan["terms"]["accept"] or None,
+                    },
+                ),
+            )
+            assert job["state"] == "succeeded", job
+            assert job["sources"]["openface_files"] == len(packed.contents)
+            assert len(received) == 1 and received[0]._session is None
+        target = destination(owner, tmp_path / "backup")
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "backup",
+                "copy_id": job["copy_id"],
+                "destination_id": target["destination_id"],
+            },
+        )
+        backup = finish(owner, submit(owner, plan))
+        assert backup["state"] == "succeeded", backup
+        kit = Path(backup["output"]).read_bytes()
+    finally:
+        owner.close()
+    fresh = LocalOwner(tmp_path / "fresh")
+    try:
+        upload = fresh.control("upload-create", {"size_bytes": len(kit)})
+        fresh.upload(upload["upload_id"], 0, kit)
+        plan = fresh.control(
+            "plan", {"kind": "kit_import", "upload_id": upload["upload_id"]}
+        )
+        imported = finish(fresh, submit(fresh, plan))
+        assert imported["state"] == "succeeded", imported
+        plan = fresh.control(
+            "plan", {"kind": "restore", "copy_id": imported["copy_id"]}
+        )
+        restored = finish(fresh, submit(fresh, plan))
+        assert restored["state"] == "succeeded", restored
+        root = fresh.restored_directory(restored["job_id"]) / "members/base"
+        for path, content in packed.contents.items():
+            assert (root / path).read_bytes() == content
+    finally:
+        fresh.close()

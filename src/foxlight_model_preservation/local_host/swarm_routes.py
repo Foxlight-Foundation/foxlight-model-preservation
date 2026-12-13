@@ -127,6 +127,7 @@ def reviewed_sources(
     *,
     sovereign: Callable[[], bool],
     pirate_face: Callable[[], bool],
+    openface: Iterable[SwarmRoute] = (),
 ) -> SwarmSources | None:
     """Build lazy receivers from the pinned plan, never from a fresh search."""
     routes: list[SwarmRoute] = []
@@ -151,6 +152,7 @@ def reviewed_sources(
                 )
             )
 
+    routes.extend(openface)
     recorded = plan.get("swarm")
     repository, revision = plan.get("repository"), plan.get("revision")
     if (

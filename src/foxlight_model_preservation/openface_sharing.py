@@ -91,9 +91,10 @@ class OpenFaceSharingPlan:
         }
 
 
-def _metadata(
+def checked_archive(
     entry: bytes, metainfo: bytes, selection: OpenFaceSelection
 ) -> tuple[SwarmTorrent, dict[str, tuple[int, str]]]:
+    """Check both transport identities and return the exact file commitments."""
     inspect_openface(
         entry,
         metainfo,
@@ -186,7 +187,7 @@ def prepare(
     no model-publisher or execution authority.
     """
     state = ledger.read()
-    swarm, recorded = _metadata(entry, metainfo, selection)
+    swarm, recorded = checked_archive(entry, metainfo, selection)
     objects = _mapping(ledger, state, manifest, selection, swarm, recorded)
     share = OpenFaceShare(
         manifest=manifest,
@@ -305,7 +306,7 @@ def approve(
                             state,
                             checked.share.manifest,
                             checked.share.selection,
-                            *_metadata(
+                            *checked_archive(
                                 plan.entry, plan.metainfo, checked.share.selection
                             ),
                         )
@@ -401,7 +402,7 @@ def read_mapping(ledger: MirrorLedger, record: OpenFaceShare) -> SwarmTorrent:
                 blobs.append(data)
         finally:
             os.close(home)
-    swarm, recorded = _metadata(blobs[0], blobs[1], record.selection)
+    swarm, recorded = checked_archive(blobs[0], blobs[1], record.selection)
     actual = _mapping(
         ledger, ledger.read(), record.manifest, record.selection, swarm, recorded
     )

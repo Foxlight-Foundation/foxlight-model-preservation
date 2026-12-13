@@ -5,13 +5,13 @@ const repo='example/demo',revision='a'.repeat(40),first='1'.repeat(64),second='2
 const observed='2026-12-12T23:00:00Z';
 const row=(selection_id=first,rev=revision)=>({selection_id,repository:repo,revision:rev,subset:selection_id===first?'':'weights-p001-of-002',part_index:selection_id===first?0:1,part_total:selection_id===first?0:2,size_bytes:2048,reported_full_copies:0,reported_partial_copies:null,observed_at:observed});
 
-async function fixture(page:Page,{supported=true,enabled=false,otherSources=true}={}){
-  const state={enabled,source:'https://openface.co',searches:[] as Record<string,unknown>[],reviews:[] as Record<string,unknown>[],cancelled:[] as string[],plans:0,starts:0,refreshes:0,clears:0};
+async function fixture(page:Page,{supported=true,enabled=false,otherSources=true,downloads=undefined as boolean|undefined,variants=false}={}){
+  const state={enabled,downloads,requests:[] as Record<string,unknown>[],started:[] as Record<string,unknown>[],source:'https://openface.co',searches:[] as Record<string,unknown>[],reviews:[] as Record<string,unknown>[],cancelled:[] as string[],plans:0,starts:0,refreshes:0,clears:0};
   await page.route('**/api/**',async route=>{
     const action=new URL(route.request().url()).pathname.split('/api/')[1],body=route.request().postData()?route.request().postDataJSON():{};
     let json:unknown={};
     switch(action){
-      case 'library':json={host_kind:'sovereign',copies:[],jobs:[],next_offset:null,hub_search:otherSources,pirate_face_search:otherSources,pirate_face_swarm:false,sovereign_swarm:false,...(supported?{openface_discovery:true,openface_search:state.enabled,openface_source:state.source}:{})};break;
+      case 'library':json={host_kind:'sovereign',openface_swarm:state.downloads,copies:[],jobs:[],next_offset:null,hub_search:otherSources,pirate_face_search:otherSources,pirate_face_swarm:false,sovereign_swarm:false,...(supported?{openface_discovery:true,openface_search:state.enabled,openface_source:state.source}:{})};break;
       case 'desktop-search':json={catalog_id:'c'.repeat(64),results:[],total:0,next_offset:null};break;
       case 'desktop-source-read':json={sources:[]};break;
       case 'desktop-source-search':case 'desktop-copy-search':json={results:[],total:0,stored_total:0,next_offset:null};break;
@@ -24,8 +24,13 @@ async function fixture(page:Page,{supported=true,enabled=false,otherSources=true
       case 'desktop-openface-review':state.reviews.push(body);json={...row(body.selection_id as string,body.selection_id===first?revision:'e'.repeat(40)),include_prefixes:body.selection_id===first?[]:['weights/'],file_count:2,files:[{path:'config.json',size_bytes:20,sha256:'f'.repeat(64)},{path:'model.safetensors',size_bytes:2028,sha256:'e'.repeat(64)}],files_next_offset:null,entry_sha256:'5'.repeat(64),metainfo_sha256:'6'.repeat(64),infohash_v1:'7'.repeat(40),infohash_v2:'8'.repeat(64),cached:body.offline,witness_verification:{status:'unenrolled',valid_key_count:1,enrolled_key_count:0,witnesses:[{fingerprint:'ed25519:'+'9'.repeat(64),label:'signed witness label',label_bound:true,signed_at:observed,enrolled:false}]}};break;
       case 'desktop-openface-cancel':state.cancelled.push(body.request_id);json={cancel_requested:true};break;
       case 'desktop-openface-cache-clear':state.clears++;json={cleared:true};break;
-      case 'desktop-plan':state.plans++;break;
-      case 'desktop-start':state.starts++;break;
+      case 'desktop-openface-swarm':state.downloads=body.enabled;json={openface_swarm:state.downloads};break;
+      case 'desktop-hub-review':json={repository:repo,revision,variants:variants?['Q4.gguf','Q8.gguf']:[],files:[{path:'Q4.gguf',size_bytes:1024},{path:'Q8.gguf',size_bytes:2048}],default_files:[body.variant||'Q4.gguf']};break;
+      case 'desktop-plan':
+        state.plans++;state.requests.push(body);
+        json={kind:'receive',plan_id:'a'.repeat(64),name:'Demo',size_bytes:2048,expires_at:Date.now()/1000+600,origin:body.origin,file_count:1,peer_sources:state.downloads?['openface']:[],details:body.origin==='openface'?{origin_check:'unconfirmed',part_index:1,part_total:2}:{license:'Apache-2.0'}};
+        break;
+      case 'desktop-start':state.starts++;state.started.push(body);break;
     }
     await route.fulfill({json});
   });
@@ -121,4 +126,91 @@ test('source settings and clearing metadata do not start a search or save',async
   await setting.getByRole('button',{name:'Clear saved OpenFace metadata'}).click();
   await expect(setting.getByRole('status')).toHaveText('Saved OpenFace metadata cleared.');
   expect(state.clears).toBe(1);expect(state.searches).toHaveLength(0);expect(state.plans).toBe(0);expect(state.starts).toBe(0);
+});
+
+test('one Keep a copy chooses Hugging Face and pins only the matching archive',async({page},info)=>{
+  const errors:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('console',message=>{if(['error','warning'].includes(message.type()))errors.push(message.text());});
+  const state=await fixture(page,{enabled:true,downloads:true});
+  await page.emulateMedia({colorScheme:'light'});
+  await page.goto('/');
+  await expect(page).toHaveTitle(/Sovereign/);
+  await expect(page.locator('vite-error-overlay')).toHaveCount(0);
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await expect(card.getByText(/Sovereign · Hugging Face · Pirate Face · OpenFace/)).toBeVisible();
+  const keep=card.getByRole('button',{name:'Keep a copy',exact:true});
+  await expect(keep).toHaveCount(1);
+  await expect(card.getByRole('button')).toHaveCount(1);
+  expect(state.plans).toBe(0);
+  for(const theme of ['noon','night']){
+    if(theme==='night')await page.getByRole('button',{name:'Change theme'}).click();
+    await keep.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
+    if(process.env.OPENFACE_SHOTS)await page.screenshot({path:join(process.env.OPENFACE_SHOTS,`keep-${theme}-${info.project.name}.png`)});
+  }
+  await keep.click();
+  await expect(page.getByRole('button',{name:'Start download'})).toBeEnabled();
+  expect(state.requests).toEqual([{kind:'receive',origin:'hub',repository:repo,revision,files:['Q4.gguf'],openface_ids:[first],openface_source:state.source}]);
+  expect(state.starts).toBe(0);
+  expect(state.reviews).toHaveLength(0);
+  await page.getByRole('button',{name:'Start download'}).click();
+  await expect.poll(()=>state.starts).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('a genuine choice of versions stays explicit',async({page})=>{
+  const state=await fixture(page,{enabled:true,downloads:false,variants:true});
+  await page.goto('/');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await expect(card.getByText(/Hugging Face · Pirate Face · OpenFace/)).toBeVisible();
+  await card.getByRole('button',{name:'Keep a copy'}).click();
+  await expect(card.getByText('Version',{exact:true})).toBeVisible();
+  expect(state.plans).toBe(0);
+  await card.getByRole('button',{name:/Keep a copy/}).click();
+  await expect.poll(()=>state.plans).toBe(1);
+  expect(state.requests[0]).toEqual({kind:'receive',origin:'hub',repository:repo,revision,files:['Q4.gguf']});
+  expect(state.downloads).toBe(false);
+});
+
+test('OpenFace requires explicit peer consent and an unconfirmed archive needs acknowledgement',async({page})=>{
+  const state=await fixture(page,{enabled:true,otherSources:false,downloads:false});
+  await page.goto('/');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await card.getByRole('button',{name:'Keep a copy'}).click();
+  await expect(card.getByRole('heading',{name:'Choose a version'})).toBeVisible();
+  expect(state.downloads).toBe(false);
+  await card.getByText('Get help from OpenFace peers').click();
+  await card.getByRole('button',{name:'Allow OpenFace peer downloads'}).click();
+  await expect.poll(()=>state.downloads).toBe(true);
+  await card.getByRole('button',{name:'Review archive'}).last().click();
+  await expect(card.getByText('You can keep this version from Find.',{exact:false})).toBeVisible();
+  await card.getByRole('button',{name:'Keep a copy'}).click();
+  const start=page.getByRole('button',{name:'Start download'});
+  await expect(start).toBeDisabled();
+  expect(state.requests).toEqual([{kind:'receive',origin:'openface',selection_id:second,expected_source:state.source}]);
+  await page.getByRole('checkbox',{name:/couldn’t confirm/}).check();
+  await start.click();
+  await expect.poll(()=>state.starts).toBe(1);
+  expect(state.started[0]).toMatchObject({accept_unconfirmed_origin:true});
+});
+
+test('one archive opens its save review without enabling any peers',async({page})=>{
+  const state=await fixture(page,{enabled:true,otherSources:false,downloads:false});
+  await page.route('**/api/desktop-openface-search',route=>route.fulfill({json:{results:[row()],next_offset:null}}));
+  await page.goto('/');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  await page.getByRole('button',{name:'Keep a copy',exact:true}).click();
+  const allow=page.getByRole('button',{name:'Allow OpenFace peers and review again'});
+  await expect(allow).toBeVisible();
+  expect(state.downloads).toBe(false);
+  expect(state.starts).toBe(0);
+  await allow.click();
+  await expect.poll(()=>state.plans).toBe(2);
+  expect(state.requests[0]).toEqual(state.requests[1]);
+  await expect(page.getByRole('button',{name:'Start download'})).toBeDisabled();
+  expect(state.starts).toBe(0);
 });

@@ -100,14 +100,15 @@ downloads. The first-launch screen contacts nothing.
 
 The unreleased source preview adds [OpenFace metadata discovery](openface.md)
 behind an independent opt-in and host support detection. Network entries group
-by repository, with separate version/source reviews. **Search saved metadata
+by repository. **Keep a copy** uses the usual selection. Other versions and
+file choices are under **Versions and files**. **Search saved metadata
 only** uses retained Sovereign/OpenFace observations and starts no network search.
 To offer a backup you already share, choose **Sharing → OpenFace → Add a
 model**. Review the matching files and choose **Share on OpenFace**.
 Each choice has a visible status and **Stop** button, even while paused.
 Stopping leaves your files and other networks alone. See
-[OpenFace sharing](openface.md#share-from-sovereign). OpenFace model
-downloads remain unavailable in this preview.
+[OpenFace sharing](openface.md#share-from-sovereign) and the separate
+[download choice](openface.md#keep-a-copy).
 
 Search in Find is not entirely local, though. Unless turned off, the same search
 words go to Hugging Face (see [Hugging Face as a source](#hugging-face-as-a-source)),
@@ -206,8 +207,8 @@ flow nor following/searching a source starts sharing, seeding or model execution
 - **Storage:** where model copies are kept (**Library location**), and
   **Backup folders**.
 - **Search sources and privacy:** Hugging Face search (on by default), the
-  Hugging Face token, Pirate Face search and separate choices for Sovereign
-  and Pirate Face peer downloads. Peer downloads default to off.
+  Hugging Face token, Pirate Face and OpenFace search, and separate choices
+  for Sovereign, OpenFace and Pirate Face peer downloads. Peer downloads default to off.
 - **Sharing:** a link to **Help keep models available** and its options, which
   stay together under Sharing.
 - **Appearance:** **Theme**, light or dark.
@@ -635,6 +636,25 @@ therefore has an exact size and SHA-256 before any download, and the save uses
 the same verification, resume and community-mirror fallback as a registry save.
 The model's declared licence is recorded in the copy. This is not registry
 review: it establishes exactly which bytes were kept, not who should be trusted.
+
+Sovereign first reuses a verified local file. For a public model it tries
+Hugging Face before asking other suppliers. The repository need never have
+been packaged. A mirror or an enabled peer can supply a file with that same
+fingerprint and length. Gated Hub selections stay on Hugging Face.
+
+With at least 16 MiB left at the start, Sovereign samples the download in
+six-second windows. If more than 30 seconds appear to remain and the rate
+is below 8 MiB/s or a third of the previous peak, it can try one additional
+transfer alongside the original. This needs free space for two copies of
+that file plus 64 MiB. The additional path tries community mirrors and then
+permitted peers under one allowance. It can use extra bandwidth. If a second
+transfer still trails after a full sample of data and has no significant speed
+advantage, Sovereign stops it. A later origin failure can still trigger the
+ordinary fallback, using only the remaining transfer allowance. The first
+complete, verified file wins. Sovereign stops the other transfer and keeps
+a single copy. It never combines unverified fragments from different sources.
+With less room, small files or healthy speeds, the ordinary resume and
+fallback path still works without simultaneous downloads.
 
 An optional Hugging Face access token raises Hugging Face's rate limits and
 opens gated models the person was granted. It is checked with Hugging Face

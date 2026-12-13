@@ -1,11 +1,11 @@
-# OpenFace discovery, inspection and sharing
+# OpenFace discovery, downloads and sharing
 
 This document describes the **unreleased source preview**. OpenFace discovery
 requires a matching owner that advertises `openface_discovery`; older owners
 keep their existing Find controls. No app or Store update is published by
 building this source.
 
-## Read-only Find
+## Search and review in Find
 
 In a matching standalone owner, **Also search → OpenFace** is off by default.
 Enabling it permits search words and metadata requests to the selected catalog.
@@ -17,10 +17,10 @@ or credentials. Plain HTTP/private addresses are not enabled by these controls.
 
 Find groups repository claims in one card across Sovereign, Pirate Face,
 OpenFace and Hugging Face. Each exact version, subset and saved capture keeps
-its own review action and evidence. Names alone do not make selections or
-files interchangeable. Existing Sovereign/Pirate Face receiving permissions
-remain separate. An OpenFace review offers metadata only; it cannot save a
-model, start peers, enable sharing or report availability.
+its own evidence. **Keep a copy** opens the save review for the usual
+selection. **Versions and files** lets you inspect other copies and select
+a specific archive or variant. Discovery and review alone cannot start a
+download, join a swarm, enable sharing or report availability.
 
 Online search reads one bounded model page at a time. **More OpenFace versions**
 requests the next page explicitly. A review resolves the exact previously
@@ -53,6 +53,33 @@ OS DNS resolution and filesystem stalls remain uninterruptible. New query,
 opt-out and owner close cancel outstanding OpenFace requests cooperatively;
 late browser replies cannot replace a newer query. No partial response becomes
 an accepted candidate.
+
+## Keep a copy
+
+The standalone owner advertises this path with the boolean `openface_swarm`.
+**Settings → Search sources and privacy → OpenFace peer downloads** is off
+by default. Turn it on only if you are comfortable with public BitTorrent
+peers seeing your internet address. This is separate from search, other peer
+networks and sharing. Search and peer downloads must both be on to use
+OpenFace peers. **Search saved metadata only** stays read-only.
+
+When you select an archive, Sovereign checks its documents and asks Hugging
+Face about that exact revision. If the selected files match, it tries the
+original host first. A different file or access refusal stops the review.
+If the version cannot be confirmed because the host no longer lists it or
+is unavailable, the review requires your acknowledgement before saving.
+The copy records the selection, document fingerprints and origin decision.
+A recorded fingerprint identifies bytes. It cannot establish authorship.
+
+For [a Hugging Face selection](sovereign-desktop.md#hugging-face-as-a-source),
+Find can include up to four matching OpenFace selections from the enabled
+catalog. The owner checks the repository and exact revision before adding a
+route. It obtains the archive documents only if the route is needed, checks
+the pinned identities and requires matching path, size and SHA-256 for each
+file. Native sessions use the original torrent info and piece layers with
+outer network hints removed. No gateway WebSeed or tracker is followed.
+The receiver closes before packing the verified copy. Saving never enables
+sharing. Availability depends on matching bytes and reachable suppliers.
 
 ## Share from Sovereign
 
@@ -209,9 +236,10 @@ Core HTTP recovery is exercised independently. OpenFace's upstream per-file
 Go cancellation remains limited; ending the entire isolated engine is a
 separate lifecycle check. See the harness record for exact bounds.
 
-This is development conformance. Find still offers OpenFace metadata review
-only. Managed sharing controls, receiving, public-network operation,
-gateway acceptance and installed app qualification remain separate work.
+The Find regression uses a real Go peer over loopback, saves synthetic
+files through the standalone owner, exports a kit and restores each file
+in a fresh library. Public network performance, managed downloads and
+installed app qualification are outside this test.
 
 ## Operator preview: share an exact held copy
 
