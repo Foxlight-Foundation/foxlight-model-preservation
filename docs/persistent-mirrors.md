@@ -408,6 +408,14 @@ with `mirror transports`). `mirror run --torrent-port PORT` fixes the port
 sharing listens on (by default the system picks one); open it in your firewall.
 A server never asks a router to forward a port.
 
+Sovereign and Pirate Face share one persistent BitTorrent session and one
+upload allowance. The session starts paused. Its watchdog checks the current
+run permission before resuming and while uploading, including when the mirror
+already reserved credit. If permission expires or the ledger cannot be read,
+the watchdog pauses the session. A completed reservation stays charged.
+These checks are cooperative. A stalled system can delay them, and peers can
+still receive bytes already buffered for delivery.
+
 `mirror config --clear-public-url` stops announcing and removes the peers
 document; an already published card lapses when it expires. The desktop
 community mirror announces the same way. [Bucket mirrors](bucket-mirrors.md) are
