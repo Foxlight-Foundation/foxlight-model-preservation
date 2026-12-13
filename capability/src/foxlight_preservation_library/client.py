@@ -70,10 +70,13 @@ class CoreClient:
         content: bytes | None = None,
     ) -> dict[str, JsonValue]:
         """Read a bounded safe control response; never transfer artifact bytes."""
+        # A complete offer list or a page of file paths can exceed 64 KiB.
+        openface = path == "mirror/openface"
         try:
             async with self.http.stream(
                 method,
                 "/preservation/" + path,
+                timeout=45 if openface else self.http.timeout,
                 json=body,
                 content=content,
                 headers={"Content-Type": "application/octet-stream"}
@@ -83,7 +86,7 @@ class CoreClient:
                 data = bytearray()
                 async for chunk in response.aiter_bytes():
                     data.extend(chunk)
-                    if len(data) > 65536:
+                    if len(data) > (512 * 1024 if openface else 65536):
                         raise CoreRefused("host_response_too_large")
                 if response.status_code == 404 and (
                     path in {"mirror", "mirror/jobs"}

@@ -18,7 +18,7 @@ test.afterEach(async({page})=>{expect(browserErrors.get(page)??[]).toEqual([]);}
 
 /** Mocked browser contract; the Library server and Core enforce the same rules. */
 type Intake={share:'eligible'|'chosen';licenses:string[];definition:number;withheld:string[]};
-async function host(page:Page,options:{existing?:boolean;both?:boolean;older?:boolean;intake?:Intake}={}){
+async function host(page:Page,options:{openface?:(input:Record<string,unknown>)=>unknown;existing?:boolean;both?:boolean;older?:boolean;intake?:Intake}={}){
   const idle={state:'idle',step:null,kept:0,total:0,skipped:[] as {copy_id:string;reason:string}[],error_code:null as string|null,expires:null as number|null};
   const state={
     snapshot:{schema_version:'skulk.preservation-mirror.v1',configured:false,available:false,policy_id:null as string|null,configuration:null as typeof defaults|null,paused:true,restart_expires:null as number|null,restart_allowed:false,controller_job_id:null as string|null,activity:null as {running:boolean;http_port:number|null;native_workers:number}|null,models:[] as Held[],model_count:0,next_offset:null,...(options.older?{}:{intake:null as Intake|null})},
@@ -29,6 +29,10 @@ async function host(page:Page,options:{existing?:boolean;both?:boolean;older?:bo
     // A mirror set up before this release: a reviewed selection, settings and a 24-hour grant.
     Object.assign(state.snapshot,{configured:true,available:true,policy_id:'a'.repeat(64),configuration:{...defaults,egress_daily:20*gib,egress_monthly:300*gib,name:'Older mirror',exposure:'loopback',port:8080},paused:false,restart_expires:Math.floor(Date.now()/1000)+20*3600,restart_allowed:true,controller_job_id:'c'.repeat(64),activity:{running:true,http_port:8080,native_workers:0},models:[{manifest_id:apache.manifest_id,state:'retained',pinned:true,blocked:false}],model_count:1});
   }
+  if(options.openface&&state.snapshot.configuration){
+    Object.assign(state.snapshot,{openface_sharing:'sovereign.openface-sharing.v1'});
+    state.snapshot.configuration.torrent=true;
+  }
   if(options.intake)Object.assign(state.snapshot,{intake:options.intake});
   const modern=options.older?{}:{'Standing intake':true,'Uncapped uploads':true};
   const read=()=>({progress:state.progress,default_licenses:defaultLicences,licence_families:families,licence_definition:1,defaults:options.older?{...defaults,egress_daily:null,egress_monthly:null}:defaults,consent_seconds:year,disclosure:1});
@@ -37,6 +41,7 @@ async function host(page:Page,options:{existing?:boolean;both?:boolean;older?:bo
   await page.route('**/api/mirror-*',async route=>{
     const action=new URL(route.request().url()).pathname.split('/').at(-1);
     const input=(route.request().postDataJSON()??{}) as Record<string,unknown>;
+    if(action==='mirror-openface'&&options.openface)return route.fulfill({json:options.openface(input)});
     if(action==='mirror-read')return route.fulfill({json:state.snapshot});
     if(action==='mirror-history')return route.fulfill({json:{jobs:[],next_offset:null}});
     if(action==='mirror-share-read')return route.fulfill({json:read()});
@@ -333,4 +338,96 @@ test('a slow review for an older licence list is dropped',async({page})=>{
   await expect(row.getByText('Licence not in your list',{exact:true})).toBeVisible();
   await submit(page,sheet.getByRole('button',{name:'Start sharing',exact:true}));
   expect((state.shares[0] as {copies:{copy_id:string}[]}).copies.map(item=>item.copy_id)).toEqual([apache.copy_id]);
+});
+
+const model={manifest:apache.manifest_id,repository:apache.model_id,revision:'f'.repeat(40)};
+const selection_id='e'.repeat(64),binding_id='b'.repeat(64),plan_id='a'.repeat(64);
+const offer={...model,subset:'',part_index:0,part_total:0,selection_id,binding_id,source:'https://openface.co',held_files:1,archive_files:2,status:'sharing'};
+const filePage={files:[{path:'public.bin',size_bytes:2048}],next_offset:null};
+const panel=(page:Page)=>page.getByRole('region',{name:'OpenFace sharing'});
+
+test('a host without the OpenFace interface keeps the existing Sharing controls',async({page})=>{
+  const actions:string[]=[];
+  page.on('request',request=>{if(request.url().includes('openface'))actions.push(request.url());});
+  await host(page,{existing:true});
+  await expect(card(page).getByRole('button',{name:'Change what’s shared'})).toBeVisible();
+  await expect(panel(page)).toHaveCount(0);
+  expect(actions).toEqual([]);
+});
+
+test('managed OpenFace reviews a held copy, stops just that offer and keeps both themes',async({page},info)=>{
+  const calls:string[]=[];
+  page.on('request',request=>{if(request.url().includes('desktop-'))calls.push(request.url());});
+  let sharing=false,refused=true;
+  await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
+  const state=await host(page,{existing:true,openface:input=>{
+    const {action,...body}=input;
+    if(action==='read')return {available:true,can_add:true,choices:sharing?[offer]:[]};
+    calls.push(String(action));
+    switch(action){
+      case 'models':return {models:[model],next_offset:null,openface_search:true,openface_source:offer.source};
+      case 'search':
+        expect(body).toMatchObject({manifest:model.manifest,revision:model.revision,query:model.repository,offline:false,expected_source:offer.source,offset:0});
+        return {results:[offer],next_offset:null};
+      case 'lookup':
+        expect(body).toMatchObject({manifest:model.manifest,selection_id,offline:false,expected_source:offer.source});
+        return {selection_id};
+      case 'review':
+        expect(body).toEqual({manifest:model.manifest,selection_id});
+        return {...filePage,...offer,plan_id,selection:offer,size_bytes:2048,consent_expires:2000000000,already_shared:false,daily_upload_bytes:gib,monthly_upload_bytes:null};
+      case 'approve':
+        expect(body).toEqual({plan_id,manifest:model.manifest,selection_id,public_peers:true});
+        sharing=true;return {binding_id};
+      case 'files':expect(body).toEqual({binding_id,offset:0});return filePage;
+      case 'stop':
+        expect(body).toEqual({binding_id});
+        if(refused){refused=false;return {withdrawn:false};}
+        sharing=false;return {withdrawn:true};
+      default:throw new Error(String(action));
+    }
+  }});
+  const content=panel(page);
+  await content.getByRole('button',{name:'Add a model'}).click();
+  await expect(page.locator('section[aria-labelledby="sharing-title"]')).toHaveAttribute('inert','');
+  await expect(page.getByText(/Checking sends the selected model/)).toBeVisible();
+  expect(calls).toEqual(['models']);
+  await page.getByRole('button',{name:'Check for a match'}).click();
+  await expect(page.getByText('1 of 2 files · 2.0 KB')).toBeVisible();
+  await expect(page.getByText(/this host restarts/)).toBeVisible();
+  await expect(page.getByText(/can see this host’s IP address/)).toBeVisible();
+  expect(calls).toEqual(['models','search','lookup','review']);
+  await page.getByRole('button',{name:'Share on OpenFace',exact:true}).click();
+  const stop=content.getByRole('button',{name:/Stop sharing community/});
+  for(const theme of ['noon','night']){
+    if(theme==='night')await page.getByRole('button',{name:'Switch to Night theme'}).click();
+    await expect(page.locator('html')).toHaveCSS('color-scheme',theme==='night'?'dark':'light');
+    await expect(stop).toBeInViewport();
+    await expect(stop).toHaveClass('sk-btn sk-outline');
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if(process.env.OPENFACE_SHOTS)await page.screenshot({animations:'disabled',scale:'css',path:process.env.OPENFACE_SHOTS+'/'+info.project.name+'-managed-'+theme+'.png'});
+  }
+  await content.getByText('Files and details').click();
+  await expect(content.getByText(/public.bin/)).toBeVisible();
+  await stop.click();
+  await expect(content.getByRole('alert')).toContainText('Couldn’t confirm the stop');
+  await stop.click();
+  await expect(content.getByRole('status')).toContainText('Stopped sharing');
+  await expect(stop).toHaveCount(0);
+  expect(calls).toEqual(['models','search','lookup','review','approve','files','stop','stop']);
+  expect(state.stops).toBe(0);expect(state.starts).toEqual([]);expect(state.shares).toEqual([]);
+});
+
+test('paused managed OpenFace shares can all be stopped without search or a new grant',async({page})=>{
+  let stopped=false;
+  const state=await host(page,{existing:true,openface:input=>{
+    if(input.action==='read')return {can_add:false,available:false,choices:stopped?[]:[{...offer,status:'paused'},{...offer,status:'error',binding_id:'c'.repeat(64),repository:mit.model_id}]};
+    expect(input).toEqual({action:'stop-all'});
+    stopped=true;return {withdrawn:true};
+  }});
+  await expect(panel(page).getByText('Paused')).toBeVisible();
+  await expect(panel(page).getByRole('button',{name:'Add a model'})).toHaveCount(0);
+  await panel(page).getByRole('button',{name:'Stop all on OpenFace'}).click();
+  await expect(panel(page).getByRole('status')).toContainText('Stopped sharing all models on OpenFace');
+  await expect(panel(page).getByRole('button')).toHaveCount(0);
+  expect(stopped).toBe(true);expect(state.stops).toBe(0);
 });

@@ -36,6 +36,8 @@ from .contracts import (
     SharingReferenceInput,
 )
 from .discovery import discovery_control
+from .managed_openface import SCHEMA as OPENFACE_SCHEMA
+from .managed_openface import managed_openface
 from .mirrors import mirror_control, prepared_mirror_kit
 from .sharing_switch import ShareSwitch, share_control
 from .terms import accepted_terms, with_terms
@@ -58,9 +60,10 @@ STATIC_ASSETS: Final[dict[str, str | None]] = {
     "THIRD_PARTY_NOTICES.txt": None,
     "LICENSE.txt": None,
 }
-#: Read-only desktop reviews that may list hundreds of repository files or copies.
+#: Bounded file and copy lists that may exceed the ordinary response size.
 LARGE_CONTROL_ACTIONS: Final[frozenset[str]] = frozenset(
     {
+        "mirror-openface",
         "desktop-plan",
         "desktop-adopt-discover",
         "desktop-adopt-review",
@@ -134,6 +137,7 @@ CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     "desktop-hub-token-remove": 60,
     "desktop-plan": 120,
     # Reviewing every public copy's signed terms can take several Core reads.
+    "mirror-openface": 60,
     "mirror-share-review": 60,
     "mirror-share-stop": 60,
 }
@@ -207,6 +211,7 @@ class LibraryServer:
         self.threads: list[threading.Thread] = []
         self.static = files("foxlight_preservation_library").joinpath("static")
         self.sharing = ShareSwitch(client)
+        self._openface_available = False
 
     def _bind_hosts(self) -> tuple[str, ...]:
         if self.startup is None:
@@ -269,6 +274,10 @@ class LibraryServer:
             if self.startup is not None:
                 raise CoreRefused("operator_screen_required")
             return await self.client.request("POST", action, body)
+        if action == "mirror-openface":
+            if not self._openface_available:
+                raise CoreRefused("core_upgrade_required")
+            return await managed_openface(self.client, body)
         if action in {
             "mirror-copy-review",
             "mirror-read",
@@ -284,7 +293,13 @@ class LibraryServer:
             "mirror-recover",
             "mirror-kit-remove",
         }:
-            return await mirror_control(self.client, action, body)
+            result = await mirror_control(self.client, action, body)
+            if action == "mirror-read" and body.get("offset", 0) == 0:
+                # Interface discovery only. The owner rechecks every permission.
+                self._openface_available = (
+                    result.get("openface_sharing") == OPENFACE_SCHEMA
+                )
+            return result
         if action in {
             "mirror-share-read",
             "mirror-share-review",
@@ -885,6 +900,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-upload-remove",
                         "api/mirror-copy-review",
                         "api/mirror-read",
+                        "api/mirror-openface",
                         "api/mirror-history",
                         "api/mirror-start",
                         "api/mirror-observe",
