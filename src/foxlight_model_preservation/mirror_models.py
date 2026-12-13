@@ -10,6 +10,7 @@ from pydantic import Field, field_validator, model_validator
 from .licences import identified_licences
 from .mirror_cards import base_url
 from .models import Digest, Identifier, PreservationError, Record, TrustProfile
+from .openface_sharing_models import OpenFaceShare
 from .torrent import TorrentExport
 
 StateVersion = Literal[
@@ -21,6 +22,7 @@ StateVersion = Literal[
     "foxlight.mirror-state.v6",
     "foxlight.mirror-state.v7",
     "foxlight.mirror-state.v8",
+    "foxlight.mirror-state.v9",
 ]
 _VERSIONS: tuple[StateVersion, ...] = get_args(StateVersion)
 
@@ -72,6 +74,8 @@ class NativePolicy(Record):
     upload_rate: int = Field(default=1024**2, ge=1024, le=100 * 1024**2)
     # Also share the matching Pirate Face torrent of each held copy (v7).
     pirate_face: bool = False
+    # Only explicitly reviewed exact held-copy mappings (v9).
+    openface: bool = False
     # Share every held file as Sovereign's own per-file torrent (v7).
     file_torrents: bool = False
     # Let those sessions ask the home router to forward their port (the
@@ -350,6 +354,7 @@ class MirrorState(Record):
     pirate_face: dict[Digest, PirateFaceSeed] = Field(
         default_factory=dict, max_length=1000
     )
+    openface: dict[Digest, OpenFaceShare] = Field(default_factory=dict, max_length=32)
     announce: AnnouncePolicy | None = None
     intake: IntakePolicy | None = None
     follow_withdrawals: bool = Field(
@@ -404,6 +409,14 @@ class MirrorState(Record):
             )
         if self.pirate_face and self.native_policy is None:
             raise PreservationError("Pirate Face seeding requires its native policy")
+        if needs_v9(self) and not reached(
+            self.schema_version, "foxlight.mirror-state.v9"
+        ):
+            raise PreservationError("OpenFace sharing requires state v9")
+        if self.openface and self.native_policy is None:
+            raise PreservationError("OpenFace sharing requires its native policy")
+        if any(key != record.key for key, record in self.openface.items()):
+            raise PreservationError("OpenFace sharing identity differs")
         return self
 
 
@@ -430,18 +443,33 @@ def needs_v8(state: MirrorState) -> bool:
     return native is not None and (native.file_torrents or native.map_ports)
 
 
+def needs_v9(state: MirrorState) -> bool:
+    """Whether exact OpenFace sharing choices require the v9 owner profile."""
+    return bool(
+        state.openface or (state.native_policy and state.native_policy.openface)
+    )
+
+
 def withheld(state: MirrorState, identity: str) -> bool:
     """Whether the standing intake policy keeps this exact identity back."""
     return state.intake is not None and identity in state.intake.withheld
 
 
 def upgrade_profile(state: MirrorState) -> MirrorState:
-    """Raise the profile to v6, v7 or v8 when needed, so older readers refuse it.
+    """Raise the profile through v9 when needed, so older readers refuse it.
 
     Older releases accept only the versions they know and reject unknown
     fields, so they refuse a newer ledger outright instead of misreading "no
     cap", ignoring a standing intake policy or seeding without the choice.
     """
+    if needs_v9(state):
+        return state.model_copy(
+            update={
+                "schema_version": at_least(
+                    state.schema_version, "foxlight.mirror-state.v9"
+                )
+            }
+        )
     if needs_v8(state):
         return state.model_copy(
             update={

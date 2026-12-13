@@ -2307,7 +2307,11 @@ def test_config_changes_one_sharing_choice_and_keeps_other_transports(
     native = ledger.read().native_policy
     assert native is not None and native.file_torrents and not native.pirate_face
     status = json.loads(cli("mirror", "status", "--dir", str(ledger.path)).stdout)
-    assert status["bittorrent"] == {"file_torrents": True, "pirate_face": False}
+    assert status["bittorrent"] == {
+        "file_torrents": True,
+        "pirate_face": False,
+        "openface": False,
+    }
     assert status["uploads"]["monthly_cap"] == ledger.read().egress_monthly
     assert status["uploads"]["hint"] is None
     uncapped = cli(*base, "--egress-monthly", "none")

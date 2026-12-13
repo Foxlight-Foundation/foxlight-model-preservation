@@ -41,9 +41,12 @@ in this test profile so a loopback relay can alter a real piece block.
 These are isolation choices, not production transport settings.
 
 The Python suite uses Core's actual optional libtorrent engine, per-save
-receivers and persistent sharing/accounting owner. Repository torrents use
-the existing lower-level `share_pirate_face` mapping seam; this does not add
-OpenFace product sharing permission or an adapter. Full repositories, named
+receivers and persistent sharing/accounting owner. Lower-level mapping cases
+use `share_pirate_face`; the operator-preview cases instead retain a real signed
+synthetic Sovereign copy, review exact OpenFace originals, approve its separate
+binding and run `FileSharing`. These cover withdrawal with shared and unique
+files, preserved Pirate Face authority, corrupted held bytes and removal of
+outer routing hints. They do not qualify desktop/managed controls. Full repositories, named
 subsets and numbered parts are packed by Go; complete and partial object
 mappings are read from immutable synthetic objects. Padding retains native
 indices. Data is checked independently by SHA-256 in both directions.

@@ -116,6 +116,7 @@ def configure(
     session_bytes: int = 64 * 1024**2,
     upload_rate: int = 1024**2,
     pirate_face: bool = False,
+    openface: bool = False,
     file_torrents: bool = False,
     map_ports: bool = False,
 ) -> MirrorState:
@@ -143,6 +144,7 @@ def configure(
         session_bytes=session_bytes,
         upload_rate=upload_rate,
         pirate_face=pirate_face,
+        openface=openface,
         file_torrents=file_torrents,
         map_ports=map_ports,
     )
@@ -155,7 +157,7 @@ def configure(
         raise PreservationError(
             "IPFS options require an explicitly selected executable"
         )
-    if torrent or pirate_face or file_torrents:
+    if torrent or pirate_face or file_torrents or openface:
         torrent_engine()
     contacts = tuple(bootstrap_address(x, allow_private_peers) for x in bootstrap)
     with ledger.service_lock(), ledger.child("scratch") as scratch:
@@ -682,7 +684,9 @@ class NativeMirrors:
             if not session.thread.is_alive():
                 session.thread.join()
                 del self.sessions[key]
-        if (policy.file_torrents or policy.pirate_face) and self.files is None:
+        if (
+            policy.file_torrents or policy.pirate_face or policy.openface
+        ) and self.files is None:
             from .sovereign_torrents import FileSharing
 
             self.files = FileSharing(
