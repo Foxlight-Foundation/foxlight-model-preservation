@@ -360,3 +360,52 @@ def test_a_losing_challenger_stops_early_but_can_resume_on_origin_failure(
     assert target.read_bytes() == result.encode()
     assert len(budgets) == (2 if drop else 1)
     assert budgets[0] is budgets[-1]
+
+
+def test_short_mirror_probe_miss_does_not_prevent_normal_fallback(
+    owner, tmp_path, monkeypatch
+):
+    from test_catalog_mirror_fallback import _seeds, _store
+
+    good = b"verified after a longer wait"
+    _seeds(monkeypatch, _store(tmp_path / "mirror", good))
+    monkeypatch.setattr(adaptive, "MINIMUM_FILE", 1)
+    monkeypatch.setattr(adaptive, "SAMPLE_SECONDS", 0.01)
+    monkeypatch.setattr(owner.library, "free_bytes", lambda: 200 * MB)
+    owner._seeds_learned_at = time.monotonic()
+    miss = threading.Event()
+    attempts = []
+    fetch = host.fetch_object
+
+    def slow_origin(*args, **kwargs):
+        assert miss.wait(5)
+        raise host.OriginHTTPError(404)
+
+    def mirror(sources, identity, root, policy, **kwargs):
+        budget = kwargs["budget"]
+        attempts.append((policy.timeout, budget, budget.remaining))
+        if policy.timeout < host.TransferPolicy().timeout:
+            budget.consume(1)
+            miss.set()
+            raise SourcesExhausted("probe timed out")
+        return fetch(sources, identity, root, policy, **kwargs)
+
+    monkeypatch.setattr(host, "download_file", slow_origin)
+    monkeypatch.setattr(host, "fetch_object", mirror)
+    file = ArtifactFile(
+        path="weights", size_bytes=len(good), object_id="sha256:" + digest(good)
+    )
+    target = tmp_path / "saved"
+    owner._save_file(
+        REPO,
+        REV,
+        file,
+        target,
+        tmp_path / "staging",
+        OperationControl(),
+        deadline=time.monotonic() + 10,
+    )
+    probe, normal = attempts
+    assert probe[0] < normal[0] == host.TransferPolicy().timeout
+    assert probe[1] is normal[1] and normal[2] == probe[2] - 1
+    assert target.read_bytes() == good

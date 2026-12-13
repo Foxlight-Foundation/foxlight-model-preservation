@@ -3290,7 +3290,6 @@ class LocalOwner:
             budget = TransferBudget(
                 min(MAX_TOTAL_BYTES, file.size_bytes * 4 + 64 * 1024**2)
             )
-            attempted = False
 
             def primary(worker: OperationControl) -> str:
                 nonlocal origin_error
@@ -3334,8 +3333,6 @@ class LocalOwner:
                 raise SourcesExhausted("origin_unavailable") from origin_error
 
             def fallback(target: Path, worker: OperationControl) -> str:
-                nonlocal attempted
-                attempted = True
                 try:
                     return self._save_from_mirrors(
                         file,
@@ -3370,17 +3367,13 @@ class LocalOwner:
             challenger = staging / "alternate" / key
 
             def challenge(worker: OperationControl) -> str:
-                nonlocal attempted
                 try:
                     try:
                         return fallback(challenger, worker)
                     finally:
                         if swarm is not None:
                             swarm.stop_transfers()
-                except OperationCancelled:
-                    # A slower probe was parked. If the origin later fails,
-                    # resume normally with only the remaining allowance.
-                    attempted = False
+                except (OperationCancelled, SourcesExhausted):
                     challenger.unlink(missing_ok=True)
                     raise
 
@@ -3427,8 +3420,10 @@ class LocalOwner:
                         partial.unlink(missing_ok=True)
                     return source
                 except SourcesExhausted:
-                    if attempted:
-                        raise
+                    # A parked or timed-out probe cannot rule out a supplier
+                    # under the normal timeout. Keep the same budget and any
+                    # resumable mirror prefix when the origin also fails.
+                    control.checkpoint()
             if origin_only or not signed:
                 raise PreservationError("origin_unavailable") from origin_error
             if partial == staging / "partial" / (key + ".partial"):
