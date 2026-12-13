@@ -131,16 +131,43 @@ class SourcesExhausted(PreservationError):
 class PinnedConnection(http.client.HTTPConnection):
     """Connect to a validated resolved address, preserving TLS hostname checks."""
 
-    def __init__(self, host: str, port: int, policy: TransferPolicy, *, tls: bool):
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        policy: TransferPolicy,
+        *,
+        tls: bool,
+        control: OperationControl | None = None,
+    ):
         super().__init__(host, port, timeout=policy.timeout)
         self._policy = policy
         self._tls = tls
+        self._control = control
+
+    def checkpoint(self) -> float:
+        """Honor optional caller control and bound the next socket stage."""
+        timeout = self._policy.timeout
+        if self._control is None:
+            return timeout
+        self._control.checkpoint()
+        remaining = self._control.remaining_seconds()
+        if remaining is not None:
+            if remaining <= 0:
+                raise DeadlineExceeded("transfer deadline exceeded")
+            timeout = min(timeout, remaining)
+        if self.sock is not None:
+            self.sock.settimeout(timeout)
+        return timeout
 
     def connect(self) -> None:
         """Resolve once and pin the actual socket, preventing DNS rebind bypass."""
+        self.checkpoint()
         addresses = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
+        self.checkpoint()
         last_error: OSError | None = None
         for family, kind, protocol, _name, address in addresses:
+            timeout = self.checkpoint()
             host = str(address[0]).split("%", 1)[0]
             ip = ipaddress.ip_address(host)
             if ip.is_multicast or ip.is_unspecified or ip.is_reserved:
@@ -148,7 +175,7 @@ class PinnedConnection(http.client.HTTPConnection):
             if not self._policy.allow_private and not ip.is_global:
                 continue
             connection = socket.socket(family, kind, protocol)
-            connection.settimeout(self._policy.timeout)
+            connection.settimeout(timeout)
             try:
                 connection.connect(address)
                 self.sock = (
@@ -158,10 +185,19 @@ class PinnedConnection(http.client.HTTPConnection):
                     if self._tls
                     else connection
                 )
+                self.checkpoint()
                 return
             except OSError as error:
                 connection.close()
                 last_error = error
+                self.checkpoint()
+            except OperationError:
+                if self.sock is not None:
+                    self.sock.close()
+                    self.sock = None
+                else:
+                    connection.close()
+                raise
         raise PreservationError(
             "no permitted reachable address for mirror"
         ) from last_error
@@ -175,13 +211,18 @@ def response(
     *,
     offset: int = 0,
     authorization: str | None = None,
+    control: OperationControl | None = None,
 ) -> Generator[http.client.HTTPResponse]:
     """Request fixed paths without redirects, proxies or telemetry.
 
     ``authorization`` is sent only to ``source`` itself; redirects are never
     followed, so it cannot reach another host. It is refused for plain HTTP.
+    An optional control checks cancellation/deadline between DNS results and
+    HTTP setup stages. The operating system's DNS call remains uninterruptible.
     """
     if isinstance(policy, I2PTransferPolicy):
+        if control is not None:
+            control.checkpoint()
         if authorization is not None:
             raise PreservationError("credentials require HTTPS")
         policy.validate()
@@ -189,6 +230,8 @@ def response(
             with i2p_http_response(
                 source, relative, policy.proxy, policy.timeout, offset=offset
             ) as received:
+                if control is not None:
+                    control.checkpoint()
                 if received.status not in {200, 206}:
                     raise MirrorHTTPError(received.status)
                 yield received
@@ -215,12 +258,21 @@ def response(
         raise PreservationError(
             "mirror must be credential-free HTTPS or explicitly allowed HTTP"
         )
-    connection = PinnedConnection(
-        parsed.hostname,
-        parsed.port or (443 if parsed.scheme == "https" else 80),
-        policy,
-        tls=parsed.scheme == "https",
-    )
+    if control is None:
+        connection = PinnedConnection(
+            parsed.hostname,
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+            policy,
+            tls=parsed.scheme == "https",
+        )
+    else:
+        connection = PinnedConnection(
+            parsed.hostname,
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+            policy,
+            tls=parsed.scheme == "https",
+            control=control,
+        )
     headers = {
         "Accept-Encoding": "identity",
         "User-Agent": "model-preserve/" + __version__,
@@ -233,8 +285,14 @@ def response(
         headers["Authorization"] = authorization
     path = parsed.path.rstrip("/") + "/" + relative
     try:
+        if control is not None:
+            connection.checkpoint()
         connection.request("GET", path, headers=headers)
+        if control is not None:
+            connection.checkpoint()
         received = connection.getresponse()
+        if control is not None:
+            connection.checkpoint()
         if received.status not in {200, 206}:
             raise MirrorHTTPError(received.status)
         if received.getheader("Content-Encoding", "identity") != "identity":

@@ -2,11 +2,12 @@ import {useEffect,useState,type ReactNode} from 'react';
 import {api,bytes} from './client';
 import {rediscoverHeld} from './held-find';
 import {HubToken} from './hub-find';
+import {OpenFaceSourceSetting} from './openface-find';
 import {LibraryLocation,type LibraryState} from './library-location';
 import {Callout,Icon,Mono,Pill,Row} from './ui';
 
 export interface SoftwareInfo {channel:string;label:string;tag?:string|null;core_version?:string;library_version?:string|null;update_command?:string|null}
-export interface SettingsPage {library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean;sovereign_swarm?:boolean}
+export interface SettingsPage {openface_discovery?:boolean;openface_search?:boolean;openface_source?:string;openface_source_error?:boolean;library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean;sovereign_swarm?:boolean}
 
 interface UpdateCheckResult {
   installed:SoftwareInfo;
@@ -125,6 +126,7 @@ export function SovereignSettings({page,busy,theme,registryFingerprint,backups,e
       <Choice title="Search Pirate Face" on={Boolean(page?.pirate_face_search)} busy={busy} explainError={explainError} onChange={next=>set('desktop-pirate-face-consent',next)}>
         <p>Find community torrents of Hugging Face models, including models Hugging Face has removed. Your search words go to pirateface.co.</p>
       </Choice>
+      {page?.openface_discovery===true&&<OpenFaceSourceSetting source={page.openface_source??'https://openface.co'} enabled={Boolean(page.openface_search)} invalid={Boolean(page.openface_source_error)} busy={busy} onChange={onChange} explainError={explainError}/>}
       {separatePeers&&<Choice title="Sovereign peer downloads" on={Boolean(page?.sovereign_swarm)} busy={busy} explainError={explainError} onChange={next=>set('desktop-sovereign-swarm',next)}>
         <p>Find copies listed by computers on Sovereign and download matching files from them. Looking for listings and downloading files both show this computer’s address to public BitTorrent peers. This never turns on sharing.</p>
       </Choice>}

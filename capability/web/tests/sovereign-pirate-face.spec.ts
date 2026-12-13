@@ -28,10 +28,10 @@ test('Pirate Face search is a choice, and a model on both shows once with its se
   await expect.poll(()=>calls.find(call=>call.startsWith('search:'))).toBe('search:qwen');
   const hub=page.getByRole('article',{name:'Qwen/Qwen-Test'});
   await expect(hub).toHaveCount(1);
-  await expect(hub.getByText('118 computers sharing on Pirate Face')).toBeVisible();
-  const pirate=page.getByRole('region',{name:'Results from Pirate Face'});
+  await expect(hub.getByText('118 reported peers',{exact:false})).toBeVisible();
+  const pirate=page.getByRole('region',{name:'Model network results'});
   await expect(pirate.getByRole('article',{name:'gone-org/rare-model'})).toBeVisible();
-  await expect(pirate.getByText('3 computers sharing on Pirate Face')).toBeVisible();
+  await expect(pirate.getByText('3 reported peers',{exact:false})).toBeVisible();
 });
 
 test('a rescued model needs swarm downloads, then an origin acknowledgement',async({page})=>{
@@ -45,7 +45,7 @@ test('a rescued model needs swarm downloads, then an origin acknowledgement',asy
   await page.goto('/');
   await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('rare');
   const card=page.getByRole('article',{name:'gone-org/rare-model'});
-  await card.getByRole('button',{name:'Choose files'}).click();
+  await card.getByRole('button',{name:'Choose Pirate Face files'}).click();
   await expect(card.getByText('Rescued: Hugging Face no longer has this model',{exact:false})).toBeVisible();
   await expect(card.getByText('shows this computer’s address',{exact:false})).toBeVisible();
   await card.getByRole('button',{name:/Turn on swarm downloads & review/}).click();
@@ -70,7 +70,7 @@ test('a model Pirate Face lacks can be offered for rescue, only on request',asyn
   await page.goto('/');
   await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('qwen');
   const card=page.getByRole('article',{name:'Qwen/Qwen-Test'});
-  await card.getByRole('button',{name:'Choose files'}).click();
+  await card.getByRole('button',{name:'Choose Hugging Face files'}).click();
   await expect(card.getByText('Pirate Face doesn’t have a torrent of this model yet',{exact:false})).toBeVisible();
   expect(rescues).toEqual([]);
   await card.getByRole('button',{name:'Ask Pirate Face to rescue this'}).click();

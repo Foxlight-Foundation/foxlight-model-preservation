@@ -25,6 +25,7 @@ from .models import (
     MAX_TOTAL_BYTES,
     Digest,
     PreservationError,
+    Record,
     canonical_path,
     check_file_paths,
 )
@@ -33,7 +34,7 @@ from .repository_torrent import (
     RepositoryTorrent,
     read_repository_torrent,
 )
-from .signing import digest, strict_json
+from .signing import canonical_bytes, digest, strict_json
 from .torrent_binding import torrent_engine, torrent_path
 
 
@@ -89,6 +90,40 @@ class _Scope(BaseModel):
             ):
                 raise ValueError("partition label and position differ")
         return self
+
+
+class OpenFaceSelection(Record):
+    """One exact model revision, archive scope and pair of transport identities.
+
+    A selection is descriptive metadata, never a transfer or authority grant.
+    Its key distinguishes revisions and subsets even within one repository.
+    """
+
+    repository: str
+    revision: str = Field(pattern=r"^[a-f0-9]{40}$")
+    infohash_v1: str = Field(pattern=r"^[a-f0-9]{40}$")
+    infohash_v2: Digest
+    subset: str = Field(default="", max_length=80)
+    part_index: int = Field(default=0, ge=0, le=MAX_TOTAL_BYTES)
+    part_total: int = Field(default=0, ge=0, le=MAX_TOTAL_BYTES)
+    include_prefixes: tuple[str, ...] = Field(default=(), max_length=128)
+
+    @model_validator(mode="after")
+    def valid_repository(self) -> OpenFaceSelection:
+        """Require a portable exact repository identifier."""
+        repository_id(self.repository)
+        _Scope(
+            subset=self.subset,
+            part_index=self.part_index,
+            part_total=self.part_total,
+            include_prefixes=list(self.include_prefixes),
+        )
+        return self
+
+    @property
+    def key(self) -> str:
+        """Return the cache identity of this complete immutable selection."""
+        return digest(canonical_bytes(self.model_dump(mode="json")))
 
 
 class _Model(_Scope):

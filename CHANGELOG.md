@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Find groups Sovereign, Pirate Face and OpenFace entries by repository while
+  keeping exact versions and source reviews distinct. OpenFace search is a
+  separate opt-in and supports bounded, cancellable metadata lookup, named
+  subset/partition review and a finite offline metadata cache. Its witness
+  signatures are checked separately from independently enrolled witness policy;
+  no publisher authority, model download, sharing or reporting is granted.
+
 - OpenFace offline inspection supports explicitly selected model subsets and
   numbered partitions, preserving their prefixes and part identities in the
   receipt. Different selections and files outside declared prefixes refuse;

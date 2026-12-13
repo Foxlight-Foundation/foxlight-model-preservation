@@ -29,7 +29,7 @@ test('Hugging Face search waits for consent, then plans the exact reviewed files
   await expect(hub).toBeChecked();
   await expect(page.getByRole('article',{name:repository})).toBeVisible();
   expect(searches).toEqual(['tiny']);
-  await page.getByRole('button',{name:'Choose files'}).click();
+  await page.getByRole('button',{name:'Choose Hugging Face files'}).click();
   await expect(page.getByText('Licence: apache-2.0')).toBeVisible();
   await page.getByRole('combobox',{name:'Version'}).click();await page.getByRole('option',{name:/^tiny-Q8_0/}).click();
   await page.getByText(/Files · 2 of 3 selected/).click();
