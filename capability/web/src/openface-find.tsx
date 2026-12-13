@@ -11,7 +11,7 @@ export function openFaceError(code:string):string{
   const messages:Record<string,string>={
     openface_source_changed:'The OpenFace catalog changed. Search again to see its current listings.',
     openface_source_invalid:'Review the HTTPS catalog address in Settings and save it again.',
-    openface_search_not_enabled:'Turn on OpenFace search first, or search saved metadata only.',
+    openface_search_not_enabled:'Turn on OpenFace search first, or search saved listings only.',
     openface_busy_try_again:'An earlier metadata request is stopping. Try again in a moment.',
     openface_cancelled:'The metadata request stopped.',
     openface_deadline_exceeded:'The metadata request took too long and was stopped.',

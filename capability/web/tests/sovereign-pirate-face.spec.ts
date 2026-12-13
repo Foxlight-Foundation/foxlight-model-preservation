@@ -24,7 +24,7 @@ test('Pirate Face search is a choice, and a model on both shows once with its se
   await page.getByRole('switch',{name:'Pirate Face'}).click();
   await expect(page.getByRole('switch',{name:'Pirate Face'})).toBeChecked();
   await expect.poll(()=>calls[0]).toBe('consent');
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('qwen');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('qwen');
   await expect.poll(()=>calls.find(call=>call.startsWith('search:'))).toBe('search:qwen');
   const hub=page.getByRole('article',{name:'Qwen/Qwen-Test'});
   await expect(hub).toHaveCount(1);
@@ -43,7 +43,7 @@ test('a rescued model needs swarm downloads, then an origin acknowledgement',asy
   await page.route('**/api/desktop-plan',r=>{plans.push(r.request().postDataJSON());return r.fulfill({json:{plan_id:'p'.repeat(64),kind:'receive',origin:'pirateface',name:'rare-model',size_bytes:4e9,file_count:2,details:{license:null,origin_check:'unconfirmed',seeders:3},members:[rescued.repository],required_free_bytes:1,free_bytes:10**13,terms:{accept:[],licences:[]}}});});
   await page.route('**/api/desktop-start',r=>{starts.push(r.request().postDataJSON());return r.fulfill({json:{job_id:'j'.repeat(64),kind:'receive',state:'queued',name:'rare-model'}});});
   await page.goto('/');
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('rare');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('rare');
   const card=page.getByRole('article',{name:'gone-org/rare-model'});
   await card.getByRole('button',{name:'Choose Pirate Face files'}).click();
   await expect(card.getByText('Rescued: Hugging Face no longer has this model',{exact:false})).toBeVisible();
@@ -68,7 +68,7 @@ test('a model Pirate Face lacks can be offered for rescue, only on request',asyn
   await page.route('**/api/desktop-pirate-face-review',r=>r.fulfill({json:{listed:false,repository:hubResult.repository}}));
   await page.route('**/api/desktop-pirate-face-rescue',r=>{rescues.push(r.request().postDataJSON());return r.fulfill({json:{requested:true}});});
   await page.goto('/');
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('qwen');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('qwen');
   const card=page.getByRole('article',{name:'Qwen/Qwen-Test'});
   await card.getByRole('button',{name:'Choose Hugging Face files'}).click();
   await expect(card.getByText('Pirate Face doesn’t have a torrent of this model yet',{exact:false})).toBeVisible();
@@ -84,7 +84,7 @@ test('Pirate Face search works on its own, without Hugging Face search',async({p
   await page.route('**/api/library*',r=>r.fulfill({json:{host_kind:'sovereign',hub_search:false,pirate_face_search:true,pirate_face_swarm:false,copies:[],jobs:[],next_offset:null}}));
   await page.route('**/api/desktop-pirate-face-search',r=>{searches.push(r.request().postDataJSON().query);return r.fulfill({json:{source:'pirateface',results:[rescued]}});});
   await page.goto('/');
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('rare');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('rare');
   await expect.poll(()=>searches[0]).toBe('rare');
   await expect(page.getByRole('article',{name:'gone-org/rare-model'})).toBeVisible();
 });
@@ -96,7 +96,7 @@ test('pasting a Hugging Face URL opens a direct model card with Pirate Face fall
   await page.route('**/api/desktop-hub-review',r=>r.fulfill({status:400,json:{error:'hub_not_found'}}));
   await page.route('**/api/desktop-pirate-face-review',r=>r.fulfill({json:{listed:true,repository:rescued.repository,on_hub:false,seeders:2,infohash:rescued.infohash,revision:'c'.repeat(40),files:[{path:'model.safetensors',size_bytes:4e9,weight:true}],variants:[],default_files:['model.safetensors']}}));
   await page.goto('/');
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('https://huggingface.co/gone-org/rare-model');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('https://huggingface.co/gone-org/rare-model');
   const direct=page.getByRole('article',{name:'Direct gone-org/rare-model'});
   await expect(direct).toBeVisible();
   await direct.getByRole('button',{name:'Choose files on Hugging Face'}).click();
@@ -104,15 +104,14 @@ test('pasting a Hugging Face URL opens a direct model card with Pirate Face fall
   await expect(direct.getByText('Rescued: Hugging Face no longer has this model',{exact:false})).toBeVisible();
 });
 
-test('the search line names the sources that need the internet',async({page})=>{
+test('the search line names only the selected search destinations',async({page})=>{
   const state={pf:false,swarm:false};
   await common(page,state);
   await page.route('**/api/desktop-pirate-face-consent',r=>{state.pf=true;return r.fulfill({json:{pirate_face_search:true}});});
   await page.route('**/api/desktop-pirate-face-search',r=>r.fulfill({json:{source:'pirateface',results:[]}}));
   await page.goto('/');
   const meta=page.locator('#sovereign-search-meta');
-  await expect(meta).toContainText('Hugging Face needs the internet');
-  await expect(meta).not.toContainText('works offline');
+  await expect(meta).toHaveText('Your search also goes to huggingface.co.');
   await page.getByRole('switch',{name:'Pirate Face'}).click();
-  await expect(meta).toContainText('Hugging Face and Pirate Face need the internet');
+  await expect(meta).toHaveText('Your search also goes to huggingface.co, pirateface.co.');
 });

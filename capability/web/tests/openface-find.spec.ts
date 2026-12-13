@@ -6,17 +6,19 @@ const observed='2026-12-12T23:00:00Z';
 const row=(selection_id=first,rev=revision)=>({selection_id,repository:repo,revision:rev,subset:selection_id===first?'':'weights-p001-of-002',part_index:selection_id===first?0:1,part_total:selection_id===first?0:2,size_bytes:2048,reported_full_copies:0,reported_partial_copies:null,observed_at:observed});
 
 async function fixture(page:Page,{supported=true,enabled=false,otherSources=true,downloads=undefined as boolean|undefined,variants=false}={}){
-  const state={enabled,downloads,requests:[] as Record<string,unknown>[],started:[] as Record<string,unknown>[],source:'https://openface.co',searches:[] as Record<string,unknown>[],reviews:[] as Record<string,unknown>[],cancelled:[] as string[],plans:0,starts:0,refreshes:0,clears:0};
+  const state={enabled,hub:otherSources,pirate:otherSources,downloads,requests:[] as Record<string,unknown>[],started:[] as Record<string,unknown>[],source:'https://openface.co',searches:[] as Record<string,unknown>[],reviews:[] as Record<string,unknown>[],cancelled:[] as string[],plans:0,starts:0,refreshes:0,clears:0};
   await page.route('**/api/**',async route=>{
     const action=new URL(route.request().url()).pathname.split('/api/')[1],body=route.request().postData()?route.request().postDataJSON():{};
     let json:unknown={};
     switch(action){
-      case 'library':json={host_kind:'sovereign',openface_swarm:state.downloads,copies:[],jobs:[],next_offset:null,hub_search:otherSources,pirate_face_search:otherSources,pirate_face_swarm:false,sovereign_swarm:false,...(supported?{openface_discovery:true,openface_search:state.enabled,openface_source:state.source}:{})};break;
+      case 'library':json={host_kind:'sovereign',openface_swarm:state.downloads,copies:[],jobs:[],next_offset:null,hub_search:state.hub,pirate_face_search:state.pirate,pirate_face_swarm:false,sovereign_swarm:false,...(supported?{openface_discovery:true,openface_search:state.enabled,openface_source:state.source}:{})};break;
       case 'desktop-search':json={catalog_id:'c'.repeat(64),results:[],total:0,next_offset:null};break;
       case 'desktop-source-read':json={sources:[]};break;
       case 'desktop-source-search':case 'desktop-copy-search':json={results:[],total:0,stored_total:0,next_offset:null};break;
       case 'desktop-held-refresh':state.refreshes++;json={mirrors:1};break;
       case 'desktop-held-search':json={results:otherSources?[{manifest:'d'.repeat(64),name:'A preserved variant',origin_repository:repo,origin_revision:'b'.repeat(40),format:'gguf',size_bytes:1024,mirror_count:1,computers:0}]:[]};break;
+      case 'desktop-hub-consent':state.hub=body.enabled;json={hub_search:state.hub};break;
+      case 'desktop-pirate-face-consent':state.pirate=body.enabled;json={pirate_face_search:state.pirate};break;
       case 'desktop-hub-search':json={results:[{repository:repo,name:'demo',owner:'example',downloads:10,likes:0,task:null,library:null,gated:false}]};break;
       case 'desktop-pirate-face-search':json={results:[{repository:repo,name:'demo',owner:'example',revision:'c'.repeat(40),infohash:'c'.repeat(40),size_bytes:1024,seeds:2}]};break;
       case 'desktop-openface-source':if('enabled' in body)state.enabled=body.enabled;if('source' in body)state.source=body.source;json={openface_search:state.enabled,openface_source:state.source};break;
@@ -69,10 +71,151 @@ test('one repository card keeps three networks and exact OpenFace variants disti
   if(process.env.SOVEREIGN_QA_SCREENSHOT_DIR){await page.locator('[aria-label="OpenFace metadata review"]').evaluate(element=>window.scrollTo(0,element.getBoundingClientRect().top+window.scrollY-100));await page.screenshot({path:join(process.env.SOVEREIGN_QA_SCREENSHOT_DIR,`openface-${info.project.name}.png`)});}
 });
 
+test('source switches control searches independently and saved-only mode keeps the choices',async({page},info)=>{
+  const state=await fixture(page,{enabled:true,downloads:true});
+  const calls:string[]=[];
+  page.on('request',request=>{
+    const match=new URL(request.url()).pathname.match(/\/api\/desktop-(hub|pirate-face|openface)-search$/);
+    if(match&&!request.postDataJSON().offline)calls.push(match[1]);
+  });
+  await page.goto('/');
+  const search=page.getByRole('searchbox',{name:'Search models'});
+  const scope=page.locator('#sovereign-search-meta');
+  const saved=page.getByRole('checkbox',{name:'Search saved listings only'});
+  const switches=['Hugging Face','Pirate Face','OpenFace'].map(name=>page.getByRole('switch',{name,exact:true}));
+  async function toggle(index:number,checked:boolean){
+    // The switch follows the saved host preference, which updates asynchronously.
+    await switches[index].click();
+    await expect(switches[index]).toBeChecked({checked});
+  }
+  const card=page.getByRole('article',{name:repo,exact:true});
+  for(const toggle of switches){
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toBeChecked();
+  }
+  await expect(saved).toBeVisible();
+  await expect(search).toHaveAttribute('placeholder','Search or paste a link');
+  if(process.env.OPENFACE_SHOTS)await page.screenshot({path:join(process.env.OPENFACE_SHOTS,`controls-${info.project.name}.png`),animations:'disabled',scale:'css'});
+  await page.getByRole('button',{name:'What can I search for?'}).click();
+  await expect(page.getByRole('tooltip')).toContainText('magnet link, CID or file path');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await expect(scope).toContainText('huggingface.co, pirateface.co, https://openface.co');
+  const box=await search.boundingBox(),line=await scope.boundingBox();
+  expect(line!.y).toBeGreaterThan(box!.y+box!.height);
+  await search.fill('demo');
+  async function results(names:string,expected:string[]){
+    await expect(card.getByText(names,{exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Search again',exact:true})).toBeEnabled();
+    expect(calls.splice(0).sort()).toEqual(expected);
+  }
+  await results('Sovereign · Hugging Face · Pirate Face · OpenFace',['hub','openface','pirate-face']);
+  await toggle(0,false);
+  await results('Sovereign · Pirate Face · OpenFace',['openface','pirate-face']);
+  await toggle(1,false);
+  await results('Sovereign · OpenFace',['openface']);
+  await toggle(2,false);
+  await results('Sovereign',[]);
+  await expect(scope).toHaveText('Your search stays on this device.');
+  await toggle(0,true);
+  await results('Sovereign · Hugging Face',['hub']);
+  await saved.check();
+  await expect(scope).toContainText('Online search is paused');
+  await expect(search).toHaveAttribute('placeholder','Search saved listings');
+  await toggle(1,true);
+  await toggle(2,true);
+  await toggle(0,false);
+  await expect(scope).toContainText('pirateface.co, https://openface.co');
+  await expect(scope).not.toContainText('huggingface.co');
+  await search.fill('another model');
+  await expect.poll(()=>state.searches.at(-1)).toMatchObject({query:'another model',offline:true});
+  await expect(card.getByRole('button',{name:'Review OpenFace metadata'})).toHaveCount(2);
+  await expect(card.getByRole('button',{name:'Keep a copy'})).toHaveCount(0);
+  expect(calls).toEqual([]);
+  await saved.uncheck();
+  await results('Sovereign · Pirate Face · OpenFace',['openface','pirate-face']);
+  await expect(switches[0]).not.toBeChecked();
+  await expect(switches[1]).toBeChecked();
+  await expect(switches[2]).toBeChecked();
+  expect(state.starts).toBe(0);
+  expect(state.plans).toBe(0);
+});
+
+test('a local path stays private until requested for that exact text and source choice',async({page})=>{
+  const state=await fixture(page,{enabled:true,downloads:true});
+  const calls:string[]=[];
+  page.on('request',request=>{
+    const match=new URL(request.url()).pathname.match(/\/api\/desktop-(hub|pirate-face|openface)-search$/);
+    if(match&&!request.postDataJSON().offline)calls.push(match[1]+' '+request.postDataJSON().query);
+  });
+  const path='/example/private/model.gguf';
+  await page.route('**/api/desktop-resolve-input',route=>route.fulfill({json:{
+    kind:'local_file',display_name:'model.gguf',local_path:route.request().postDataJSON().query,exists:true,
+  }}));
+  await page.goto('/');
+  const search=page.getByRole('searchbox',{name:'Search models'});
+  const online=page.getByRole('button',{name:'Search online',exact:true});
+  const saved=page.getByRole('checkbox',{name:'Search saved listings only'});
+  const scope=page.locator('#sovereign-search-meta');
+  await search.fill(path);
+  await expect(page.getByRole('button',{name:/Inspect & add/})).toBeEnabled();
+  await expect.poll(()=>state.searches.at(-1)).toMatchObject({offline:true,query:path});
+  await expect(scope).toContainText('local path');
+  await expect(scope).toContainText('huggingface.co, pirateface.co, https://openface.co');
+  expect(calls).toEqual([]);
+  await saved.check();
+  await expect(online).toHaveCount(0);
+  await saved.uncheck();
+  await online.click();
+  await expect(page.getByRole('button',{name:'Search again',exact:true})).toBeEnabled();
+  expect(calls.splice(0).sort()).toEqual(['hub '+path,'openface '+path,'pirate-face '+path]);
+  await page.getByRole('switch',{name:'Pirate Face',exact:true}).click();
+  await expect(scope).not.toContainText('pirateface.co');
+  await expect(online).toBeVisible();
+  await online.click();
+  await expect(page.getByRole('button',{name:'Search again',exact:true})).toBeEnabled();
+  expect(calls.splice(0).sort()).toEqual(['hub '+path,'openface '+path]);
+  for(const local of [String.raw`C:\private\folder`,path,'~/models','../folder',String.raw`\\computer\folder`,'weights.safetensors']){
+    await search.fill(local);
+    await expect(online).toBeVisible();
+    await expect.poll(()=>state.searches.at(-1)).toMatchObject({offline:true,query:local});
+  }
+  expect(calls).toEqual([]);
+  await search.fill(repo);
+  await expect(online).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Search again',exact:true})).toBeEnabled();
+  expect(calls.sort()).toEqual(['hub '+repo,'openface '+repo]);
+  expect(state.plans).toBe(0);
+  expect(state.starts).toBe(0);
+});
+
+test('an empty network search waits for the selected source and stays distinct from errors',async({page})=>{
+  await fixture(page,{otherSources:false,enabled:true});
+  let release!:()=>void;
+  const wait=new Promise<void>(resolve=>{release=resolve;});
+  await page.route('**/api/desktop-openface-search',async route=>{
+    await wait;
+    await route.fulfill({json:{total:0,results:[],next_offset:null}});
+  });
+  await page.goto('/');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('absent');
+  const retry=page.getByRole('button',{name:'Search again',exact:true});
+  const empty=page.getByText('No matches on the networks searched.');
+  await expect(page.getByText('Looking for model sources…')).toBeVisible();
+  await expect(retry).toBeDisabled();
+  await expect(empty).toHaveCount(0);
+  release();
+  await expect(empty).toBeVisible();
+  await page.route('**/api/desktop-openface-search',route=>route.fulfill({status:503,json:{error:'openface_unavailable'}}));
+  await retry.click();
+  await expect(page.getByRole('alert')).toContainText('OpenFace');
+  await expect(empty).toHaveCount(0);
+});
+
 test('saved metadata search and review work with online source disabled',async({page})=>{
   const state=await fixture(page,{otherSources:false});
   await page.goto('/');
-  await page.getByRole('checkbox',{name:'Search saved metadata only'}).check();
+  await page.getByRole('checkbox',{name:'Search saved listings only'}).check();
   await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
   await expect(page.getByRole('button',{name:'Review OpenFace metadata'})).toHaveCount(2);
   await page.getByRole('button',{name:'Review OpenFace metadata'}).first().click();
@@ -135,6 +278,7 @@ test('one Keep a copy chooses Hugging Face and pins only the matching archive',a
   const state=await fixture(page,{enabled:true,downloads:true});
   await page.emulateMedia({colorScheme:'light'});
   await page.goto('/');
+  await expect(page).toHaveURL('/');
   await expect(page).toHaveTitle(/Sovereign/);
   await expect(page.locator('vite-error-overlay')).toHaveCount(0);
   await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
@@ -146,9 +290,15 @@ test('one Keep a copy chooses Hugging Face and pins only the matching archive',a
   expect(state.plans).toBe(0);
   for(const theme of ['noon','night']){
     if(theme==='night')await page.getByRole('button',{name:'Change theme'}).click();
-    await keep.scrollIntoViewIfNeeded();
+    // The page changes instantly, but the card and button transition separately.
+    await expect(card).toHaveCSS('background-color',theme==='night'?'rgb(14, 20, 38)':'rgb(255, 255, 255)');
+    await expect(keep).toHaveCSS('background-color',theme==='night'?'rgb(255, 162, 74)':'rgb(240, 138, 36)');
+    await card.scrollIntoViewIfNeeded();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
-    if(process.env.OPENFACE_SHOTS)await page.screenshot({path:join(process.env.OPENFACE_SHOTS,`keep-${theme}-${info.project.name}.png`)});
+    if(process.env.OPENFACE_SHOTS){
+      await page.evaluate(()=>document.fonts.ready);
+      await page.screenshot({path:join(process.env.OPENFACE_SHOTS,`keep-${theme}-${info.project.name}.png`),animations:'disabled',scale:'css'});
+    }
   }
   await keep.click();
   await expect(page.getByRole('button',{name:'Start download'})).toBeEnabled();

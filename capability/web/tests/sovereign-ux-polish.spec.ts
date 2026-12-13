@@ -12,7 +12,7 @@ test('direct paste ignores reserved Hugging Face sections like datasets and spac
   await page.route('**/api/desktop-held-search',r=>r.fulfill({json:{source:'mirrors',results:[]}}));
   await page.route('**/api/desktop-hub-search',r=>r.fulfill({json:{source:'huggingface',results:[]}}));
   await page.goto('/');
-  const search=page.getByPlaceholder('Search by name, use, or paste a Hugging Face link');
+  const search=page.getByRole('searchbox',{name:'Search models'});
   await search.fill('https://huggingface.co/datasets/org/sample-data');
   await expect(page.getByRole('region',{name:'Direct model link'})).toHaveCount(0);
   await search.fill('https://huggingface.co/spaces/org/demo');
