@@ -220,6 +220,7 @@ def plan(ledger: MirrorLedger) -> dict[str, JsonValue]:
         "bittorrent": {
             "file_torrents": bool(native and native.file_torrents),
             "pirate_face": bool(native and native.pirate_face),
+            "openface": bool(native and native.openface),
         },
         "state": state.model_dump(mode="json"),
         "candidates": candidates,
@@ -1587,6 +1588,7 @@ def run_mirror(
                 state.native_policy.ipfs_binary
                 or state.native_policy.torrent
                 or state.native_policy.pirate_face
+                or state.native_policy.openface
                 or state.native_policy.file_torrents
             )
         ):

@@ -176,5 +176,70 @@ Go cancellation remains limited; ending the entire isolated engine is a
 separate lifecycle check. See the harness record for exact bounds.
 
 This is development conformance. Find still offers OpenFace metadata review
-only. Product receiving/sharing integration, public-network operation,
+only. Desktop/managed sharing controls, receiving, public-network operation,
 gateway acceptance and installed app qualification remain separate work.
+
+## Operator preview: share an exact held copy
+
+Core's unreleased operator API can share files that a mirror already holds in
+an explicitly reviewed OpenFace archive. It neither acquires missing files nor
+reports availability to OpenFace. OpenFace is off by default, independent of
+Sovereign and Pirate Face. Public peers can see the mirror's address and the
+torrent it participates in. This does not provide anonymity.
+
+Stop the mirror before configuring or approving. With the `bittorrent` extra,
+`mirror transports --dir MIRROR --openface --confirm-public-transports` allows
+this transport. This command replaces the native transport configuration;
+also name any other transports and limits you intend to keep. It starts no
+network session and clears the restart grant.
+
+Keep the original entry and metainfo from a reviewed catalog response, plus
+its exact `OpenFaceSelection` JSON (repository, full revision, scope/prefixes
+and both infohashes). Review them against the held Sovereign manifest:
+
+```sh
+model-preserve mirror openface-share --dir MIRROR --manifest MANIFEST \
+  --selection selection.json --entry entry.json --metainfo archive.torrent \
+  --source https://openface.co
+```
+
+The offline receipt includes `plan_id`, `binding_id`, `policy_id`, mapped file counts and
+public-peer consequences. To approve that exact review, repeat the command
+with `--expected-plan PLAN_ID --expected-policy POLICY_ID
+--confirm-public-peers`. A changed plan or policy refuses approval. A fresh
+explicit run or restart grant is required before uploading begins. The Python
+API provides the same `prepare`, `approve` and `withdraw` operations in
+`openface_sharing`; no download permission is inferred from this choice.
+
+Every mapped path, length and SHA-256 must belong to a held member with the
+exact repository and revision. Unheld files stay unmapped. Core checks original
+metadata and witness mathematics without enrolling keys, then checks actual
+torrent pieces before offering them. A partial archive can offer only complete
+verified pieces of its held files. No model-publisher or execution authority
+is granted. Outer tracker, WebSeed and bootstrap hints are stripped from the
+native OpenFace transport; both original documents are retained unchanged.
+The torrent's exact info bytes and v1/v2 identities are preserved. The ordinary
+native session's public DHT/discovery remains subject to the explicit transport
+choice; the loopback test profile disables it entirely.
+
+Identical Pirate Face/OpenFace mappings use one handle and one upload counter
+inside the existing persistent session. `mirror openface-withdraw --dir MIRROR
+--binding BINDING_ID` disables that binding without deleting held files or
+invalidating other providers' restart authority. The watchdog removes its
+permission between controller ticks. If another permission covers exactly the
+same files and routing, the handle continues. A smaller remaining mapping stops
+until rebuilt; withdrawing Pirate Face routing hints also forces a rebuild.
+Cooperative checks cannot retract already buffered traffic.
+While reconciliation is busy, the watchdog pauses uploads instead of waiting
+behind controller metadata or filesystem work.
+
+Original metadata and disabled bindings remain in a finite private store:
+32 bindings and 32 MiB of document data, charged against mirror disk limits
+with write headroom. Withdrawal does not free a slot. Re-enabling requires a
+fresh explicit review and invalidates restart authority. A monotonic local
+decision counter ensures an earlier review cannot undo a
+later withdrawal, including during metadata writes. Owner-state v9
+expresses these choices; older owners refuse it. Unused OpenFace fields do not
+change older wire encodings or policy IDs. Signed archives, kits and public
+listing schemas are unchanged. OpenFace gateway publication and heartbeat are
+not implemented by this preview.

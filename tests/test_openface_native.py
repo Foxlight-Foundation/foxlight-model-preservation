@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import errno
+import json
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -27,9 +29,12 @@ from foxlight_model_preservation.mirror_native import NativeMirrors, configure
 from foxlight_model_preservation.mirror_state import (
     MirrorLedger,
     grant_restart,
+    policy_id,
     restart_allowed,
 )
 from foxlight_model_preservation.models import FileIdentity
+from foxlight_model_preservation.openface import OpenFaceSelection
+from foxlight_model_preservation.openface_sharing import approve, prepare, withdraw
 from foxlight_model_preservation.operations import (
     BudgetExceeded,
     OperationCancelled,
@@ -64,6 +69,264 @@ def binary():
     assert binary is not None
     check_build(binary)
     return binary
+
+
+def approve_held_archive(home, packed, *, partial=False, pirate=False):
+    from openface_sharing_lab import held_copy
+
+    from foxlight_model_preservation.mirror_models import PirateFaceSeed
+    from foxlight_model_preservation.pirateface_seed import TORRENTS_DIRECTORY
+
+    model = packed.entry["manifest"]
+    model.update(
+        created_at="2026-12-12T00:00:00Z",
+        security={"status": "unknown", "has_pickle_files": False},
+    )
+    contents = {LARGE: packed.contents[LARGE]} if partial else packed.contents
+    ledger, identity = held_copy(
+        home, contents, repository=model["repo_id"], revision=model["revision"]
+    )
+    configure(ledger, openface=True, pirate_face=pirate)
+    selection = OpenFaceSelection(
+        repository=model["repo_id"],
+        revision=model["revision"],
+        infohash_v1=model["infohash_v1"],
+        infohash_v2=model["infohash_v2"],
+        subset=model["subset"],
+        part_index=model["part_index"],
+        part_total=model["part_total"],
+        include_prefixes=tuple(model["include_prefixes"]),
+    )
+    plan = prepare(
+        ledger,
+        identity,
+        selection,
+        entry=json.dumps(packed.entry).encode(),
+        metainfo=packed.swarm.data,
+        source="https://catalog.example",
+    )
+    approved = approve(ledger, plan, acknowledge_public_peers=True)
+    if pirate:
+        home = ledger.path / TORRENTS_DIRECTORY
+        home.mkdir(parents=True, exist_ok=True)
+        (home / (packed.swarm.infohash + ".torrent")).write_bytes(packed.swarm.data)
+        ledger.update(
+            lambda state: state.model_copy(
+                update={
+                    "pirate_face": {
+                        identity: PirateFaceSeed(
+                            repository=selection.repository,
+                            checked_at=state.clock_floor,
+                            listed=True,
+                            infohash=selection.infohash_v1,
+                            objects=approved.objects,
+                        )
+                    }
+                }
+            )
+        )
+    grant_restart(ledger, int(time.time()) + 3600)
+    return ledger, identity, approved
+
+
+@pytest.mark.parametrize(
+    "scope,partial",
+    [("full", False), ("full", True), ("weights", False), ("part", False)],
+)
+def test_explicit_openface_held_sharing_reaches_real_go_peer(
+    tmp_path, binary, scope, partial
+):
+    packed = archive(binary, tmp_path / "source", scope)
+    ledger, _identity, approved = approve_held_archive(
+        tmp_path / "held", packed, partial=partial
+    )
+    before = stored_snapshot(ledger.path / "store")
+    manager = NativeMirrors(ledger, authorized=restart_allowed, file_settings=SETTINGS)
+    manager.tick()
+    owner = manager.files
+    assert owner is not None
+    try:
+
+        def ready():
+            manager.tick()
+            return ledger.read().openface[approved.key].verified
+
+        wait_for(ready)
+        assert owner.status()["openface"] == 1
+        assert owner.status()["pirate_face"] == 0
+        with Peer(binary, tmp_path / "reader") as peer:
+            peer.add(packed)
+            peer.call("connect", peer=f"127.0.0.1:{owner.sharer.port()}")
+            for path in (
+                contents := (
+                    {LARGE: packed.contents[LARGE]} if partial else packed.contents
+                )
+            ):
+                target = tmp_path / "received" / path
+                peer.result(peer.fetch(packed, path, target), seconds=35)
+                assert digest(target.read_bytes()) == digest(contents[path])
+            handle = owner.sharer._pirate_face[packed.swarm.infohash][0]
+            assert handle.status().total_payload_download == 0
+            assert handle.status().total_payload_upload > 0
+            assert ledger.read().egress_day_used > 0
+        withdraw(ledger, approved.key)
+        wait_for(lambda: not owner.sharer.repository_shared(), seconds=3)
+        assert restart_allowed(ledger.read())
+    finally:
+        manager.close()
+    assert stored_snapshot(ledger.path / "store") == before
+
+
+def test_openface_withdrawal_keeps_same_pirateface_handle_and_accounting(
+    tmp_path, binary
+):
+    packed = archive(binary, tmp_path / "source")
+    ledger, identity, approved = approve_held_archive(
+        tmp_path / "held", packed, pirate=True
+    )
+    owner = FileSharing(ledger, authorized=restart_allowed, settings=SETTINGS)
+    try:
+
+        def ready():
+            owner.tick(ledger.read(), lambda _: True)
+            return (
+                ledger.read().openface[approved.key].verified
+                and ledger.read().pirate_face[identity].verified
+            )
+
+        wait_for(ready)
+        handle = owner.sharer._pirate_face[packed.swarm.infohash][0]
+        assert owner.sharer.repository_shared() == {packed.swarm.infohash}
+        before = policy_id(ledger.read())
+        withdraw(ledger, approved.key)
+        wait_for(lambda: not owner.sharer.repository_shared("openface"), seconds=3)
+        owner.tick(ledger.read(), lambda _: True)
+        assert owner.sharer._pirate_face[packed.swarm.infohash][0] == handle
+        assert owner.sharer.pirate_face_shared() == {packed.swarm.infohash}
+        assert policy_id(ledger.read()) == before and restart_allowed(ledger.read())
+        with Peer(binary, tmp_path / "reader") as peer:
+            peer.add(packed)
+            peer.call("connect", peer=f"127.0.0.1:{owner.sharer.port()}")
+            target = tmp_path / "received"
+            peer.result(peer.fetch(packed, LARGE, target), seconds=35)
+            assert digest(target.read_bytes()) == digest(packed.contents[LARGE])
+            assert owner.sharer.uploaded() >= len(packed.contents[LARGE])
+        assert ledger.read().egress_day_used >= owner.sharer.uploaded()
+    finally:
+        owner.close()
+
+
+def test_openface_outer_network_hints_are_removed_without_identity_change(
+    tmp_path, binary
+):
+    from foxlight_model_preservation.openface_sharing import read_mapping, transport
+    from foxlight_model_preservation.repository_torrent import read_repository_torrent
+
+    packed = archive(binary, tmp_path / "source")
+    top = lt.bdecode(packed.swarm.data)
+    top.update(
+        {
+            b"announce": b"https://tracker.example/announce",
+            b"url-list": [b"https://web.example/"],
+            b"nodes": [[b"node.example", 1]],
+            b"comment": b"untrusted",
+        }
+    )
+    packed.swarm = replace(packed.swarm, data=bytes(lt.bencode(top)))
+    ledger, _identity, approved = approve_held_archive(tmp_path / "held", packed)
+    original = read_mapping(ledger, approved)
+    sanitized = transport(original, approved.selection.repository)
+    assert original.data == packed.swarm.data
+    assert digest(original.data) == approved.torrent_sha256
+    assert (
+        read_repository_torrent(original.data).v2
+        == read_repository_torrent(sanitized.data).v2
+    )
+    assert set(lt.bdecode(sanitized.data)) <= {b"info", b"piece layers"}
+    assert original.infohash == sanitized.infohash
+
+
+def test_corrupt_held_openface_object_cannot_enable_sharing(tmp_path, binary):
+    packed = archive(binary, tmp_path / "source")
+    ledger, _identity, approved = approve_held_archive(tmp_path / "held", packed)
+    target = ledger.path / "store" / object_path(digest(packed.contents[LARGE]))
+    target.chmod(0o600)
+    target.write_bytes(b"x" * len(packed.contents[LARGE]))
+    owner = FileSharing(ledger, authorized=restart_allowed, settings=SETTINGS)
+    try:
+
+        def refused():
+            owner.tick(ledger.read(), lambda _: True)
+            return ledger.read().openface[approved.key].error
+
+        assert "copy_differs" in wait_for(refused)
+        assert not owner.sharer.repository_shared()
+        assert owner.sharer.uploaded() == 0
+    finally:
+        owner.close()
+
+
+def test_withdrawing_unique_openface_files_rebuilds_a_smaller_pirateface_mapping(
+    tmp_path, binary
+):
+    packed = archive(binary, tmp_path / "source")
+    ledger, identity, approved = approve_held_archive(
+        tmp_path / "held", packed, pirate=True
+    )
+
+    def narrow(state):
+        record = state.pirate_face[identity]
+        objects = tuple(
+            None if file.path == LARGE else item
+            for file, item in zip(packed.swarm.files, record.objects, strict=True)
+        )
+        return state.model_copy(
+            update={
+                "pirate_face": {
+                    identity: record.model_copy(update={"objects": objects})
+                }
+            }
+        )
+
+    ledger.update(narrow)
+    owner = FileSharing(ledger, authorized=restart_allowed, settings=SETTINGS)
+    try:
+
+        def ready():
+            owner.tick(ledger.read(), lambda _: True)
+            return ledger.read().openface[approved.key].verified
+
+        wait_for(ready)
+        before = owner.sharer._pirate_face[packed.swarm.infohash][0]
+        withdraw(ledger, approved.key)
+        wait_for(lambda: not owner.sharer.repository_shared(), seconds=3)
+
+        def rebuilt():
+            owner.tick(ledger.read(), lambda _: True)
+            return owner.sharer.pirate_face_check(packed.swarm.infohash)[1]
+
+        wait_for(rebuilt)
+        assert owner.sharer._pirate_face[packed.swarm.infohash][0] != before
+        assert (
+            len(owner.sharer._pirate_face_mappings[packed.swarm.infohash])
+            == len(packed.contents) - 1
+        )
+        with Peer(binary, tmp_path / "reader") as peer:
+            peer.add(packed)
+            peer.call("connect", peer=f"127.0.0.1:{owner.sharer.port()}")
+            request = peer.fetch(packed, LARGE, tmp_path / "not-allowed", seconds=10)
+            wait_for(lambda: peer.call("stats")["peers"] > 0, seconds=5)
+            time.sleep(1)
+            assert peer.call("stats")["read"] == 0
+            peer.call("cancel", target=request)
+        assert (
+            owner.sharer._pirate_face[packed.swarm.infohash][0]
+            .status()
+            .total_payload_download
+            == 0
+        )
+    finally:
+        owner.close()
 
 
 def test_go_driver_refuses_external_peers_and_routing_hints(tmp_path, binary):

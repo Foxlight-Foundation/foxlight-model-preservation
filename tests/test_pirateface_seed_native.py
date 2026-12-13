@@ -478,6 +478,9 @@ def test_revoking_copy_drops_its_objects_from_active_pirate_face_mapping(
             assert swarm.infohash not in sharer.pirate_face_shared()
             return
         assert outcome.verified and outcome.error is None
+        # Reconcile between controller ticks too: a stale record's unowned
+        # object must not make the watchdog stop this valid filtered mapping.
+        manager.files.spend(sharer)
         active = sharer._pirate_face_mappings[swarm.infohash]
         assert active == tuple(
             (

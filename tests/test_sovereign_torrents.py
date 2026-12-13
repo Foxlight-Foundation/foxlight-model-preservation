@@ -352,6 +352,48 @@ def test_unreadable_ledger_pauses_uploads_until_authority_can_be_checked(
         owner.close()
 
 
+def test_busy_repository_reconciliation_pauses_without_blocking_the_watchdog(
+    tmp_path, capture
+):
+    ledger, sharing = _limited(tmp_path, capture, None, None)
+    session = _Session()
+    permit = threading.Event()
+    permit.set()
+    sharing._authorized = lambda _state: permit.is_set()
+    sharing.spend(session)
+    assert not session.paused
+    busy, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def reconcile():
+        with sharing.repositories._lock:
+            busy.set()
+            assert release.wait(10)
+
+    def spend():
+        sharing.spend(session)
+        done.set()
+
+    controller = threading.Thread(target=reconcile)
+    watchdog = threading.Thread(target=spend)
+    controller.start()
+    try:
+        assert busy.wait(5)
+        watchdog.start()
+        assert done.wait(5), "watchdog waited behind reconciliation"
+        assert session.paused and sharing.paused
+        permit.clear()
+    finally:
+        release.set()
+        controller.join(5)
+        if watchdog.ident is not None:
+            watchdog.join(5)
+    sharing.spend(session)
+    assert session.paused
+    permit.set()
+    sharing.spend(session)
+    assert not session.paused
+
+
 def test_without_upload_totals_sharing_is_never_slowed_and_is_counted(
     tmp_path: Path, capture
 ) -> None:

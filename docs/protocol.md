@@ -115,6 +115,20 @@ owners refuse v5; unchanged complete stores and kits remain independently usable
 by existing archive readers. Legacy source selections without an original private
 record still require their published wrapper for offline recovery.
 
+Owner-state v9 adds independent exact OpenFace held-file sharing choices. Its
+local binding digest uses the `sovereign.openface-sharing.v1` domain and includes
+the selected repository/revision/scope, both torrent identities, original
+metadata digests and lengths, source and exact manifest/object mapping.
+Checking receipts grant no authority. Disabling a binding narrows the existing
+restart grant; a fresh explicit approval is required to re-enable it and clears
+restart permission. A separate `sovereign.openface-sharing-review.v1` digest
+binds the exact binding, policy and monotonic local decision counter, so an
+older review cannot undo a later withdrawal. The counter stays outside binding
+and restart identity. Older owners refuse v9. With OpenFace unused, legacy wire
+encodings and policy IDs remain unchanged. This local extension changes no
+signed archive, kit, publisher-trust or public-listing format. See the
+[operator preview](openface.md#operator-preview-share-an-exact-held-copy).
+
 Restore verifies the store, copies and verifies each declared file into a fresh
 private tree, then publishes that tree into a newly reserved empty destination.
 It refuses existing destinations and never adds files to an existing installation.
