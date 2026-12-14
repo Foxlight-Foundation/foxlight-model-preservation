@@ -120,6 +120,7 @@ from .presentation import (
     metadata_page,
     search_words,
 )
+from .recovery import Recovery, review_request, same_selection
 from .selection import (
     NOTICE,
     NOTICE_PATH,
@@ -191,6 +192,15 @@ class Job(Record):
     output: str | None = None
     receipt: dict[str, JsonValue] | None = None
     request_sha256: str | None = None
+
+    @property
+    def activity_id(self) -> str:
+        """A resumed save has a fresh request receipt but one Activity row."""
+        if self.kind == "receive" and self.receipt:
+            parent = self.receipt.get("download_id")
+            if isinstance(parent, str):
+                return parent
+        return self.job_id
 
 
 class Journal(Record):
@@ -359,6 +369,7 @@ class LocalOwner:
             self._controls: dict[str, OperationControl] = {}
             self._progress: dict[str, Progress] = {}
             self._totals: dict[str, int | None] = {}
+            self._resume_choices: dict[str, bool] = {}
             # In-memory-only per-job write tokens (never persisted on disk).
             self._ephemeral_tokens: dict[str, str] = {}
             # Per running save: bytes of finished files, and the resume buffer
@@ -808,8 +819,11 @@ class LocalOwner:
             self._check()
             if not 0 <= offset <= 2**31:
                 raise PreservationError("invalid_page")
+            # The last attempt represents the whole download. Keep all request
+            # receipts so repeated Start requests still return their own outcome.
+            latest = {job.activity_id: job for job in self._journal.jobs}
             recent = sorted(
-                self._journal.jobs, key=lambda job: job.created_at, reverse=True
+                latest.values(), key=lambda job: job.created_at, reverse=True
             )
             history = self._history_names()
             selected = recent[offset : offset + 48]
@@ -834,6 +848,7 @@ class LocalOwner:
                 [
                     {
                         **item.model_dump(mode="json"),
+                        "can_resume": self._can_resume(item),
                         "stage": self._progress[item.job_id].stage
                         if item.job_id in self._progress
                         else item.state,
@@ -1140,10 +1155,19 @@ class LocalOwner:
             selected = [str(item) for item in identifiers]
         else:
             raise PreservationError("invalid_control")
+        groups = {self._job(identifier).activity_id for identifier in selected}
+        selected.extend(
+            job.job_id for job in self._journal.jobs if job.activity_id in groups
+        )
+        active = {
+            job.activity_id
+            for job in self._journal.jobs
+            if job.state in {"queued", "running"} or job.job_id in self._controls
+        }
         removed: set[str] = set()
         for identifier in dict.fromkeys(selected):
             job = self._job(identifier)
-            if job.state in {"queued", "running"} or job.job_id in self._controls:
+            if job.activity_id in active:
                 continue
             # Replays of this request stay recognised after it leaves Activity.
             atomic_bytes(
@@ -1375,15 +1399,33 @@ class LocalOwner:
             self._root, "terms-acceptance/" + job_id + ".json", encode_record(record)
         )
 
-    def _plan(self, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    @staticmethod
+    def _try_origin(plan: dict[str, JsonValue]) -> bool:
+        return plan.get("origin") != "pirateface" and not (
+            plan.get("origin") == "openface"
+            and plan.get("origin_confirmed") is not True
+        )
+
+    def _plan(
+        self,
+        value: dict[str, JsonValue],
+        *,
+        download: tuple[Recipe, dict[tuple[str, str, str], ArtifactFile]] | None = None,
+    ) -> dict[str, JsonValue]:
         if value.get("kind") in {"receive", "source_receive"}:
             # This is the same conservative reserve enforced again by the
             # worker, observed now so the person can choose before downloading.
             selected_bytes = cast(int, value["size_bytes"])
+            free = self.library.free_bytes()
+            required = working_space(selected_bytes)
+            if download is not None and free is not None and free < required:
+                required -= self._recovery(value).retained_bytes(
+                    *download, origin=self._try_origin(value)
+                )
             value = {
                 **value,
-                "required_free_bytes": working_space(selected_bytes),
-                "free_bytes": self.library.free_bytes(),
+                "required_free_bytes": required,
+                "free_bytes": free,
             }
         if value.get("kind") == "receive":
             peer_sources: list[JsonValue] = []
@@ -1395,7 +1437,9 @@ class LocalOwner:
                 peer_sources.append("pirateface")
             if peer_sources:
                 value["peer_sources"] = peer_sources
-        value = {**value, "expires_at": int(time.time()) + 600}
+        return self._store_review({**value, "expires_at": int(time.time()) + 600})
+
+    def _store_review(self, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
         from ..models import MAX_METADATA_BYTES
 
         if len(identity_json(value)) > MAX_METADATA_BYTES:
@@ -1425,6 +1469,8 @@ class LocalOwner:
         """Validate explicit view controls; never accept arbitrary API forwarding."""
         # An unavailable NAS can block OS filesystem calls. Do not hold the
         # owner's receipt/search lock while inspecting an explicitly chosen path.
+        if action == "plan" and set(body) == {"resume_job_id"}:
+            return self._resume_plan(str(body["resume_job_id"]))
         if action == "resolve-input" and set(body) == {"query"}:
             if not isinstance(body["query"], str):
                 raise PreservationError("invalid_control")
@@ -2357,7 +2403,8 @@ class LocalOwner:
                                 if file.path != NOTICE_PATH
                             ),
                             "source": "huggingface.co and public HTTPS CDN redirects",
-                        }
+                        },
+                        download=(recipe, selected_files),
                     )
                 if kind in {"kit_export", "restore"} and set(body) == {
                     "kind",
@@ -2692,6 +2739,16 @@ class LocalOwner:
             >= 256
         ):
             raise PreservationError("sovereign_library_capacity_reached")
+        receipt: dict[str, JsonValue] | None = None
+        if plan["kind"] == "receive" and "resume_job_id" in plan:
+            prior = self._job(str(plan["resume_job_id"]))
+            if self._stopped_plan(prior) is None or any(
+                other.activity_id == prior.activity_id
+                and other.created_at > prior.created_at
+                for other in self._journal.jobs
+            ):
+                raise PreservationError("plan_changed")
+            receipt = {"download_id": prior.activity_id}
         self._archive_history()
         job = Job(
             job_id=digest(
@@ -2704,6 +2761,7 @@ class LocalOwner:
             created_at=time.time(),
             name=str(plan["name"]),
             request_sha256=request_sha256,
+            receipt=receipt,
         )
         self._journal = self._journal.model_copy(
             update={"jobs": (*self._journal.jobs, job)}
@@ -3240,6 +3298,73 @@ class LocalOwner:
                 destination.unlink()
         return False
 
+    def _stopped_plan(self, job: Job) -> dict[str, JsonValue] | None:
+        """Read the original review for an inactive, unpublished Find download."""
+        if (
+            job.kind != "receive"
+            or job.state not in {"failed", "cancelled", "interrupted"}
+            or job.job_id in self._controls
+            or any(copy.copy_id == job.job_id for copy in self._journal.copies)
+        ):
+            return None
+        try:
+            raw = read_metadata(self._root, "plans/" + job.plan_id + ".json")
+            previous = strict_json(raw)
+        except (OSError, ValueError):
+            return None
+        if (
+            isinstance(previous, dict)
+            and digest(raw) == job.plan_id
+            and previous.get("kind") == "receive"
+            and previous.get("origin") != "local"
+        ):
+            return previous
+        return None
+
+    def _can_resume(self, job: Job) -> bool:
+        # Activity polls frequently. Read large, immutable plans once, then
+        # revalidate the actual request on click.
+        if job.kind != "receive" or job.state not in {
+            "failed",
+            "cancelled",
+            "interrupted",
+        }:
+            return False
+        if job.job_id not in self._resume_choices:
+            self._resume_choices[job.job_id] = (
+                review_request(self._stopped_plan(job) or {}) is not None
+            )
+        return self._resume_choices[job.job_id]
+
+    def _resume_plan(self, identifier: str) -> dict[str, JsonValue]:
+        with self._lock:
+            self._check()
+            previous = self._stopped_plan(self._job(identifier))
+            request = review_request(previous) if previous else None
+            if previous is None or request is None:
+                raise PreservationError("job_unavailable")
+        # All network work, including fresh access checks, is outside the lock.
+        self._data()
+        current = self.control("plan", request)
+        if not same_selection(previous, current):
+            raise PreservationError("plan_changed")
+        key = str(current["plan_id"])
+        raw = read_metadata(self._root, "plans/" + key + ".json")
+        full = strict_json(raw)
+        if not isinstance(full, dict) or digest(raw) != key:
+            raise PreservationError("plan_changed")
+        return self._store_review({**full, "resume_job_id": identifier})
+
+    def _recovery(self, plan: dict[str, JsonValue]) -> Recovery:
+        """Limit reuse to the current drive and stopped saves of this selection."""
+        stopped: list[str] = []
+        for prior in reversed(self._journal.jobs):
+            if prior.name == plan["name"]:
+                previous = self._stopped_plan(prior)
+                if previous is not None and same_selection(previous, plan):
+                    stopped.append(prior.job_id)
+        return Recovery(self._data(), tuple(stopped))
+
     def _save_file(
         self,
         repository: str,
@@ -3255,6 +3380,7 @@ class LocalOwner:
         origin: bool = True,
         origin_only: bool = False,
         job_id: str | None = None,
+        recovery: Recovery | None = None,
     ) -> str:
         """Download one signed catalog file, falling back to mirrors by its hash.
 
@@ -3269,7 +3395,21 @@ class LocalOwner:
         key = (file.object_id or "").removeprefix("sha256:") or digest(
             file.path.encode()
         )
+
+        def check_drive() -> None:
+            if recovery is not None and self._data() != recovery.library:
+                raise StorageFailed("library_storage_unavailable")
+
+        check_drive()
         if file.object_id is not None and file.object_id.startswith("sha256:"):
+            if recovery is not None and recovery.take(
+                destination.relative_to(staging.parent).as_posix(),
+                key,
+                file.size_bytes,
+                destination,
+                control,
+            ):
+                return "local"
             if self._reuse_local_object(key, file.size_bytes, destination, control):
                 return "local"
         with contextlib.ExitStack() as held:
@@ -3291,10 +3431,22 @@ class LocalOwner:
                 min(MAX_TOTAL_BYTES, file.size_bytes * 4 + 64 * 1024**2)
             )
 
+            # A retry may restart at zero when an origin ignores Range.
+            # Convert cumulative network traffic back to bytes actually kept.
+            base = _size(partial)
+
             def primary(worker: OperationControl) -> str:
                 nonlocal origin_error
+
+                def starting_at(offset: int) -> None:
+                    nonlocal base
+                    base = offset - worker.progress.bytes_received
+
                 stalls = 0
                 while stalls < ORIGIN_STALLS:
+                    worker.checkpoint()
+                    if origin_error is not None:
+                        check_drive()
                     before = _size(partial)
                     try:
                         download_file(
@@ -3306,6 +3458,7 @@ class LocalOwner:
                             deadline=deadline,
                             partial=partial,
                             token=self._hub_token(),
+                            on_offset=starting_at,
                         )
                         return "origin"
                     except OperationError:
@@ -3324,15 +3477,27 @@ class LocalOwner:
                         if isinstance(error, OSError):
                             _check_write_failure(error)
                         origin_error = error
+                    check_drive()
                     # Large files over home connections drop now and then: keep
                     # resuming while each attempt gets further, and give up only
                     # after several attempts in a row add nothing.
                     stalls = 0 if _size(partial) > before else stalls + 1
                     if stalls < ORIGIN_STALLS:
-                        _pause(worker, deadline, min(60.0, 5.0 * 2**stalls))
+                        # Reconnect quickly after a productive transfer. Keep
+                        # the longer backoff for an explicit server refusal.
+                        delay = 0.25 if not stalls else 2.0 ** (stalls - 1)
+                        if isinstance(origin_error, OriginHTTPError):
+                            delay = min(60.0, 5.0 * 2**stalls)
+                        _pause(worker, deadline, delay)
                 raise SourcesExhausted("origin_unavailable") from origin_error
 
             def fallback(target: Path, worker: OperationControl) -> str:
+                worker.checkpoint()
+                check_drive()
+                if recovery is not None:
+                    recovery.resume_mirror(
+                        key, file.size_bytes, staging / "mirror" / ".partial" / key
+                    )
                 try:
                     return self._save_from_mirrors(
                         file,
@@ -3390,7 +3555,7 @@ class LocalOwner:
                 return free is not None and free >= 2 * file.size_bytes + 64 * 1024**2
 
             if origin:
-                remaining = file.size_bytes - _size(partial)
+                remaining = file.size_bytes - base
                 try:
                     if origin_only or not signed or remaining < adaptive.MINIMUM_FILE:
                         return primary(control)
@@ -3399,7 +3564,8 @@ class LocalOwner:
                         source = adaptive.compete(
                             control,
                             deadline=deadline,
-                            remaining=remaining,
+                            size=file.size_bytes,
+                            origin_base=lambda: base,
                             origin=primary,
                             alternate=challenge,
                             can_compete=room,
@@ -3716,10 +3882,19 @@ class LocalOwner:
                 self.catalog.verify_current(proof, card.card_id)
         selected_bytes = cast(int, plan["size_bytes"])
         free = self.library.free_bytes()
-        # Unknown (the drive didn't answer in time): each write checks again.
-        if free is not None and free < working_space(selected_bytes):
-            raise PreservationError("insufficient_space")
-        work = self._work(job.job_id)
+        recovery = self._recovery(plan)
+        required = working_space(selected_bytes)
+        # A fresh review cannot reserve bytes. Recheck the drive and scratch.
+        if free is not None and free < required:
+            if (
+                free
+                + recovery.retained_bytes(
+                    recipe, selected_files, origin=self._try_origin(plan)
+                )
+                < required
+            ):
+                raise PreservationError("insufficient_space")
+        work = recovery.library / "work" / job.job_id
         with directory(work, create=True):
             pass
         sources: dict[str, Path] = {}
@@ -3763,13 +3938,10 @@ class LocalOwner:
                         preferred=holders,
                         swarm=swarm,
                         # Hugging Face no longer has a rescued model.
-                        origin=plan.get("origin") != "pirateface"
-                        and not (
-                            plan.get("origin") == "openface"
-                            and plan.get("origin_confirmed") is not True
-                        ),
+                        origin=self._try_origin(plan),
                         origin_only=plan.get("origin_only") is True,
                         job_id=job.job_id,
+                        recovery=recovery,
                     )
                     supplied[source] = supplied.get(source, 0) + 1
                     finished = self._kept.get(job.job_id, (0, None))[0]
@@ -4056,7 +4228,8 @@ class LocalOwner:
                 "members": [pinned.repository],
                 "size_bytes": size,
                 "source": "the Pirate Face swarm (public BitTorrent peers)",
-            }
+            },
+            download=(recipe, selected_files),
         )
 
     def _hub_control(
@@ -4522,7 +4695,8 @@ class LocalOwner:
                     else "computers sharing it over BitTorrent"
                 )
                 + ", and huggingface.co while it still has the same files",
-            }
+            },
+            download=(recipe, selected),
         )
 
     def _hub_token_user(self) -> str | None:
@@ -4646,6 +4820,8 @@ class LocalOwner:
             {
                 "kind": "receive",
                 "origin": "openface",
+                "selection_id": key,
+                "expected_source": source,
                 "name": recipe.name,
                 "repository": repository,
                 "revision": revision,
@@ -4679,7 +4855,8 @@ class LocalOwner:
                 "members": [repository],
                 "size_bytes": sum(size for size, _ in exact.values()),
                 "source": "OpenFace archive",
-            }
+            },
+            download=(recipe, files),
         )
 
     def _hub_plan(
@@ -4699,7 +4876,7 @@ class LocalOwner:
             pinned, selected, OperationControl(), token=self._hub_token()
         )
         licence = licence or pinned.licence
-        recipe, _ = hub_recipe(
+        recipe, selected_files = hub_recipe(
             pinned.repository,
             pinned.revision,
             exact,
@@ -4754,7 +4931,8 @@ class LocalOwner:
                 "members": [pinned.repository],
                 "size_bytes": size,
                 "source": "huggingface.co and public HTTPS CDN redirects",
-            }
+            },
+            download=(recipe, selected_files),
         )
 
     def _record_copy(self, job: Job, copy: Copy) -> None:

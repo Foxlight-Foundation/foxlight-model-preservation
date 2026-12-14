@@ -9,7 +9,7 @@ import socket
 import ssl
 import time
 from collections.abc import Callable, Generator, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import BinaryIO, TypeVar
@@ -204,6 +204,35 @@ class PinnedConnection(http.client.HTTPConnection):
 
 
 @contextmanager
+def read_response(
+    connection: http.client.HTTPConnection, control: OperationControl | None
+) -> Generator[http.client.HTTPResponse]:
+    """Interrupt stalled headers or body reads without racing socket close.
+
+    Capture the socket before getresponse: a Connection: close reply transfers
+    its lifetime to the response. Shut down the transport only, leaving TLS
+    state, file objects and cleanup to their owning thread.
+    """
+    channel = getattr(connection, "sock", None)
+    with ExitStack() as scope:
+        if control is not None and isinstance(channel, socket.socket):
+
+            def interrupt() -> None:
+                with suppress(OSError):
+                    socket.socket.shutdown(channel, socket.SHUT_RDWR)
+
+            scope.enter_context(control.interruptible(interrupt))
+        try:
+            received = connection.getresponse()
+            scope.callback(received.close)
+            yield received
+        except (OSError, http.client.HTTPException):
+            if control is not None:
+                control.checkpoint()
+            raise
+
+
+@contextmanager
 def response(
     source: str,
     relative: str,
@@ -290,14 +319,14 @@ def response(
         connection.request("GET", path, headers=headers)
         if control is not None:
             connection.checkpoint()
-        received = connection.getresponse()
-        if control is not None:
-            connection.checkpoint()
-        if received.status not in {200, 206}:
-            raise MirrorHTTPError(received.status)
-        if received.getheader("Content-Encoding", "identity") != "identity":
-            raise PreservationError("encoded mirror responses are not supported")
-        yield received
+        with read_response(connection, control) as received:
+            if control is not None:
+                connection.checkpoint()
+            if received.status not in {200, 206}:
+                raise MirrorHTTPError(received.status)
+            if received.getheader("Content-Encoding", "identity") != "identity":
+                raise PreservationError("encoded mirror responses are not supported")
+            yield received
     except http.client.HTTPException as error:
         raise MirrorProtocolError("mirror HTTP response framing failed") from error
     finally:
@@ -390,6 +419,7 @@ def _bounded_copy(
             budget.abandon()
             raise
         if not chunk:
+            control.checkpoint()
             raise PreservationError("mirror ended before the expected file length")
         budget.consume(len(chunk))
         control.advance(received=len(chunk))
@@ -447,7 +477,7 @@ def _download(
                     )
         else:
             with response(
-                source, object_path(file.sha256), policy, offset=offset
+                source, object_path(file.sha256), policy, offset=offset, control=control
             ) as received:
                 if received.status == 200:
                     offset = 0

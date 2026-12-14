@@ -227,7 +227,7 @@ class HTTPObservations:
                 )
 
         @contextmanager
-        def observed_response(source, relative, policy, *, offset=0):
+        def observed_response(source, relative, policy, *, offset=0, control=None):
             self.client_request += 1
             request = self.client_request
             self.active_request = request
@@ -240,7 +240,9 @@ class HTTPObservations:
                 offset=offset,
             )
             try:
-                with response(source, relative, policy, offset=offset) as incoming:
+                with response(
+                    source, relative, policy, offset=offset, control=control
+                ) as incoming:
                     length = incoming.getheader("Content-Length", "")
                     content_range = incoming.getheader("Content-Range", "")
                     matched = re.fullmatch(

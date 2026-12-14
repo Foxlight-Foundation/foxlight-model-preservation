@@ -6,7 +6,7 @@ import math
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from threading import Event
+from threading import Event, Lock
 from typing import ClassVar, Literal, final
 
 from pydantic import Field
@@ -169,6 +169,8 @@ class OperationControl:
         if not math.isfinite(interval_seconds) or interval_seconds < 0:
             raise ValueError("progress interval must be finite and nonnegative")
         self._cancelled = Event()
+        self._wake_lock = Lock()
+        self._wake: set[Callable[[], None]] = set()
         self._observer = observer
         self._interval = interval_seconds
         self._last_report = 0.0
@@ -185,7 +187,27 @@ class OperationControl:
 
     def cancel(self) -> None:
         """Request cooperative stop; the worker's terminal outcome confirms it."""
-        self._cancelled.set()
+        with self._wake_lock:
+            if not self._cancelled.is_set():
+                self._cancelled.set()
+                for wake in self._wake:
+                    wake()
+
+    @contextmanager
+    def interruptible(self, wake: Callable[[], None]) -> Generator[None]:
+        """Wake a blocking read on cancellation, only while its resource is live.
+
+        The callback runs under the cancellation lock. It must neither block,
+        raise nor call back into the control. Forked attempts share the lock.
+        """
+        with self._wake_lock:
+            self.checkpoint()
+            self._wake.add(wake)
+        try:
+            yield
+        finally:
+            with self._wake_lock:
+                self._wake.discard(wake)
 
     def fork(self, *, provisional: bool = False) -> OperationControl:
         """Return a fresh control for one nested invocation of a retrying worker.
@@ -202,6 +224,7 @@ class OperationControl:
         """
         child = OperationControl(self._observer, interval_seconds=self._interval)
         child._cancelled = self._cancelled
+        child._wake_lock, child._wake = self._wake_lock, self._wake
         child._deadline = self._deadline
         child._provisional = provisional
         return child
