@@ -206,9 +206,19 @@ def _finish(owner: LocalOwner, receipt: dict[str, object], seconds: float = 60) 
 
 def _serve_origin(monkeypatch: pytest.MonkeyPatch, fake: FakeHub) -> None:
     def from_fake(
-        repository, revision, file, destination, control, *, deadline, partial, token
+        repository,
+        revision,
+        file,
+        destination,
+        control,
+        *,
+        deadline,
+        partial,
+        token,
+        on_offset,
     ):
         assert (repository, revision) == (REPO, REVISION)
+        on_offset(0)
         destination.write_bytes(fake.files[file.path][0])
 
     monkeypatch.setattr(owner_module, "download_file", from_fake)

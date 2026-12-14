@@ -160,12 +160,24 @@ view closes.
 
 A running save shows a ring per stage (for example Download, Check & sign and
 Store), the active stage's percentage, bytes, speed and estimated time left, and
-**Stop**. A save interrupted earlier picks up where it stopped when it is
-started again: it first re-reads the part already downloaded (shown as
-"Checking the part downloaded earlier", with its own **Stop**), then downloads
-only the rest. **Remove from Activity** removes one finished entry (for a kit
-export, also the kit file Sovereign kept for it); **Clear finished** removes all
-finished entries after a second click. Neither deletes a saved copy. After a
+**Stop**. After a restart or a lost connection, choose **Resume download**
+in **Activity** to review the same Find selection again. Reconnect the Library
+drive first if needed. Reopening the app never restarts a download by itself.
+Sovereign checks access, terms and source permissions again. If the selection
+has changed, return to Find.
+
+On the same drive, Sovereign checks finished files against their expected
+length and SHA-256 before moving them into the new save. A partial download
+can continue from the first missing byte when the server supports it.
+If space is tight, Sovereign counts overlapping bytes only once. When only
+the remainder of a mirror download fits, it resumes that transfer directly.
+Gated models still use Hugging Face only. Sovereign checks the whole file
+before saving it. A server that ignores a
+range request or a file that fails verification may require a fresh download.
+Keep the stopped entry until the save finishes. **Remove from Activity**
+discards that job’s working files and any kit prepared for download.
+**Clear finished** removes all finished entries after a second click.
+Neither deletes a saved copy. After a
 save of a model whose licence is on the sharing list, while sharing is off,
 Activity asks once **Help keep this model available?**: **Review sharing**
 opens the sharing review for that model, **Not now** is never asked again, and
@@ -660,9 +672,12 @@ six-second windows. If more than 30 seconds appear to remain and the rate
 is below 8 MiB/s or a third of the previous peak, it can try one additional
 transfer alongside the original. This needs free space for two copies of
 that file plus 64 MiB. The additional path tries community mirrors and then
-permitted peers under one allowance. It can use extra bandwidth. If a second
-transfer still trails after a full sample of data and has no significant speed
-advantage, Sovereign stops it. A later origin failure can still trigger the
+permitted peers under one allowance. It can use extra bandwidth. After the second
+transfer starts delivering bytes, Sovereign compares both rates every two
+seconds. If the second transfer trails a moving origin, it must project
+more than a ten percent speed advantage for the remaining work to continue.
+The comparison accounts for bytes kept before a restart. A later origin
+failure can still trigger the
 ordinary fallback, using only the remaining transfer allowance. The first
 complete, verified file wins. Sovereign stops the other transfer and keeps
 a single copy. It never combines unverified fragments from different sources.

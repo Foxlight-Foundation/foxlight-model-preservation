@@ -22,11 +22,24 @@ def slow(remaining: int, received: int, seconds: float, peak: float) -> bool:
     return remaining > 30 * rate and rate < max(8 * 1024**2, peak / 3)
 
 
+def keep_both(size: int, kept: int, other: int, gained: int, other_gained: int) -> bool:
+    """Give a challenger time only if it can plausibly finish first.
+
+    Compare remaining work at the two observed rates. A resumed origin may
+    have a substantial lead. Require a ten percent margin to pay for running
+    both, but never abandon an alternative while the origin is stalled.
+    """
+    if gained <= 0 or other >= kept:
+        return True
+    return (size - kept) * other_gained * 10 > (size - other) * gained * 11
+
+
 def compete(
     control: OperationControl,
     *,
     deadline: float,
-    remaining: int,
+    size: int,
+    origin_base: Callable[[], int],
     origin: Callable[[OperationControl], str],
     alternate: Callable[[OperationControl], str],
     can_compete: Callable[[], bool],
@@ -79,7 +92,11 @@ def compete(
                     other = extra.get()
                     other_bytes = other.bytes_received
                     if other_bytes and comparison is None:
-                        comparison = time.monotonic(), received, other_bytes
+                        comparison = (
+                            time.monotonic(),
+                            origin_base() + received,
+                            other_bytes,
+                        )
                     if observe_alternate is not None:
                         observe_alternate(other.bytes_received)
                 for result in done:
@@ -102,15 +119,18 @@ def compete(
                 # if it remains behind and isn't gaining on the original.
                 if comparison is not None and len(active) == 2 and not parked:
                     began, head, tail = comparison
-                    if time.monotonic() - began >= SAMPLE_SECONDS:
-                        if (
-                            received > head
-                            and received > other_bytes
-                            and (other_bytes - tail) * 10 <= (received - head) * 11
+                    if time.monotonic() - began >= min(SAMPLE_SECONDS, 2.0):
+                        kept = origin_base() + received
+                        if not keep_both(
+                            size, kept, other_bytes, kept - head, other_bytes - tail
                         ):
                             parked = True
                             secondary.cancel()
-                        comparison = time.monotonic(), received, other_bytes
+                        comparison = (
+                            time.monotonic(),
+                            origin_base() + received,
+                            other_bytes,
+                        )
                 elapsed = time.monotonic() - started
                 if (
                     not tried
@@ -119,7 +139,7 @@ def compete(
                     and elapsed >= SAMPLE_SECONDS
                 ):
                     gained = received - sampled
-                    if slow(remaining - received, gained, elapsed, peak):
+                    if slow(size - origin_base() - received, gained, elapsed, peak):
                         tried = True
                         if can_compete():
                             active.add(pool.submit(alternate, secondary))

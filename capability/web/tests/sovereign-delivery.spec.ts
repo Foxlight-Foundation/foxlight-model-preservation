@@ -160,3 +160,28 @@ test('Activity explains an isolated-LAN failure and cleanup stays an operator ch
  await expect(page.getByRole('button',{name:'Remove temporary sharing files',exact:true})).toHaveCount(0);
  await expect(page.getByRole('heading',{name:'Interrupted public copy',exact:true})).toBeVisible();
 });
+
+test('an interrupted Find download resumes through a fresh review only on request',async({page})=>{
+ const plans:unknown[]=[],starts:unknown[]=[];
+ const stopped={job_id:id,kind:'receive',name:copy.name,state:'interrupted',can_resume:true,error_code:'owner_restarted'};
+ await page.route('**/api/library*',r=>r.fulfill({json:{...empty,openface_swarm:false,jobs:[stopped,{...stopped,job_id:'b'.repeat(64),name:'Local folder',can_resume:false}]}}));
+ await page.route('**/api/desktop-plan',r=>{
+  plans.push(r.request().postDataJSON());
+  return r.fulfill({json:{kind:'receive',plan_id:'c'.repeat(64),name:copy.name,origin:'hub',repository:'example/weights',revision:id.slice(0,40),size_bytes:1024,details:{file_list:'huggingface'},file_count:1,members:['example/weights'],expires_at:9999999999}});
+ });
+ await page.route('**/api/desktop-start',r=>{starts.push(r.request().postDataJSON());return r.fulfill({json:{}});});
+ await page.goto('/');
+ await page.getByRole('button',{name:'Activity',exact:true}).click();
+ const resume=page.getByRole('button',{name:'Resume download',exact:true});
+ await expect(resume).toHaveCount(1);
+ await expect(resume).toBeVisible();
+ expect(plans).toEqual([]);
+ await resume.click();
+ const start=page.getByRole('button',{name:'Start download',exact:true});
+ await expect(start).toBeEnabled();
+ expect(plans).toEqual([{resume_job_id:id}]);
+ expect(starts).toEqual([]);
+ await start.click();
+ await expect.poll(()=>starts.length).toBe(1);
+ expect(starts[0]).toMatchObject({confirmed:true,plan_id:'c'.repeat(64)});
+});

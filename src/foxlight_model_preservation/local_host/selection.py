@@ -7,6 +7,7 @@ import os
 import re
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import cast
 from urllib.parse import quote, urljoin, urlsplit
@@ -28,7 +29,7 @@ from ..models import (
 from ..operations import OperationControl
 from ..pmf_models import PMFManifest
 from ..registry_proof import RegistryProof
-from ..transfer import PinnedConnection, TransferPolicy
+from ..transfer import PinnedConnection, TransferPolicy, read_response
 
 NOTICE = (
     b"Private owner capture. Registry publication and signed file hashes "
@@ -381,6 +382,7 @@ def download_file(
     deadline: float,
     partial: Path,
     token: str | None = None,
+    on_offset: Callable[[int], None] | None = None,
 ) -> None:
     """Stream one pinned, hash-bound Hub file over public HTTPS, then fsync it.
 
@@ -443,8 +445,10 @@ def download_file(
             parts.port or 443,
             TransferPolicy(timeout=min(15, remaining)),
             tls=True,
+            control=control,
         )
-        try:
+        with ExitStack() as scope:
+            scope.callback(connection.close)
             headers = {
                 "User-Agent": "Foxlight-Sovereign/0.21",
                 "Accept-Encoding": "identity",
@@ -458,7 +462,7 @@ def download_file(
                 parts.path + ("?" + parts.query if parts.query else ""),
                 headers=headers,
             )
-            stream = connection.getresponse()
+            stream = scope.enter_context(read_response(connection, control))
             if stream.status in {301, 302, 303, 307, 308}:
                 location = stream.getheader("Location")
                 if not location or len(location) > 8192:
@@ -482,6 +486,8 @@ def download_file(
                 str(file.size_bytes - offset),
             }:
                 raise PreservationError("model source length changed")
+            if on_offset is not None:
+                on_offset(offset)
             count = offset
             with directory(partial.parent) as parent:
                 descriptor = safefs.open_at(
@@ -499,11 +505,13 @@ def download_file(
                     count += len(chunk)
                     if count > file.size_bytes:
                         raise PreservationError("model source exceeds selected length")
-                    control.advance(received=len(chunk))
                     sha.update(chunk)
                     output.write(chunk)
+                    control.advance(received=len(chunk))
                 output.flush()
                 os.fsync(output.fileno())
+            # Stop can coincide with the last read or an early EOF.
+            control.checkpoint()
             if count < file.size_bytes:
                 # The host closed the connection early (Hugging Face's CDN
                 # does after a few minutes): the kept prefix resumes.
@@ -513,8 +521,6 @@ def download_file(
                 raise PreservationError("model bytes differ from signed file identity")
             _place(partial, destination)
             return
-        finally:
-            connection.close()
     raise PreservationError("model download redirect limit exceeded")
 
 
