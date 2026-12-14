@@ -112,14 +112,24 @@ on this device unless you choose **Search online**. That sends the path as
 search text to the sites shown beside the button. Editing the text or
 changing your source choices resets this permission.
 
-Results from the same repository appear together. **In your Library** marks
-an exact Sovereign archive. **A version is in your Library** means you have a
-copy from that repository or one of the versions listed. The format and
-compression shown beside the note describe your saved copy. Find checks
-these details on this device. A shared name alone is never enough to match.
+Find groups results from the same repository. When it recognizes the exact
+archive or file selection you saved, choose **Open in Library** to go straight
+to that copy. This checks the saved copy on your device and starts no
+download. Choose **Show all saved models** to see the rest of your Library.
 
-**Keep a copy** opens a review. Choose **Versions and files** to pick a specific version or file
-selection. Search does not enable peer downloads or sharing.
+**A version is in your Library** means you have a related copy. The format
+and compression beside the note describe your saved copy. A repository or
+model name alone cannot identify the exact files. Find checks the Sovereign
+archive ID or a saved record of the exact OpenFace selection or registry
+listing. For Hugging Face and Pirate Face, Find can recognize a saved
+selection once you review the revision and files. If several saved versions
+match, choose the one you want.
+
+Use **Versions and files** in Find to pick a different version, compression
+or file selection. **Keep a copy** opens a review before downloading. When
+Hugging Face offers several versions, you can choose one after Sovereign
+checks the files. Searching and opening a saved copy leave your peer and
+sharing settings alone.
 
 To offer a backup you already share, choose **Sharing → OpenFace → Add a
 model**. Review the matching files and choose **Share on OpenFace**.

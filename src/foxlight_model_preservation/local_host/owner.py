@@ -238,6 +238,10 @@ SAVE_STAGES = {
 PMF_SOURCE_STAGES = ("download", "verify")
 
 
+def _job_binding(operation_id: str, plan_id: str) -> bytes:
+    return identity_json({"operation_id": operation_id, "plan_id": plan_id})
+
+
 def _size(path: Path) -> int:
     try:
         return os.stat(path).st_size
@@ -924,6 +928,81 @@ class LocalOwner:
                 "storage_label": "Sovereign on this device",
             }
 
+    def _saved_plan_id(self, copy_id: str) -> str | None:
+        """Keep Find independent of the visible Activity history."""
+        try:
+            job = self._job(copy_id)
+        except PreservationError:
+            raw = read_metadata(self._root, "history/copy-plans/" + copy_id + ".json")
+            if digest(raw) != copy_id:
+                return None
+            binding = strict_json(raw)
+            key = binding.get("plan_id") if isinstance(binding, dict) else None
+            if isinstance(key, str) and re.fullmatch(r"[a-f0-9]{64}", key):
+                return key
+            return None
+        if (
+            job.kind == "receive"
+            and job.state == "succeeded"
+            and job.copy_id == copy_id
+            and digest(_job_binding(job.operation_id, job.plan_id)) == copy_id
+        ):
+            return job.plan_id
+        return None
+
+    def _saved_selection(self, item: Copy) -> dict[str, JsonValue] | None:
+        """Identify a completed local Find selection for display only.
+
+        Match the original review by its digest. A provider used to transport
+        a different selection is never evidence that its entire archive was
+        saved. Missing receipts and imported archives keep manifest matching.
+        """
+        try:
+            plan_id = self._saved_plan_id(item.copy_id)
+            if not plan_id:
+                return None
+            raw = read_metadata(self._root, "plans/" + plan_id + ".json")
+            if digest(raw) != plan_id:
+                return None
+            plan = strict_json(raw)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(plan, dict) or plan.get("kind") != "receive":
+            return None
+        if plan.get("origin") == "openface":
+            key = plan.get("selection_id")
+            if isinstance(key, str) and re.fullmatch(r"[a-f0-9]{64}", key):
+                return {"openface": key}
+        selection: dict[str, JsonValue] = {}
+        listing = plan.get("listing") or plan
+        if isinstance(listing, dict):
+            catalog, card = listing.get("catalog_id"), listing.get("card_id")
+            if isinstance(catalog, str) and isinstance(card, str):
+                selection.update(catalog_id=catalog, card_id=card)
+        # hub_recipe pins one repository, commit and exact set of paths.
+        # A rescue additionally has to match the original Pirate Face torrent.
+        recipe = plan.get("recipe")
+        members = recipe.get("members") if isinstance(recipe, dict) else None
+        if (
+            isinstance(members, list)
+            and len(members) == 1
+            and isinstance(members[0], dict)
+        ):
+            artifact = members[0].get("artifact_identity")
+            if isinstance(artifact, str) and re.fullmatch(
+                r"hub:[a-f0-9]{64}", artifact
+            ):
+                if plan.get("origin") == "hub":
+                    selection["files"] = artifact
+                elif plan.get("origin") == "pirateface":
+                    swarm = plan.get("swarm")
+                    torrent = swarm.get("infohash") if isinstance(swarm, dict) else None
+                    if isinstance(torrent, str) and re.fullmatch(
+                        r"[a-f0-9]{40}", torrent
+                    ):
+                        selection["files"] = torrent + ":" + artifact
+        return selection or None
+
     def _copy_view(self, item: Copy) -> dict[str, JsonValue]:
         # Immutable identities make this a display cache, never an authority or
         # a journal migration. Actual export/restore still reverify every byte.
@@ -936,11 +1015,16 @@ class LocalOwner:
             except (ValueError, OSError):
                 summary = {"metadata_status": "unavailable"}
                 searchable = ""
-            self._summaries[item.copy_id] = summary
+            # A local save is separate from the signed model description.
+            view: dict[str, JsonValue] = {"details": summary}
+            selection = self._saved_selection(item)
+            if selection is not None:
+                view["saved_selection"] = selection
+            self._summaries[item.copy_id] = view
             self._search_metadata[item.copy_id] = searchable
         return {
             **item.model_dump(mode="json", exclude={"trust"}),
-            "details": self._summaries[item.copy_id],
+            **self._summaries[item.copy_id],
         }
 
     def _search_copies(
@@ -1250,6 +1334,20 @@ class LocalOwner:
                 self.library.find(relative).unlink(missing_ok=True)
         self._discard_work([job.job_id])
         saved = {copy.copy_id for copy in self._journal.copies}
+        if (
+            job.kind == "receive"
+            and job.state == "succeeded"
+            and job.job_id == job.copy_id
+            and job.job_id in saved
+        ):
+            # The replay receipt is keyed by operation. Keep just its lookup
+            # by copy until removal, without keeping an entry in Activity.
+            with contextlib.suppress(OSError, PreservationError):
+                atomic_bytes(
+                    self._root,
+                    "history/copy-plans/" + job.job_id + ".json",
+                    _job_binding(job.operation_id, job.plan_id),
+                )
         if job.kind in {"receive", "source_receive", "kit_import"} and (
             job.job_id not in saved
         ):
@@ -1320,6 +1418,9 @@ class LocalOwner:
         )
         self._save()
         self.community.forget(copy.copy_id)
+        with contextlib.suppress(OSError, PreservationError):
+            with directory(self.home / "history/copy-plans") as bindings:
+                safefs.unlink_at(bindings, copy.copy_id + ".json")
         self._summaries.pop(copy.copy_id, None)
         self._search_metadata.pop(copy.copy_id, None)
         self._discard_work([copy.copy_id])
@@ -1406,9 +1507,7 @@ class LocalOwner:
         wanted = (
             sorted(str(item) for item in required) if isinstance(required, list) else []
         )
-        job_id = digest(
-            identity_json({"operation_id": operation_id, "plan_id": plan_id})
-        )
+        job_id = digest(_job_binding(operation_id, plan_id))
         if any(job.job_id == job_id for job in self._journal.jobs):
             return  # A replay of a started job; its acceptance is on record.
         if accepted is None:
@@ -2787,9 +2886,7 @@ class LocalOwner:
             receipt = {"download_id": prior.activity_id}
         self._archive_history()
         job = Job(
-            job_id=digest(
-                identity_json({"operation_id": operation_id, "plan_id": plan_id})
-            ),
+            job_id=digest(_job_binding(operation_id, plan_id)),
             operation_id=operation_id,
             plan_id=plan_id,
             kind=cast(JobKind, plan["kind"]),

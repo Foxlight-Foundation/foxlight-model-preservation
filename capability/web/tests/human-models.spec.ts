@@ -95,7 +95,7 @@ test('matching file variants share a description but retain their own exact revi
  await page.goto('/');await page.getByRole('button',{name:'Find',exact:true}).click();
  await expect(page.getByRole('heading',{name:cards[0].name,exact:true})).toHaveCount(1);
  await expect(page.getByText('2 file versions on this page',{exact:false})).toBeVisible();
- await page.getByText('Choose a file version · 2 on this page',{exact:true}).click();
+ await page.getByText('Versions and files',{exact:true}).click();
  await expect(page.getByText('writing-Q4.gguf',{exact:true})).toBeVisible();
  await expect(page.getByText('writing-Q8.gguf',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Keep a copy',exact:true}).nth(1).click();

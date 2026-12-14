@@ -1,9 +1,9 @@
-import {LibraryNote} from './find-library';
+import {LibraryNote,OtherVersions,useFindLibrary} from './find-library';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './client';
 import {HubFiles} from './hub-find';
 import {PirateFiles} from './pirate-find';
-import {Callout,Icon,Mono,Monogram,initials} from './ui';
+import {Callout,Details,Icon,Mono,Monogram,initials} from './ui';
 
 const REPO=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/;
 const RESERVED_HF_SECTIONS=new Set(['datasets','spaces','collections','docs','settings','organizations','blog','posts','papers','tasks','pricing','enterprise']);
@@ -90,7 +90,8 @@ const KIND_LABELS:Record<ResolvedInput['kind'],string>={
 };
 
 /** Universal "paste anything" card when someone pastes a link, magnet, CID, manifest ID, or path into Find. */
-export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainError,onEnableHub,onEnablePirate,onSwarm,onPlan,onAdoptPath,onOpenLibrary}:{query:string;hubEnabled:boolean;pirateEnabled:boolean;swarm:boolean;busy:boolean;explainError:(code:string)=>string;onEnableHub:()=>Promise<boolean>;onEnablePirate:()=>Promise<boolean>;onSwarm:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onAdoptPath?:(path:string)=>void;onOpenLibrary?:()=>void}) {
+export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainError,onEnableHub,onEnablePirate,onSwarm,onPlan,onAdoptPath}:{query:string;hubEnabled:boolean;pirateEnabled:boolean;swarm:boolean;busy:boolean;explainError:(code:string)=>string;onEnableHub:()=>Promise<boolean>;onEnablePirate:()=>Promise<boolean>;onSwarm:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onAdoptPath?:(path:string)=>void}) {
+  const library=useFindLibrary();
   const trimmed=query.trim();
   const quickRepo=parseDirectRepository(trimmed);
   const [resolved,setResolved]=useState<{query:string;value:ResolvedInput}|null>(null);
@@ -141,15 +142,18 @@ export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainErr
 
   if(effective.kind==='manifest_id'&&effective.manifest_id){
     const manifest=effective.manifest_id;
+    const saved=library.manifests.get(manifest);
+    const copyId=saved?.copy_id??(effective.already_saved?effective.matching_copy_id:null);
     return <section className="sk-hub" aria-label="Direct manifest identity">
       <h2 className="sk-section-title">Exact archive identity</h2>
       <div className="sk-cards"><article className="sk-card sk-result" aria-label={`Manifest ${manifest.slice(0,12)}`}>
-        <div className="sk-model-head"><Monogram text="ID"/><div className="sk-model-title"><h3>{effective.matching_copy_name??effective.display_name}</h3><p className="sk-meta">{effective.already_saved?'Already safeguarded in your Library':'Look up this exact verified copy across community mirrors'}</p></div><span className="sk-tag">{KIND_LABELS.manifest_id}</span></div>
+        <div className="sk-model-head"><Monogram text="ID"/><div className="sk-model-title"><h3>{effective.matching_copy_name??effective.display_name}</h3><p className="sk-meta">{copyId?'Already safeguarded in your Library':'Look up this exact verified copy across community mirrors'}</p></div><span className="sk-tag">{KIND_LABELS.manifest_id}</span></div>
         <Mono value={manifest} label="manifest identity"/>
         <div className="sk-actions">
-          {effective.already_saved&&onOpenLibrary?<button className="sk-btn sk-solid" onClick={onOpenLibrary}>Open in Library</button>
+          {copyId?<button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open({copy_id:copyId,manifest_id:manifest})}>Open in Library</button>
             :<button className="sk-btn sk-solid" disabled={busy} onClick={()=>void onPlan({kind:'receive',origin:'mirror',manifest})}><Icon name="download"/>Fetch from community mirrors</button>}
         </div>
+        {copyId&&<Details summary="Versions and files"><OtherVersions repository={saved?.details?.repository}/></Details>}
       </article></div>
     </section>;
   }

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {test,expect,type Page} from '@playwright/test';
 import {join} from 'node:path';
 
@@ -363,8 +364,9 @@ test('OpenFace requires explicit peer consent and an unconfirmed archive needs a
   await page.goto('/');
   await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
   const card=page.getByRole('article',{name:repo,exact:true});
-  await card.getByRole('button',{name:'Keep a copy'}).click();
-  await expect(card.getByRole('heading',{name:'Choose a version'})).toBeVisible();
+  await card.getByRole('button',{name:'Choose a version'}).click();
+  await expect(card.getByText('Versions and files')).toBeVisible();
+  await expect(card.getByRole('button',{name:'Review archive'})).toHaveCount(2);
   expect(state.downloads).toBe(false);
   await card.getByText('Get help from OpenFace peers').click();
   await card.getByRole('button',{name:'Allow OpenFace peer downloads'}).click();
@@ -426,7 +428,8 @@ test('Find notes saved versions across pages without sending Library data to sou
   await expect(card.getByText(note)).toBeVisible();
   await expect(card).toContainText('GGUF · Q4_K_M');
   await expect(card).toContainText('OpenFace');
-  await expect(card.getByRole('button',{name:'Keep a copy'})).toBeEnabled();
+  await expect(card.getByRole('button',{name:'Open in Library'})).toBeEnabled();
+  await expect(card.getByRole('button',{name:'Keep a copy'})).toHaveCount(0);
   const registry=page.getByRole('article').filter({hasText:listing.name});
   await expect(registry.getByText(note)).toBeVisible();
   await expect(registry.getByRole('button',{name:'Keep a copy'})).toBeEnabled();
@@ -440,6 +443,9 @@ test('Find notes saved versions across pages without sending Library data to sou
   }
   await card.getByText('Versions and files').click();
   await expect(card.getByText('In your Library',{exact:true})).toBeVisible();
+  await expect(card.getByRole('button',{name:'Review copy'})).toHaveCount(0);
+  await expect(card.getByRole('button',{name:'Review archive'})).toHaveCount(2);
+  await expect(card.getByRole('button',{name:'Choose files on Hugging Face'})).toBeEnabled();
   const reads=lookups.length;
   await search.fill(repo);
   await expect(page.getByRole('article',{name:'Direct '+repo}).getByText(note)).toBeVisible();
@@ -473,3 +479,200 @@ test('a saved manifest with no repository is recognized even without optional me
   await expect(relatedResult).not.toContainText('HUGGINGFACE');
   await expect(page.getByRole('article',{name:'Another archive'}).getByText('In your Library',{exact:true})).toHaveCount(0);
 });
+
+const archiveId='d'.repeat(64);
+const savedArchive={copy_id:second,manifest_id:archiveId,name:'Demo Q4',size_bytes:1024,member_count:1,details:{repository:repo,format:'gguf',quantization:'Q4_K_M'}};
+const unrelated={...savedArchive,copy_id:first,manifest_id:'f'.repeat(64),details:{repository:'elsewhere/demo',format:'gguf',quantization:'Q4_K_M'}};
+const listed={manifest:archiveId,name:'Demo Q4',origin_repository:repo,origin_revision:revision,format:'gguf',size_bytes:1024,mirror_count:0,computers:1};
+
+async function savedResults(page:Page,{mixed=false,otherSaved=false}={}){
+  const state=await fixture(page,{enabled:mixed,downloads:false,otherSources:mixed,variants:true});
+  const local={copies:[unrelated,savedArchive],plans:0,permissionChanges:0,lookups:[] as number[]};
+  const other={...listed,manifest:unrelated.manifest_id,name:'Demo Q8',mirror_count:1};
+  if(otherSaved)local.copies[0]={...unrelated,name:other.name,details:{...savedArchive.details,quantization:'Q8'}};
+  page.on('request',r=>{
+    if(r.url().endsWith('/desktop-plan'))local.plans++;
+    if(/desktop-.*(swarm|consent)$/.test(r.url()))local.permissionChanges++;
+  });
+  await page.route('**/api/library*',route=>route.fulfill({json:{host_kind:'sovereign',copies:local.copies.slice(0,1),copy_count:local.copies.length,openface_discovery:true,openface_search:mixed,openface_swarm:false,sovereign_swarm:false,hub_search:mixed,pirate_face_search:mixed,jobs:[],next_offset:null}}));
+  await page.route('**/api/desktop-copy-search',route=>{
+    const {offset,query}=route.request().postDataJSON();
+    local.lookups.push(offset);
+    const found=query?[]:local.copies;
+    return route.fulfill({json:{stored_total:local.copies.length,total:found.length,results:found.slice(offset,offset+1),next_offset:offset+1<found.length?offset+1:null}});
+  });
+  await page.route('**/api/desktop-held-search',route=>route.fulfill({json:{results:route.request().postDataJSON().query===archiveId?[]:otherSaved?[listed,other]:[listed]}}));
+  await page.route('**/api/desktop-resolve-input',route=>route.fulfill({json:{kind:'manifest_id',manifest_id:archiveId,display_name:'Archive',matching_copy_name:savedArchive.name,matching_copy_id:second,already_saved:true}}));
+  await page.goto('/');
+  await expect(page.getByRole('heading',{name:'Your Library'})).toBeVisible();
+  const find=page.getByRole('button',{name:'Find',exact:true});
+  const search=page.getByRole('searchbox',{name:'Search models'});
+  const card=page.getByRole('article',{name:repo,exact:true});
+  const selected=page.getByRole('article',{name:savedArchive.name,exact:true});
+  return {state,local,find,search,card,selected};
+}
+
+test('Open in Library focuses the exact later receipt, bypasses old filters and never asks peers',async({page},info)=>{
+  const {state,local,find,search,card,selected}=await savedResults(page);
+  await page.getByRole('searchbox',{name:'Search your saved models'}).fill('hidden by previous filter');
+  await expect(page.getByText('No saved models match')).toBeVisible();
+  await find.click();
+  await search.fill('demo');
+  const open=card.getByRole('button',{name:'Open in Library'});
+  await expect(open).toBeEnabled();
+  await expect(card.getByText('Versions and files')).toBeVisible();
+  await expect(card.getByRole('button',{name:'Keep a copy'})).toHaveCount(0);
+  if(info.project.name==='mobile')await page.getByRole('button',{name:'Change theme'}).click();
+  await expect(open).toHaveCSS('background-color',info.project.name==='mobile'?'rgb(255, 162, 74)':'rgb(240, 138, 36)');
+  if(process.env.OPENFACE_SHOTS){
+    await card.evaluate(el=>window.scrollTo(0,window.scrollY+el.getBoundingClientRect().top-315));
+    await page.screenshot({path:join(process.env.OPENFACE_SHOTS,`find-open-${info.project.name}.png`),animations:'disabled',scale:'css'});
+  }
+  local.lookups=[];
+  await open.press('Enter');
+  await expect(selected).toBeFocused();
+  await expect(selected.getByRole('heading',{name:savedArchive.name})).toBeInViewport();
+  await expect(selected.getByRole('button',{name:'Use this model'})).toBeEnabled();
+  await expect(page.locator('.sk-saved')).toHaveCount(1);
+  expect(local.lookups).toEqual([0,1]);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  if(process.env.OPENFACE_SHOTS)await page.screenshot({path:join(process.env.OPENFACE_SHOTS,`library-exact-${info.project.name}.png`),animations:'disabled',scale:'css'});
+  await selected.getByText('Verification details',{exact:true}).click();
+  await expect(selected).toContainText(archiveId);
+  await page.getByRole('button',{name:'Show all saved models'}).click();
+  await expect(page.getByRole('searchbox',{name:'Search your saved models'})).toHaveValue('');
+  await page.getByRole('button',{name:'More saved models'}).click();
+  await expect(page.locator('.sk-saved')).toHaveCount(2);
+  expect([local.permissionChanges,local.plans,state.starts]).toEqual([0,0,0]);
+});
+
+test('an exact ID opens its saved copy and a changed receipt never opens a replacement',async({page})=>{
+  const {state,local,find,search,selected}=await savedResults(page);
+  await find.click();
+  await search.fill(archiveId);
+  const direct=page.getByRole('region',{name:'Direct manifest identity'});
+  const open=direct.getByRole('button',{name:'Open in Library'});
+  await expect(direct.getByText('Versions and files')).toBeVisible();
+  await open.click();
+  await expect(selected).toBeFocused();
+  await find.click();
+  await expect(open).toBeVisible();
+  local.copies[1]={...savedArchive,copy_id:'8'.repeat(64)};
+  await open.click();
+  await expect(page.getByText('This copy is no longer in your Library.')).toBeVisible();
+  await expect(page.locator('.sk-saved')).toHaveCount(0);
+  expect([local.plans,state.starts]).toEqual([0,0]);
+});
+
+test('a different quantization remains available from a saved network result',async({page})=>{
+  const {state,find,search,card}=await savedResults(page,{mixed:true});
+  await find.click();
+  await search.fill('demo');
+  await expect(card).toContainText('OpenFace');
+  await expect(card.getByRole('button',{name:'Open in Library'})).toBeEnabled();
+  await card.getByText('Versions and files').click();
+  await card.getByRole('button',{name:'Choose files on Hugging Face'}).click();
+  await expect(card.getByText('Versions and files')).toBeVisible();
+  await card.getByRole('combobox',{name:'Version'}).click();
+  await page.getByRole('option',{name:/Q8/}).click();
+  await card.getByRole('button',{name:/Keep a copy/}).click();
+  await expect.poll(()=>state.requests.length).toBe(1);
+  expect(state.requests[0].files).toEqual(['Q8.gguf']);
+  expect(state.starts).toBe(0);
+});
+
+test('when two saved archives match, choose the receipt instead of opening the first',async({page})=>{
+  const {state,find,search,card,selected}=await savedResults(page,{otherSaved:true});
+  await find.click();
+  await search.fill('demo');
+  await expect(card.getByRole('button',{name:'Open in Library'})).toHaveCount(0);
+  await card.getByRole('button',{name:'Choose a version'}).click();
+  await card.getByRole('listitem').filter({hasText:'Demo Q4'}).getByRole('button',{name:'Open in Library'}).click();
+  await expect(selected).toBeFocused();
+  expect(state.plans).toBe(0);
+});
+
+test('an OpenFace selection opens locally, but another subset stays reviewable',async({page})=>{
+  const state=await fixture(page,{enabled:true,otherSources:false,downloads:false});
+  const copy={...savedArchive,saved_selection:{openface:first}};
+  await page.route('**/api/library*',r=>r.fulfill({json:{host_kind:'sovereign',copies:[copy],openface_discovery:true,openface_search:true,openface_swarm:false,jobs:[],next_offset:null}}));
+  await page.route('**/api/desktop-copy-search',r=>r.fulfill({json:{results:[copy],total:1,stored_total:1,next_offset:null}}));
+  await page.goto('/');
+  await expect(page.getByRole('heading',{name:'Your Library'})).toBeVisible();
+  await page.getByRole('button',{name:'Find',exact:true}).click();
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await expect(card.getByRole('button',{name:'Open in Library'})).toBeEnabled();
+  await card.getByText('Versions and files').click();
+  const variants=card.getByRole('listitem');
+  await expect(variants.first().getByRole('button',{name:'Open in Library'})).toBeEnabled();
+  await expect(variants.last().getByRole('button',{name:'Open in Library'})).toHaveCount(0);
+  await variants.last().getByRole('button',{name:'Review archive'}).click();
+  await expect(card.getByRole('button',{name:'Keep a copy'})).toBeEnabled();
+  await card.getByText('Versions and files').click();
+  await variants.first().getByRole('button',{name:'Review archive'}).click();
+  await expect(card.getByText(/This selection is in your Library/)).toBeVisible();
+  await card.locator('[aria-label="OpenFace metadata review"]').getByRole('button',{name:'Open in Library'}).click();
+  await expect(page.getByRole('article',{name:copy.name})).toBeFocused();
+  expect(state.plans).toBe(0);
+  expect(state.downloads).toBe(false);
+});
+
+test('a registry save matches only its catalog and card and keeps other versions available',async({page})=>{
+  const state=await fixture(page,{otherSources:false,downloads:false});
+  const listing={card_id:'q4',name:'Example GGUF',details:{repository:repo},format:'gguf',quantization:'Q4',size_bytes:1024,workloads:['text'],complete_file_map:true};
+  const saved={...savedArchive,saved_selection:{catalog_id:first,card_id:'q4'}};
+  await page.route('**/api/library*',r=>r.fulfill({json:{host_kind:'sovereign',copies:[saved],jobs:[],next_offset:null}}));
+  await page.route('**/api/desktop-copy-search',r=>r.fulfill({json:{results:[saved],total:1,stored_total:1,next_offset:null}}));
+  await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:r.request().postDataJSON().query==='changed'?second:first,results:[listing,{...listing,card_id:'q8',quantization:'Q8'}],total:2,next_offset:null}}));
+  await page.goto('/');
+  await expect(page.getByRole('heading',{name:'Your Library'})).toBeVisible();
+  await page.getByRole('button',{name:'Find',exact:true}).click();
+  const card=page.getByRole('article').filter({hasText:listing.name});
+  await expect(card.getByRole('button',{name:'Open in Library'})).toBeEnabled();
+  await card.getByText('Versions and files').click();
+  await expect(card.getByRole('region',{name:'gguf Q4 version'}).getByRole('button',{name:'Open in Library'})).toBeEnabled();
+  await expect(card.getByRole('region',{name:'gguf Q8 version'}).getByRole('button',{name:'Keep a copy'})).toBeEnabled();
+  await page.getByRole('searchbox',{name:'Search models'}).fill('changed');
+  await expect(card.getByRole('button',{name:'Open in Library'})).toHaveCount(0);
+  expect(state.plans).toBe(0);
+});
+
+for(const source of ['hub','pirate'] as const){
+  test(`${source} file review opens only the saved revision and selection, without peer consent`,async({page})=>{
+    const state=await fixture(page,{downloads:false});
+    const torrent='c'.repeat(40);
+    const hash=createHash('sha256').update(JSON.stringify({files:['Q4.gguf'],repository:repo,revision})).digest('hex');
+    const copy={...savedArchive,saved_selection:{files:(source==='pirate'?torrent+':':'')+'hub:'+hash}};
+    await page.route('**/api/library*',r=>r.fulfill({json:{host_kind:'sovereign',copies:[copy],jobs:[],next_offset:null,hub_search:true,pirate_face_search:true,pirate_face_swarm:false,openface_swarm:false}}));
+    await page.route('**/api/desktop-copy-search',r=>r.fulfill({json:{results:[copy],total:1,stored_total:1,next_offset:null}}));
+    await page.route('**/api/desktop-held-search',r=>r.fulfill({json:{results:[]}}));
+    await page.route('**/api/desktop-pirate-face-review',r=>r.fulfill({json:{listed:true,repository:repo,revision,infohash:torrent,on_hub:false,files:[{path:'Q4.gguf',size_bytes:1024},{path:'Q8.gguf',size_bytes:2048}],default_files:['Q4.gguf']}}));
+    await page.goto('/');
+    await expect(page.getByRole('heading',{name:'Your Library'})).toBeVisible();
+    await page.getByRole('button',{name:'Find',exact:true}).click();
+    await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+    const card=page.getByRole('article',{name:repo,exact:true});
+    await expect(card.getByText(/A version is in your Library/)).toBeVisible();
+    if(source==='hub')await card.getByRole('button',{name:'Keep a copy'}).click();
+    else{
+      await card.getByText('Versions and files').click();
+      await card.getByRole('button',{name:'Review Pirate Face version'}).click();
+    }
+    const open=card.getByRole('button',{name:'Open in Library'});
+    await expect(open).toBeEnabled();
+    await expect(card.getByText('Versions and files')).toBeVisible();
+    await expect(card.getByText('Turn on swarm downloads?')).toHaveCount(0);
+    await card.getByText('Files · 1 of 2 selected').click();
+    const extra=card.getByRole('checkbox',{name:'Q8.gguf'});
+    await extra.check();
+    await expect(open).toHaveCount(0);
+    if(source==='hub')await expect(card.getByRole('button',{name:/Keep a copy/})).toBeEnabled();
+    else await expect(card.getByText('Turn on swarm downloads?')).toBeVisible();
+    await extra.uncheck();
+    await open.click();
+    await expect(page.getByRole('article',{name:copy.name})).toBeFocused();
+    expect([state.plans,state.starts]).toEqual([0,0]);
+  });
+}
