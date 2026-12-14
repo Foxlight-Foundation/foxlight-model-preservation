@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import http.client
+import io
 import ipaddress
 import os
 import socket
 import ssl
 import time
 from collections.abc import Callable, Generator, Sequence
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import BinaryIO, TypeVar
+from typing import TYPE_CHECKING, BinaryIO, TypeVar
 from urllib.parse import urlsplit
 
 from . import __version__, safefs
@@ -55,6 +56,9 @@ from .storage import (
     verify_object,
     writer_lock,
 )
+
+if TYPE_CHECKING:
+    from _typeshed import WriteableBuffer
 
 
 @dataclass(frozen=True)
@@ -203,25 +207,67 @@ class PinnedConnection(http.client.HTTPConnection):
         ) from last_error
 
 
+class _DownloadReader(io.RawIOBase):
+    """Keep the original idle timeout but check Stop during a stalled read.
+
+    On Windows, shutting down the socket need not wake a waiting reader.
+    Retry inside the raw read, before a timeout can invalidate the buffered
+    HTTP parser. Only the downloading thread touches the socket, including TLS.
+    """
+
+    def __init__(self, channel: socket.socket, control: OperationControl):
+        super().__init__()
+        self._channel = channel
+        self._control = control
+        self._timeout = channel.gettimeout()
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: WriteableBuffer, /) -> int:
+        self._control.checkpoint()
+        remaining = self._timeout if self._timeout is not None else float("inf")
+        end = time.monotonic() + remaining
+        while True:
+            interval = min(remaining, 0.2)
+            if self._channel.gettimeout() != interval:
+                self._channel.settimeout(interval)
+            try:
+                return self._channel.recv_into(buffer)
+            except TimeoutError:
+                self._control.checkpoint()
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    raise
+
+    def close(self) -> None:
+        if not self.closed and self._channel.fileno() != -1:
+            self._channel.settimeout(self._timeout)
+        super().close()
+
+
 @contextmanager
 def read_response(
     connection: http.client.HTTPConnection, control: OperationControl | None
 ) -> Generator[http.client.HTTPResponse]:
-    """Interrupt stalled headers or body reads without racing socket close.
-
-    Capture the socket before getresponse: a Connection: close reply transfers
-    its lifetime to the response. Shut down the transport only, leaving TLS
-    state, file objects and cleanup to their owning thread.
-    """
+    """Check for cancellation during both HTTP headers and body reads."""
     channel = getattr(connection, "sock", None)
     with ExitStack() as scope:
         if control is not None and isinstance(channel, socket.socket):
+            reader = _DownloadReader(channel, control)
 
-            def interrupt() -> None:
-                with suppress(OSError):
-                    socket.socket.shutdown(channel, socket.SHUT_RDWR)
+            class DownloadResponse(http.client.HTTPResponse):
+                def begin(self) -> None:
+                    # Keep the original file alive. HTTPConnection releases
+                    # its socket as soon as a Connection: close reply begins.
+                    scope.callback(self.fp.close)
+                    self.fp = io.BufferedReader(reader)
+                    super().begin()
 
-            scope.enter_context(control.interruptible(interrupt))
+            scope.callback(
+                setattr, connection, "response_class", connection.response_class
+            )
+            connection.response_class = DownloadResponse
         try:
             received = connection.getresponse()
             scope.callback(received.close)

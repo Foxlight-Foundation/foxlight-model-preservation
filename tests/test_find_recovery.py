@@ -2,6 +2,8 @@
 
 import http.client
 import http.server
+import socket
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,7 +17,7 @@ from test_origin_resume import Hub
 from foxlight_model_preservation import hub, transfer
 from foxlight_model_preservation.archives import verify_archive
 from foxlight_model_preservation.cards import ArtifactFile
-from foxlight_model_preservation.local_host import adaptive, selection
+from foxlight_model_preservation.local_host import adaptive, library, selection
 from foxlight_model_preservation.local_host import owner as host
 from foxlight_model_preservation.models import PreservationError
 from foxlight_model_preservation.operations import OperationCancelled, OperationControl
@@ -94,6 +96,41 @@ def test_stop_interrupts_a_blocked_http_read_and_keeps_a_prefix(
                 thread.join(5)
 
 
+def test_controlled_read_preserves_split_headers_body_and_original_timeout():
+    client, server = socket.socketpair()
+    with client, server, closing(http.client.HTTPConnection("local")) as connection:
+        client.settimeout(5)
+        connection.sock = client
+        connection.request("GET", "/")
+
+        def send():
+            server.sendall(b"HTTP/1.1 200 OK\r\nContent-")
+            time.sleep(0.35)
+            server.sendall(b"Length: 4\r\n\r\na")
+            time.sleep(0.35)
+            server.sendall(b"bcd")
+
+        with ThreadPoolExecutor(1) as pool:
+            task = pool.submit(send)
+            with transfer.read_response(connection, OperationControl()) as reply:
+                assert reply.read() == b"abcd"
+            task.result()
+        assert client.gettimeout() == 5
+
+
+def test_controlled_read_times_out_when_the_server_stays_silent():
+    client, server = socket.socketpair()
+    with client, server, closing(http.client.HTTPConnection("local")) as connection:
+        client.settimeout(0.45)
+        connection.sock = client
+        connection.request("GET", "/")
+        with (
+            pytest.raises(TimeoutError),
+            transfer.read_response(connection, OperationControl()),
+        ):
+            pytest.fail("no headers sent")
+
+
 def _plan(owner, repo):
     return owner.control(
         "plan",
@@ -161,8 +198,11 @@ def test_restart_checks_and_reclaims_completed_files_only_on_new_review(
         assert len(restarted.read()["copies"]) == 1
 
 
+@pytest.mark.parametrize(
+    "remove_marker", [True] if sys.platform == "win32" else [True, False]
+)
 def test_drive_disconnect_does_not_retry_elsewhere_then_reconnect_resumes(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, remove_marker
 ):
     catalog, repo, data = accepted_catalog(tmp_path, companion=False)
     drive, detached = tmp_path / "drive", tmp_path / "disconnected"
@@ -172,12 +212,16 @@ def test_drive_disconnect_does_not_retry_elsewhere_then_reconnect_resumes(
         owner.control(
             "library-setup", {"review_id": location["review_id"], "confirmed": True}
         )
+        # Windows holds the partial-file lock open under the drive. A
+        # directory containing that lock cannot be renamed. Withdraw the
+        # Library marker there to exercise the same drive identity check.
+        missing = drive / "library" / library.MARKER if remove_marker else drive
         attempts = []
 
         def drop(*args, partial, **kwargs):
             attempts.append(partial)
             partial.write_bytes(data[:8])
-            drive.rename(detached)
+            missing.rename(detached)
             raise ConnectionResetError()
 
         monkeypatch.setattr(host, "download_file", drop)
@@ -188,12 +232,12 @@ def test_drive_disconnect_does_not_retry_elsewhere_then_reconnect_resumes(
         )
         stopped = finish(owner, submit(owner, _plan(owner, repo)))
         assert stopped["error_code"] == "library_storage_unavailable", stopped
-        assert not drive.exists() and len(attempts) == 1
+        assert not missing.exists() and len(attempts) == 1
         assert not (owner.home / "copies").exists()
         request = {"resume_job_id": stopped["job_id"]}
         with pytest.raises(PreservationError, match="library_storage_unavailable"):
             owner.control("plan", request)
-        detached.rename(drive)
+        detached.rename(missing)
         origin = Hub(data)
         monkeypatch.setattr(selection, "PinnedConnection", origin.connection)
         monkeypatch.setattr(host, "download_file", selection.download_file)

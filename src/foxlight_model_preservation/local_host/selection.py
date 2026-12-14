@@ -510,7 +510,7 @@ def download_file(
                     control.advance(received=len(chunk))
                 output.flush()
                 os.fsync(output.fileno())
-            # Shutting down a stalled socket on Stop can look like EOF.
+            # Stop can coincide with the last read or an early EOF.
             control.checkpoint()
             if count < file.size_bytes:
                 # The host closed the connection early (Hugging Face's CDN
