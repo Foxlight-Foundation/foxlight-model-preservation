@@ -1,3 +1,4 @@
+import {LibraryNote} from './find-library';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,bytes} from './client';
 import {prepareHeldFind,subscribeHeldFind,type HeldModel} from './held-find';
@@ -11,6 +12,13 @@ type Source=keyof Rows;
 const empty=():Rows=>({held:[],hub:[],pirate:[],openface:[]});
 const labels:Record<Source,string>={held:'Sovereign',hub:'Hugging Face',pirate:'Pirate Face',openface:'OpenFace'};
 interface Group extends Rows {key:string;repository:string;name:string}
+function multipleChoices(group:Group){
+  return group.held.length+group.hub.length+group.pirate.length+group.openface.length>1;
+}
+function SavedVersion({group}:{group:Group}){
+  return <LibraryNote repository={group.repository} manifests={group.held.map(item=>item.manifest)}
+    mixed={multipleChoices(group)}/>;
+}
 type Open={kind:'hub';repository:string}|{kind:'pirate';repository:string}|{kind:'openface';repository:string;row:OpenFaceResult};
 interface OpenFacePage {results:OpenFaceResult[];next_offset:number|null}
 
@@ -86,9 +94,9 @@ export function NetworkFind({openfacePeers,onOpenFacePeers,query,hub,pirate,open
         onSovereignPeers={onSovereignPeers} onOpenFacePeers={onOpenFacePeers} onPiratePeers={onPiratePeers}
         onPlan={onPlan} explainError={explainError}/>:
       <article className="sk-card sk-result" key={group.key} aria-label={group.repository||group.name}>
-      <div className="sk-model-head"><Monogram text={initials(group.name)}/><div className="sk-model-title"><h3>{group.name}</h3><p className="sk-meta sk-wrap">{group.repository||'Origin not stated'}</p></div></div>
+      <div className="sk-model-head"><Monogram text={initials(group.name)}/><div className="sk-model-title"><h3>{group.name}</h3><p className="sk-meta sk-wrap">{group.repository||'Origin not stated'}</p><SavedVersion group={group}/></div></div>
       <ul className="sk-list">
-        {group.held.map(item=>{const needsPeers=item.mirror_count===0&&(item.computers??0)>0&&!swarm;return <li className="sk-list-row" key={item.manifest} aria-label={item.name}><div className="sk-wrap"><strong>Sovereign</strong><p className="sk-meta">{item.name}</p><p className="sk-meta">{item.origin_revision?.slice(0,12)||'Revision not stated'} · {item.format.toUpperCase()} · {bytes(item.size_bytes)} · {item.mirror_count} {item.mirror_count===1?'mirror':'mirrors'}, {item.computers??0} peer {(item.computers??0)===1?'listing':'listings'}</p>{needsPeers&&<p className="sk-hint">Public peers can see this computer’s address. Receiving does not enable sharing.</p>}</div><button className="sk-btn sk-outline" disabled={busy||offline} onClick={()=>void heldReview(item)}>{needsPeers?(separatePeers?'Enable Sovereign peer downloads & review':'Enable swarm downloads & review'):'Review Sovereign copy'}</button></li>;})}
+        {group.held.map(item=>{const needsPeers=item.mirror_count===0&&(item.computers??0)>0&&!swarm;return <li className="sk-list-row" key={item.manifest} aria-label={item.name}><div className="sk-wrap"><strong>Sovereign</strong><p className="sk-meta">{item.name}</p>{multipleChoices(group)&&<LibraryNote manifests={[item.manifest]}/>}<p className="sk-meta">{item.origin_revision?.slice(0,12)||'Revision not stated'} · {item.format.toUpperCase()} · {bytes(item.size_bytes)} · {item.mirror_count} {item.mirror_count===1?'mirror':'mirrors'}, {item.computers??0} peer {(item.computers??0)===1?'listing':'listings'}</p>{needsPeers&&<p className="sk-hint">Public peers can see this computer’s address. Receiving does not enable sharing.</p>}</div><button className="sk-btn sk-outline" disabled={busy||offline} onClick={()=>void heldReview(item)}>{needsPeers?(separatePeers?'Enable Sovereign peer downloads & review':'Enable swarm downloads & review'):'Review Sovereign copy'}</button></li>;})}
         {group.hub.map(item=><li className="sk-list-row" key={item.repository}><div><strong>Hugging Face</strong><p className="sk-meta">Exact version and files chosen in review{item.gated?' · account permission required':''}</p></div><button className="sk-btn sk-outline" disabled={busy} onClick={()=>setOpen({kind:'hub',repository:item.repository})}>Choose Hugging Face files</button></li>)}
         {group.pirate.map(item=><li className="sk-list-row" key={item.infohash}><div><strong>Pirate Face</strong><p className="sk-meta">{item.revision?.slice(0,12)||'Revision not stated'} · {bytes(item.size_bytes)} · {item.seeds} reported peers</p></div><button className="sk-btn sk-outline" disabled={busy} onClick={()=>setOpen({kind:'pirate',repository:item.repository})}>Choose Pirate Face files</button></li>)}
         {group.openface.map(item=><li className="sk-list-row" key={item.selection_id}><div className="sk-wrap"><strong>OpenFace</strong><p className="sk-meta">{item.revision.slice(0,12)} · {item.subset||'whole archive'} · {bytes(item.size_bytes)}</p><p className="sk-hint">Gateway reports {item.reported_full_copies??'unknown'} full copies; {item.reported_partial_copies??'unknown'} partial copies. Observed {new Date(item.observed_at).toLocaleString()}.</p></div><button className="sk-btn sk-outline" disabled={busy||(!openface&&!offline)} onClick={()=>setOpen({kind:'openface',repository:item.repository,row:item})}>Review OpenFace metadata</button></li>)}
@@ -155,12 +163,12 @@ function KeepResult({group,source,busy,swarm,pirateSwarm,openfacePeers,onSoverei
   }
   const options=<ul className="sk-list">
     {hub.length>0&&<li className="sk-list-row"><button className="sk-btn sk-outline" disabled={disabled} onClick={()=>setChoice({kind:'hub'})}>Choose files on Hugging Face</button></li>}
-    {held.map(row=><li key={row.manifest} className="sk-list-row"><div className="sk-wrap"><strong>{row.name}</strong><p className="sk-meta">Sovereign · {row.format.toUpperCase()} · {row.origin_revision?.slice(0,10)||'Version unknown'} · {bytes(row.size_bytes)}</p></div><button className="sk-btn sk-outline" disabled={disabled} onClick={()=>void fromHeld(row)}>Review copy</button></li>)}
+    {held.map(row=><li key={row.manifest} className="sk-list-row"><div className="sk-wrap"><strong>{row.name}</strong><p className="sk-meta">Sovereign · {row.format.toUpperCase()} · {row.origin_revision?.slice(0,10)||'Version unknown'} · {bytes(row.size_bytes)}</p>{multipleChoices(group)&&<LibraryNote manifests={[row.manifest]}/>}</div><button className="sk-btn sk-outline" disabled={disabled} onClick={()=>void fromHeld(row)}>Review copy</button></li>)}
     {openface.map(row=><li key={row.selection_id} className="sk-list-row"><div className="sk-wrap"><strong>OpenFace</strong><p className="sk-meta">{archiveName(row)}</p></div><button className="sk-btn sk-outline" disabled={disabled} onClick={()=>setChoice({kind:'openface',row})}>Review archive</button></li>)}
     {pirate.length>0&&<li className="sk-list-row"><button className="sk-btn sk-outline" disabled={disabled} onClick={()=>setChoice({kind:'pirate'})}>Review Pirate Face version</button></li>}
   </ul>;
   return <article className="sk-card sk-result" aria-label={repository||group.name}>
-    <div className="sk-model-head"><Monogram text={initials(group.name)}/><div className="sk-model-title"><h3>{group.name}</h3><p className="sk-meta sk-wrap">{repository||'Origin not stated'}</p></div></div>
+    <div className="sk-model-head"><Monogram text={initials(group.name)}/><div className="sk-model-title"><h3>{group.name}</h3><p className="sk-meta sk-wrap">{repository||'Origin not stated'}</p><SavedVersion group={group}/></div></div>
     <p className="sk-hint sk-wrap">{names.join(' · ')}</p>
     {!hub.length&&openface.length===1&&!held.length&&!pirate.length&&<p className="sk-meta sk-wrap">{archiveName(openface[0])}</p>}
     {error&&<Callout tone="bad" role="alert">{explainError(error)}</Callout>}

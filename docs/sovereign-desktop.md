@@ -112,8 +112,13 @@ on this device unless you choose **Search online**. That sends the path as
 search text to the sites shown beside the button. Editing the text or
 changing your source choices resets this permission.
 
-Results from the same repository appear together. **Keep a copy** opens
-a review. Choose **Versions and files** to pick a specific version or file
+Results from the same repository appear together. **In your Library** marks
+an exact Sovereign archive. **A version is in your Library** means you have a
+copy from that repository or one of the versions listed. The format and
+compression shown beside the note describe your saved copy. Find checks
+these details on this device. A shared name alone is never enough to match.
+
+**Keep a copy** opens a review. Choose **Versions and files** to pick a specific version or file
 selection. Search does not enable peer downloads or sharing.
 
 To offer a backup you already share, choose **Sharing → OpenFace → Add a
