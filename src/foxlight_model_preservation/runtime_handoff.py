@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import re
 import shlex
 import shutil
+import subprocess
+import sys
 import uuid
 from pathlib import Path
 from typing import Literal, cast
+from xml.parsers.expat import ExpatError
 
 from pydantic import JsonValue
 
@@ -49,6 +53,64 @@ def _slug(name: str) -> str:
     return cleaned or "sovereign-model"
 
 
+def _skulk_bundle(bundle: Path) -> bool:
+    """Require the desktop identifier and executable, even for an empty bundle."""
+    executable = bundle / "Contents/MacOS/SkulkDesktop"
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        return False
+    try:
+        with (bundle / "Contents/Info.plist").open("rb") as stream:
+            raw = stream.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024:
+            return False
+        info = cast(JsonValue, plistlib.loads(raw))
+        return (
+            isinstance(info, dict)
+            and info.get("CFBundleIdentifier") == "ai.foxlight.skulk.desktop"
+            and info.get("CFBundleExecutable") == "SkulkDesktop"
+        )
+    except (
+        OSError,
+        ValueError,
+        OverflowError,
+        ExpatError,
+        plistlib.InvalidFileException,
+    ):
+        return False
+
+
+def _skulk_installed(home: Path) -> bool:
+    if shutil.which("skulk"):
+        return True
+    if sys.platform == "darwin":
+        return any(
+            _skulk_bundle(parent / "Skulk.app")
+            for parent in (Path("/Applications"), home / "Applications")
+        )
+    if sys.platform == "win32":
+        local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData/Local")
+        return (local / "Programs/Skulk/Skulk.exe").is_file()
+    return bool(shutil.which("skulk-desktop-linux"))
+
+
+def _skulk_desktop_running() -> bool:
+    """A local Launch Services observation, never proof of placement access."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        result = subprocess.run(
+            ["/usr/bin/lsappinfo", "find", "bundleID=ai.foxlight.skulk.desktop"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=1,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.stdout.strip().startswith(b"ASN:")
+
+
 def _detect_one_runtime(runtime: RuntimeTarget, home: Path) -> dict[str, JsonValue]:
     if runtime == "skulk":
         env_dir = os.environ.get("SKULK_MODELS_DIR")
@@ -58,19 +120,15 @@ def _detect_one_runtime(runtime: RuntimeTarget, home: Path) -> dict[str, JsonVal
             home / ".local" / "share" / "skulk" / "models",
             home / ".skulk" / "models",
         ]
-        app_present = Path("/Applications/Skulk.app").is_dir() or bool(
-            shutil.which("skulk")
-        )
+        app_present = _skulk_installed(home)
         models_dir = next((p for p in candidates if p.is_dir()), None)
         return {
             "id": "skulk",
             "label": "Skulk",
-            "detected": app_present or models_dir is not None,
+            "detected": app_present,
+            "running": app_present and _skulk_desktop_running(),
             "default_dir": str(models_dir) if models_dir else None,
-            "summary": (
-                "Prepares a verified model folder with a Sovereign handoff descriptor "
-                "for direct import into Skulk."
-            ),
+            "summary": ("Prepare a folder for Skulk. This won’t start the model."),
         }
     if runtime == "ollama":
         env_dir = os.environ.get("OLLAMA_MODELS")
@@ -320,9 +378,8 @@ def export_for_runtime(
                 quoted_dest = shlex.quote(str(destination))
                 if runtime == "skulk":
                     instructions = (
-                        "Verified files and .sovereign-handoff.json are ready for "
-                        "Skulk. Import this folder in Skulk or place it in your "
-                        "Skulk models directory."
+                        "Your verified folder is ready. Skulk still needs a compatible "
+                        "model configuration to run this copy."
                     )
                 elif runtime == "ollama":
                     existing_modelfile = captured_by_lower.get("modelfile")

@@ -242,7 +242,7 @@ export function Sovereign() {
     </MainRegion>
     {sharingCopy&&<SovereignSharing copy={sharingCopy} version={version} onClose={()=>setSharingCopy(null)} onStarted={()=>{navigate('activity');void refresh();}} onDialogChange={setSourceOpen}/>}
     {backupCopy&&<SovereignBackups copy={backupCopy} onClose={()=>{epoch.current++;setBackupCopy(null);}} onPlan={reviewBackup} onDialogChange={setSourceOpen}/>}
-    {handoffCopy&&<RuntimeHandoffSheet copy={handoffCopy} busy={busy} explainError={localError} onClose={()=>setHandoffCopy(null)}/>}
+    {handoffCopy&&<RuntimeHandoffSheet key={handoffCopy.copy_id} copy={handoffCopy} busy={busy} explainError={localError} onClose={()=>setHandoffCopy(null)}/>}
     {portableOpen&&<PortableDriveSheet copies={copies} busy={busy} explainError={localError} onClose={()=>setPortableOpen(false)} onJobStarted={()=>{void refresh();}} onOpenActivity={()=>{setPortableOpen(false);navigate('activity');}}/>}
     {collectionsOpen&&<CollectionPlannerSheet busy={busy} explainError={localError} onClose={()=>setCollectionsOpen(false)} onPlanMirror={manifest=>plan({kind:'receive',origin:'mirror',manifest})}/>}
     {adoptOpen&&<AdoptLocalSheet initialPath={adoptPath} busy={busy} explainError={localError} onClose={()=>{setAdoptOpen(false);setAdoptPath('');}} onPlan={plan}/>}

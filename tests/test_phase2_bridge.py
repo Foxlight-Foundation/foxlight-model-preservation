@@ -56,14 +56,18 @@ def _adopt_sample_copy(owner: LocalOwner, tmp_path: Path) -> tuple[str, str, Pat
     return copy_id, manifest_id, owner._copy_store(copy_id)
 
 
-def test_detect_local_runtimes_lists_skulk_first(tmp_path: Path) -> None:
+def test_detect_local_runtimes_lists_skulk_first(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "foxlight_model_preservation.runtime_handoff._skulk_installed", lambda _: False
+    )
+    monkeypatch.delenv("SKULK_MODELS_DIR", raising=False)
     fake_home = tmp_path / "home"
     (fake_home / ".skulk" / "models").mkdir(parents=True)
     runtimes = detect_local_runtimes(home=fake_home)
     ids = [row["id"] for row in runtimes]
     assert tuple(ids) == SUPPORTED_RUNTIMES
     assert ids[0] == "skulk"
-    assert runtimes[0]["detected"] is True
+    assert runtimes[0]["detected"] is False
     assert runtimes[0]["default_dir"] == str(fake_home / ".skulk" / "models")
 
 

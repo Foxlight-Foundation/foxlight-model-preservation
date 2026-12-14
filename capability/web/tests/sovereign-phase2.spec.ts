@@ -141,3 +141,83 @@ test('Share sheet supports IPFS CAR v1 export and opt-in Also mirror to Hugging 
   await expect(dialog).toContainText('Published preserved mirror to tom/tiny-qwen-mirror');
   await expect(dialog).toContainText('deadbeef');
 });
+
+for(const theme of ['noon','night']){
+  test(`Skulk checks the selected copy before an explicit placement in ${theme}`,async({page})=>{
+    const errors:string[]=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
+    await mountLibrary(page);
+    const cluster_id='3'.repeat(64),operation_id='4'.repeat(64);
+    await page.route('**/api/desktop-runtimes-detect',r=>r.fulfill({json:{
+      skulk:{state:'connected',cluster_id,label:'Studio'},runtimes:[],
+    }}));
+    const calls:string[]=[];
+    await page.route('**/api/desktop-skulk',r=>{
+      const body=r.request().postDataJSON();
+      calls.push(body.action);
+      if(body.action==='inspect'){
+        expect(body).toEqual({action:'inspect',cluster_id,copy_id:copyId,manifest_id:manifestId});
+        return r.fulfill({json:{state:'available',operation_id}});
+      }
+      expect(body).toEqual({action:body.action,operation_id});
+      return r.fulfill({json:{state:body.action==='place'?'starting':'ready',operation_id}});
+    });
+    await page.goto('/');
+    await expect(page).toHaveTitle(/Sovereign/);
+    if(theme==='night')await page.getByRole('button',{name:'Change theme'}).click();
+    await page.getByRole('button',{name:'Use this model'}).click();
+    const dialog=page.getByRole('dialog');
+    await expect(dialog).toContainText('Studio');
+    const use=dialog.getByRole('button',{name:'Use in Skulk',exact:true});
+    await expect(use).toBeEnabled();
+    await expect(use).toHaveCSS('background-color',theme==='night'?'rgb(255, 162, 74)':'rgb(240, 138, 36)');
+    expect(calls).toEqual(['inspect']);
+    await dialog.getByRole('button',{name:'Other apps'}).click();
+    await expect(dialog.getByLabel('Ollama')).toBeVisible();
+    await dialog.getByRole('button',{name:'Back to Skulk'}).click();
+    expect(await dialog.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
+    await use.click();
+    await expect(dialog.getByRole('status')).toContainText('Starting in Skulk');
+    await expect(dialog.getByRole('status')).toContainText('Ready in Skulk');
+    await expect(use).toHaveCount(0);
+    await dialog.getByRole('button',{name:'Done'}).click();
+    expect(calls).toEqual(['inspect','place','observe']);
+    await expect(page.locator('vite-error-overlay')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('a running, unconnected Skulk still has manual handoff only',async({page})=>{
+  await mountLibrary(page);
+  await page.route('**/api/desktop-runtimes-detect',r=>r.fulfill({json:{runtimes:[],skulk:{state:'running'}}}));
+  const actions:string[]=[];
+  page.on('request',r=>{if(r.url().endsWith('/desktop-skulk'))actions.push(r.url());});
+  await page.goto('/');
+  await page.getByRole('button',{name:'Use this model'}).click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByText('Running',{exact:true})).toBeVisible();
+  await expect(dialog.getByRole('button',{name:'Prepare for Skulk'})).toBeEnabled();
+  await expect(dialog.getByRole('button',{name:'Use in Skulk'})).toHaveCount(0);
+  expect(actions).toEqual([]);
+});
+
+test('no placement without an exact match, check again safely finds a running instance',async({page})=>{
+  await mountLibrary(page);
+  await page.route('**/api/desktop-runtimes-detect',r=>r.fulfill({json:{
+    runtimes:[],skulk:{state:'connected',cluster_id:'3'.repeat(64),label:'Studio'},
+  }}));
+  const actions:string[]=[];
+  await page.route('**/api/desktop-skulk',r=>{
+    actions.push(r.request().postDataJSON().action);
+    return r.fulfill({json:actions.length===1?{state:'unavailable'}:{state:'ready',operation_id:'4'.repeat(64)}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'Use this model'}).click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('couldn’t confirm this exact copy');
+  await expect(dialog.getByRole('button',{name:'Use in Skulk'})).toHaveCount(0);
+  await dialog.getByRole('button',{name:'Check again'}).click();
+  await expect(dialog).toContainText('Ready in Skulk');
+  expect(actions).toEqual(['inspect','inspect']);
+});

@@ -1,10 +1,13 @@
 import {useEffect,useRef,useState} from 'react';
+import type {ModelDetails} from './model-info';
 import {api,bytes,errorText} from './client';
 import {Callout,Consent,CopyButton,Details,Icon,Mono,Pill,Row,Sheet,Step} from './ui';
 
-interface CopySummary {copy_id:string;manifest_id:string;name:string;size_bytes:number}
+interface CopySummary {copy_id:string;manifest_id:string;name:string;size_bytes:number;details?:ModelDetails}
 
-interface RuntimeOption {id:string;label:string;detected:boolean;default_dir:string|null;summary:string}
+interface RuntimeOption {id:string;label:string;detected:boolean;running?:boolean;default_dir:string|null;summary:string}
+type Session={state:'running'}|{state:'connected';cluster_id:string;label:string};
+type Placement={state:'available'|'starting'|'ready'|'failed'|'unavailable'|'expired'|'disconnected'|'busy';operation_id?:string};
 interface HandoffResult {runtime:string;manifest_id:string;name:string;destination:string;file_count:number;total_bytes:number;cloned_files:number;copied_files:number;zero_copy:boolean;primary_file:string|null;helper_files:string[];command:string|null;instructions:string}
 interface CarExportResult {manifest_id:string;name:string;output_path:string;root_cid:string;ipfs_uri:string;car_bytes:number;block_count:number;file_count:number}
 interface HfMirrorReview {manifest_id:string;name:string;target_repository:string;private:boolean;licence:string|null;licence_open_default:boolean;file_count:number;total_bytes:number;warnings:string[];provenance_preview:string}
@@ -30,7 +33,7 @@ const bridgeError=(code:string,explainError?:(code:string)=>string)=>({
 /** Explicit one-click "Use this model" handoff sheet (Skulk first, then Ollama, llama.cpp, LM Studio, MLX, or folder). */
 export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopySummary;busy:boolean;explainError?:(code:string)=>string;onClose:()=>void}) {
   const [runtimes,setRuntimes]=useState<RuntimeOption[]>([
-    {id:'skulk',label:'Skulk',detected:false,default_dir:null,summary:'Prepares a verified model folder with a Sovereign handoff descriptor for direct import into Skulk.'},
+    {id:'skulk',label:'Skulk',detected:false,default_dir:null,summary:'Prepare a folder for Skulk. This won’t start the model.'},
     {id:'ollama',label:'Ollama',detected:false,default_dir:null,summary:'Prepares verified GGUF weights plus a ready Modelfile and the exact ollama create command.'},
     {id:'llamacpp',label:'llama.cpp',detected:false,default_dir:null,summary:'Prepares verified GGUF weights and the exact llama-server command.'},
     {id:'lmstudio',label:'LM Studio',detected:false,default_dir:null,summary:'Prepares a clean model folder ready to load in LM Studio without duplicating disk blocks.'},
@@ -43,13 +46,56 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
   const [error,setError]=useState('');
   const [result,setResult]=useState<HandoffResult|null>(null);
 
+  const [session,setSession]=useState<Session>();
+  const [placement,setPlacement]=useState<Placement>();
+  const [manual,setManual]=useState(false);
+  const [checking,setChecking]=useState(true);
+  const [attempt,setAttempt]=useState(0);
+
   useEffect(()=>{
     let live=true;
-    void api<{runtimes:RuntimeOption[]}>('desktop-runtimes-detect',{}).then(value=>{
-      if(live&&value.runtimes?.length)setRuntimes(value.runtimes);
-    }).catch(()=>undefined);
+    async function inspect(){
+      try{
+        const info=await api<{runtimes:RuntimeOption[];skulk?:Session}>('desktop-runtimes-detect',{});
+        if(!live)return;
+        if(info.runtimes?.length)setRuntimes(info.runtimes);
+        setSession(info.skulk);
+        if(info.skulk?.state!=='connected')return;
+        const review=await api<Placement>('desktop-skulk',{
+          action:'inspect',cluster_id:info.skulk.cluster_id,copy_id:copy.copy_id,manifest_id:copy.manifest_id,
+        });
+        if(live)setPlacement(review);
+      }catch{
+        if(live)setPlacement({state:'unavailable'});
+      }finally{
+        if(live)setChecking(false);
+      }
+    }
+    void inspect();
     return()=>{live=false;};
-  },[]);
+  },[copy.copy_id,copy.manifest_id,attempt]);
+
+  useEffect(()=>{
+    if(placement?.state!=='starting'||!placement.operation_id)return;
+    let live=true;
+    const operation_id=placement.operation_id;
+    const timer=window.setTimeout(()=>{
+      void api<Placement>('desktop-skulk',{action:'observe',operation_id}).then(value=>{
+        if(live)setPlacement(value);
+      }).catch(()=>{if(live)setPlacement({state:'unavailable'});});
+    },1500);
+    return()=>{live=false;window.clearTimeout(timer);};
+  },[placement]);
+
+  async function place(){
+    if(working||placement?.state!=='available'||!placement.operation_id)return;
+    setWorking(true);
+    try{
+      setPlacement(await api<Placement>('desktop-skulk',{action:'place',operation_id:placement.operation_id}));
+    }catch{
+      setPlacement({state:'unavailable'});
+    }finally{setWorking(false);}
+  }
 
   const current=runtimes.find(item=>item.id===selected)??runtimes[0];
 
@@ -66,17 +112,49 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
     finally{setWorking(false);}
   }
 
-  return <Sheet kicker="Use a verified model" title={copy.name} back="Close runtime handoff" onClose={onClose} footer={!result?<button className="sk-btn sk-solid" disabled={busy||working} onClick={()=>void prepare()}>{working?'Verifying & preparing…':`Prepare for ${current?.label??selected}`}</button>:<button className="sk-btn sk-solid" onClick={onClose}>Done</button>}>
+  if(!manual&&session?.state==='connected'){
+    const available=placement?.state==='available'&&!!placement.operation_id;
+    const ready=placement?.state==='ready';
+    const starting=placement?.state==='starting';
+    return <Sheet kicker="Use in Skulk" title={copy.name} back="Close runtime handoff" onClose={onClose}
+      footer={<>
+        <button className="sk-btn sk-outline" disabled={working} onClick={()=>setManual(true)}>Other apps</button>
+        {available?<button className="sk-btn sk-solid" disabled={busy||working} onClick={()=>void place()}>{working?'Checking files…':'Use in Skulk'}</button>
+          :checking||starting||ready?<button className="sk-btn sk-solid" onClick={onClose}>{ready?'Done':'Close'}</button>
+          :<button className="sk-btn sk-solid" onClick={()=>{setChecking(true);setPlacement(undefined);setAttempt(a=>a+1);}}>Check again</button>}
+      </>}>
+      <Row k="Saved copy"><span className="sk-wrap">{[copy.details?.format?.toUpperCase(),copy.details?.quantization,bytes(copy.size_bytes)].filter(Boolean).join(' · ')}</span></Row>
+      <Row k="Skulk cluster"><span className="sk-wrap">{session.label}</span></Row>
+      <div role="status">
+        {checking?<p>Checking this copy with Skulk…</p>
+          :available?<p>{working?'Verifying your saved files…':'Start this copy on your cluster. It stays in your Library.'}</p>
+          :ready?<Callout tone="ok">Ready in Skulk.</Callout>
+          :starting?<p>Starting in Skulk… You can close this window.</p>
+          :<Callout tone="warn">{placement?.state==='disconnected'?'Skulk’s connection changed. Check the cluster before starting.'
+            :placement?.state==='failed'?'Skulk couldn’t start this model.'
+            :placement?.state==='expired'?'Check this copy again to refresh its status.'
+            :placement?.state==='busy'?'Skulk is checking another request. Try again in a moment.'
+            :'Skulk couldn’t confirm this exact copy. You can still prepare a folder.'}</Callout>}
+      </div>
+    </Sheet>;
+  }
+
+  return <Sheet kicker="Use a verified model" title={copy.name} back="Close runtime handoff" onClose={onClose} footer={!result?<button className="sk-btn sk-solid" disabled={busy||working||checking} onClick={()=>void prepare()}>{working?'Verifying & preparing…':`Prepare for ${current?.label??selected}`}</button>:<button className="sk-btn sk-solid" onClick={onClose}>Done</button>}>
     {error&&<Callout tone="bad" role="alert">{bridgeError(error,explainError)}</Callout>}
     {!result?<>
-      <Step n={1} title="Choose an inference platform">
-        <p>Sovereign verifies every byte and creates an isolated copy-on-write handoff folder (zero extra disk blocks on APFS, Btrfs, and XFS). Preparing files never installs or starts inference automatically.</p>
+      {manual&&<button className="sk-btn sk-quiet" disabled={working} onClick={()=>setManual(false)}>Back to Skulk</button>}
+      <Step n={1} title="Choose an app">
+        <p>Sovereign checks your files and prepares a new folder. It won’t install software or run the model.</p>
         <ul className="sk-list">{runtimes.map(item=><li className="sk-list-row" key={item.id}>
           <label className="sk-check">
             <input type="radio" name="runtime-target" checked={selected===item.id} disabled={working||busy} onChange={()=>setSelected(item.id)}/>
             <span><strong>{item.label}</strong></span>
           </label>
-          {item.detected&&item.id!=='folder'&&<Pill tone="ok">Detected</Pill>}
+          {item.id==='skulk'
+            ?session?.state==='connected'?<Pill tone="ok">Connected</Pill>
+              :session?.state==='running'||item.running?<Pill tone="ok">Running</Pill>
+              :item.detected&&<Pill tone="ok">Installed</Pill>
+            :item.detected&&item.id!=='folder'&&<Pill tone="ok">Detected</Pill>}
         </li>)}</ul>
         {current&&<p className="sk-hint">{current.summary}</p>}
       </Step>

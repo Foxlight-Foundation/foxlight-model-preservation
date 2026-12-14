@@ -27,7 +27,12 @@ from urllib.parse import urlsplit
 from pydantic import Field, JsonValue, ValidationError
 
 from .. import hub, pirateface_find, safefs, sovereign_listing
-from ..archives import ArchiveManifest, published_archive_manifest, verify_archive
+from ..archives import (
+    ArchiveManifest,
+    published_archive_manifest,
+    verify_archive,
+    verify_archive_manifest,
+)
 from ..cards import ArtifactFile, ModelCardEnvelope, identity_json
 from ..collections import BudgetStrategy, plan_collection_budget, verify_collection
 from ..hf_mirror import publish_hf_mirror, review_hf_mirror, validate_write_token
@@ -89,13 +94,14 @@ from ..sovereign_torrents import SwarmSources
 from ..storage import (
     atomic_bytes,
     directory,
+    manifest_path,
     object_path,
     pack,
     read_metadata,
     writer_lock,
 )
 from ..transfer import SourcesExhausted, TransferPolicy, fetch_object
-from . import adaptive, openface_receive
+from . import adaptive, openface_receive, skulk_link
 from .adopt import (
     confirm_local_hf_origin,
     discover_local_models,
@@ -318,8 +324,15 @@ class LocalOwner:
     # Reaching community mirrors for their holdings: public HTTPS only.
     _held_policy = TransferPolicy(timeout=15, deadline_seconds=60)
 
-    def __init__(self, home: Path, *, catalog: RegistryCatalog | None = None) -> None:
+    def __init__(
+        self,
+        home: Path,
+        *,
+        catalog: RegistryCatalog | None = None,
+        skulk_transport: skulk_link.Transport | None = None,
+    ) -> None:
         self.home = home.absolute()
+        self._skulk = skulk_link.SkulkLink(skulk_transport)
         self._stack = ExitStack()
         try:
             self._root = self._stack.enter_context(directory(self.home, create=True))
@@ -1604,6 +1617,61 @@ class LocalOwner:
             "plan_id": plan_id,
         }
 
+    def _skulk_item(self, copy: Copy, verify: bool) -> skulk_link.InventoryItem:
+        store = self._copy_store(copy.copy_id)
+        if verify:
+            control = OperationControl()
+            control.limit_deadline(time.monotonic() + 270)
+            manifest = verify_archive(
+                store, copy.manifest_id, copy.trust, control=control
+            )
+        else:
+            with directory(store) as source:
+                manifest = verify_archive_manifest(
+                    read_metadata(source, manifest_path(copy.manifest_id)),
+                    copy.trust,
+                    copy.manifest_id,
+                )
+        return skulk_link.InventoryItem(
+            selection=skulk_link.selection(copy.copy_id, copy.manifest_id, manifest),
+            name=manifest.name,
+            size_bytes=sum(f.size for m in manifest.members for f in m.files),
+            member_count=len(manifest.members),
+        )
+
+    def skulk_inventory(self, offset: int = 0) -> skulk_link.InventoryPage:
+        """Read one local metadata page. Never connect, publish or admit models."""
+        if type(offset) is not int or not 0 <= offset <= 256:
+            raise PreservationError("invalid_page")
+        with self._backup_call():
+            with self._lock:
+                copies = self._journal.copies
+            page = copies[offset : offset + 16]
+            items: list[skulk_link.InventoryItem] = []
+            for copy in page:
+                try:
+                    items.append(self._skulk_item(copy, False))
+                except (ValueError, OSError):
+                    continue
+            return skulk_link.InventoryPage(
+                items=tuple(items),
+                unavailable=len(page) - len(items),
+                next_offset=offset + 16 if offset + 16 < len(copies) else None,
+            )
+
+    def _skulk_selection(self, identifier: str, verify: bool) -> skulk_link.Selection:
+        with self._lock:
+            copy = self._copy(identifier)
+        item = self._skulk_item(copy, verify)
+        with self._lock:
+            if (
+                self._closing
+                or self._move_thread is not None
+                or self._copy(identifier) != copy
+            ):
+                raise PreservationError("sovereign_copy_unavailable")
+        return item.selection
+
     def control(self, action: str, body: dict[str, JsonValue]) -> dict[str, JsonValue]:
         """Validate explicit view controls; never accept arbitrary API forwarding."""
         # An unavailable NAS can block OS filesystem calls. Do not hold the
@@ -1779,7 +1847,11 @@ class LocalOwner:
             with self._backup_call():
                 return {
                     "runtimes": cast(JsonValue, detect_local_runtimes()),
+                    "skulk": self._skulk.status(),
                 }
+        if action == "skulk":
+            with self._backup_call():
+                return self._skulk.control(body, self._skulk_selection)
         if action == "runtime-handoff":
             if (
                 set(body) - {"destination"} != {"copy_id", "runtime"}
