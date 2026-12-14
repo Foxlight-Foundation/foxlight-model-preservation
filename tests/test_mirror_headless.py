@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import multiprocessing
 import queue
 import re
 import shutil
@@ -21,6 +22,7 @@ from permissions import owner_only
 from platforms import posix_shell
 from test_discovery import Publisher
 from test_mirror import cycle, mirror
+from test_mirror_intake import local_grant, local_mirror
 
 from foxlight_model_preservation import mirror as mirror_module
 from foxlight_model_preservation import safefs
@@ -40,6 +42,7 @@ from foxlight_model_preservation.mirror_announce import (
     dht_port,
 )
 from foxlight_model_preservation.mirror_cards import PEERS_PATH, read_peers, verify_card
+from foxlight_model_preservation.mirror_intake import retain_local
 from foxlight_model_preservation.mirror_models import (
     AnnouncePolicy,
     MirrorState,
@@ -67,7 +70,7 @@ from foxlight_model_preservation.mirror_state import (
 from foxlight_model_preservation.models import PreservationError
 from foxlight_model_preservation.operations import OperationControl
 from foxlight_model_preservation.signing import encode_record
-from foxlight_model_preservation.storage import manifest_path, verify_store
+from foxlight_model_preservation.storage import manifest_path, pack, verify_store
 from foxlight_model_preservation.transfer import TransferPolicy
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -859,6 +862,110 @@ def test_acknowledgement_is_the_operators_per_copy_exception(tmp_path, capture):
     assert result.returncode == 0, result.stderr
     assert "deprecated" not in json.loads(result.stdout)
     assert _served(ledger, capture.identity)
+
+
+def _block_with_lock_held(path, identity, committed, release):
+    """Pause an independent operator after publishing the block, before unlock."""
+    from unittest.mock import patch
+
+    from foxlight_model_preservation import mirror_state
+
+    write = mirror_state.atomic_bytes
+
+    def publish(*args, **kwargs):
+        write(*args, **kwargs)
+        committed.set()
+        assert release.wait(SERVE_WAIT)
+
+    with patch.object(mirror_state, "atomic_bytes", publish):
+        model_action(MirrorLedger(path), identity, "block")
+
+
+def test_operator_block_during_verification_keeps_other_models_available(
+    tmp_path, capture, monkeypatch
+):
+    ledger = local_mirror(tmp_path)
+    other = pack(
+        capture.recipe.model_copy(update={"name": "another retained copy"}),
+        capture.sources,
+        capture.store,
+        (capture.key,),
+    )
+    for identity in (capture.identity, other):
+        retain_local(ledger, capture.store, identity, local_grant(capture))
+    grant_restart(ledger, int(time.time()) + 600)
+    verifying = threading.Event()
+    conflict = threading.Event()
+    context = multiprocessing.get_context("spawn")
+    committed, release = context.Event(), context.Event()
+    operator = context.Process(
+        target=_block_with_lock_held,
+        args=(ledger.path, capture.identity, committed, release),
+    )
+    record = mirror_module._record_verified
+
+    def overlap(target, identity):
+        if identity != capture.identity:
+            return record(target, identity)
+        verifying.set()
+        assert committed.wait(SERVE_WAIT)
+        try:
+            record(target, identity)
+        except PreservationError as failure:
+            assert isinstance(failure.__cause__, BlockingIOError)
+            conflict.set()
+            raise
+
+    ready = queue.Queue()
+    selections = queue.Queue()
+
+    def start(target):
+        thread = threading.Thread(
+            target=run_mirror,
+            args=(target,),
+            kwargs=dict(resume=True, ready=ready.put, serving_selection=selections.put),
+        )
+        thread.start()
+        return thread, ready.get(timeout=SERVE_WAIT)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mirror_module, "_record_verified", overlap)
+        thread, port = start(ledger)
+        try:
+            assert verifying.wait(SERVE_WAIT)
+            assert _get(port, capture.identity) == _get(port, other) == 200
+            operator.start()
+            assert conflict.wait(SERVE_WAIT)
+            assert selections.get(timeout=SERVE_WAIT) == (other,)
+            assert _get(port, capture.identity) != 200
+            # Reservations still fail closed while the writer owns the lock.
+            assert _get(port, other) == 503
+            release.set()
+            operator.join(SERVE_WAIT)
+            assert operator.exitcode == 0
+            assert _get(port, other) == 200
+            assert ledger.read().last_error is None
+        finally:
+            release.set()
+            if operator.pid is not None:
+                operator.join(SERVE_WAIT)
+            ledger.update(lambda s: s.model_copy(update={"paused": True}))
+            thread.join(SERVE_WAIT)
+        assert not thread.is_alive()
+
+    restarted = MirrorLedger(ledger.path)
+    held = restarted.read().models[capture.identity]
+    assert held.blocked and held.error is None
+    restarted.update(lambda s: s.model_copy(update={"paused": False}))
+    thread, port = start(restarted)
+    try:
+        assert selections.get(timeout=SERVE_WAIT) == (other,)
+        assert _get(port, capture.identity) != 200
+        assert _get(port, other) == 200
+    finally:
+        restarted.update(lambda s: s.model_copy(update={"paused": True}))
+        thread.join(SERVE_WAIT)
+    assert not thread.is_alive()
 
 
 def test_block_is_immediate_persistent_and_independent_of_catalogs(tmp_path, capture):
