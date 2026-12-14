@@ -153,3 +153,33 @@ def test_online_search_rejects_links_before_contacting_any_provider(
                     body["request_id"] = "private"
                 with pytest.raises(PreservationError, match="invalid_control"):
                     owner.control(action, body)
+
+
+def test_link_control_requires_explicit_source_and_never_accepts_a_url(
+    tmp_path, monkeypatch
+):
+    with closing(LocalOwner(tmp_path / "owner")) as owner:
+        assert owner.read()["openface_links"] is True
+        request = {
+            "repository": "example/demo",
+            "request_id": "one",
+            "expected_source": "https://openface.co",
+        }
+        with pytest.raises(PreservationError, match="openface_search_not_enabled"):
+            owner.control("openface-link", request)
+        with pytest.raises(PreservationError, match="openface_not_cached"):
+            owner.control("openface-link", {**request, "offline": True})
+        owner.control("openface-source", {"enabled": True})
+        monkeypatch.setattr(
+            openface_find, "lookup", lambda *a, **kw: pytest.fail("unexpected contact")
+        )
+        for altered in (
+            {"url": "https://elsewhere.invalid"},
+            {"expected_source": "https://elsewhere.invalid"},
+            {"repository": "../demo"},
+            {"revision": "main"},
+            {"subset": "part?secret"},
+            {"offline": 1},
+        ):
+            with pytest.raises(PreservationError):
+                owner.control("openface-link", {**request, **altered})

@@ -102,6 +102,18 @@ async def test_openface_controls_preserve_ticket_consent_and_large_review_bounda
                 )
             ).status_code == 200
             assert len(searches) == 1
+            assert page["openface_links"] is True
+            linked = await browser.post(
+                server.url + "api/desktop-openface-link",
+                json={
+                    "repository": "example/demo",
+                    "expected_source": page["openface_source"],
+                    "request_id": "link",
+                },
+                headers=headers,
+            )
+            assert linked.status_code == 200 and len(linked.content) > 64 * 1024
+            assert len(linked.json()["files"]) == 100
             reviewed = await browser.post(
                 server.url + "api/desktop-openface-review",
                 json={"selection_id": "b" * 64, "request_id": "review"},

@@ -4,13 +4,15 @@ import {Help} from './ui';
 export type ExtraSource='hub'|'pirate'|'openface';
 
 /** Keep online choices editable while saved-only search pauses their use. */
-export function SourceToggles({hub,pirate,openface,openfaceSource='https://openface.co',busy,onChange,offline,onOffline,onSearchOnline,linkName,children}:{
+export function SourceToggles({hub,pirate,openface,openfaceSource='https://openface.co',busy,onChange,offline,onOffline,onSearchOnline,linkName,openFaceLink,children}:{
   hub:boolean;pirate:boolean;openface?:boolean;openfaceSource?:string;busy:boolean;
-  onChange:(source:ExtraSource,on:boolean)=>void;offline:boolean;onOffline:(value:boolean)=>void;onSearchOnline?:()=>void;linkName?:string|null;children:ReactNode;
+  onChange:(source:ExtraSource,on:boolean)=>void;offline:boolean;onOffline:(value:boolean)=>void;onSearchOnline?:()=>void;linkName?:string|null;openFaceLink?:boolean;children:ReactNode;
 }) {
   const sites=[hub&&'huggingface.co',pirate&&'pirateface.co',openface&&openfaceSource].filter(Boolean).join(', ');
   let summary='Your search stays on this device.';
-  if(linkName!==undefined){
+  if(openFaceLink&&openface&&!offline){
+    summary='Only OpenFace checks this model. The link stays on this device.';
+  }else if(linkName!==undefined){
     summary='This link stays on this device.';
     if(linkName&&sites&&!offline){
       summary=onSearchOnline

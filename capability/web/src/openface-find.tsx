@@ -5,7 +5,7 @@ import {Callout,Details,Mono,Pill} from './ui';
 
 export interface OpenFaceResult {selection_id:string;repository:string;revision:string;subset:string;part_index:number;part_total:number;size_bytes:number;reported_full_copies:number|null;reported_partial_copies:number|null;observed_at:string}
 interface Witness {fingerprint:string;label:string;label_bound:boolean;signed_at:string|null;enrolled:boolean}
-interface Review extends OpenFaceResult {include_prefixes:string[];file_count:number;files:{path:string;size_bytes:number;sha256:string}[];files_next_offset:number|null;entry_sha256:string;metainfo_sha256:string;infohash_v1:string;infohash_v2:string;cached:boolean;witness_verification:{status:string;valid_key_count:number;enrolled_key_count:number;witnesses:Witness[]}}
+export interface Review extends OpenFaceResult {include_prefixes:string[];file_count:number;files:{path:string;size_bytes:number;sha256:string}[];files_next_offset:number|null;entry_sha256:string;metainfo_sha256:string;infohash_v1:string;infohash_v2:string;cached:boolean;witness_verification:{status:string;valid_key_count:number;enrolled_key_count:number;witnesses:Witness[]}}
 
 /** Translate bounded discovery failures without exposing raw supplier errors. */
 export function openFaceError(code:string):string{
@@ -17,6 +17,7 @@ export function openFaceError(code:string):string{
     openface_cancelled:'The metadata request stopped.',
     openface_deadline_exceeded:'The metadata request took too long and was stopped.',
     openface_metadata_budget_exceeded:'This request exceeded its metadata allowance and was stopped.',
+    openface_link_ambiguous:'Several versions are saved. Search by model name to choose one.',
     openface_not_cached:'Those exact records are no longer in the metadata cache. Search online and review them again.',
     openface_cache_invalid:'Saved OpenFace metadata could not be checked. Clear it in Settings and review fresh records.',
     openface_cache_storage_unavailable:'There is not enough available space to retain this metadata.',
@@ -33,18 +34,19 @@ export function openFaceError(code:string):string{
 }
 
 /** Review the exact observed selection; only subsequent file pages use cache. */
-export function OpenFaceReview({row,offline,onClose,explainError,canSave=false,onSave,busy}:{onSave?:()=>void;busy?:boolean;row:OpenFaceResult;offline:boolean;canSave?:boolean;onClose:()=>void;explainError:(code:string)=>string}){
+export function OpenFaceReview({row,offline,initial,onClose,explainError,canSave=false,onSave,busy}:{onSave?:()=>void;busy?:boolean;row:OpenFaceResult;offline:boolean;canSave?:boolean;initial?:Review;onClose?:()=>void;explainError:(code:string)=>string}){
   const library=useFindLibrary();
   const saved=library.openface.get(row.selection_id);
-  const [review,setReview]=useState<Review|null>(null),[offset,setOffset]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState('');
-  const retained=useRef(false);
+  const [review,setReview]=useState<Review|null>(initial??null),[offset,setOffset]=useState(0),[loading,setLoading]=useState(!initial),[error,setError]=useState('');
+  const retained=useRef(Boolean(initial));
   useEffect(()=>{
+    if(initial&&offset===0){setReview(initial);setLoading(false);setError('');return;}
     let live=true;const request_id=crypto.randomUUID();setLoading(true);setError('');
     void api<Review>('desktop-openface-review',{selection_id:row.selection_id,offline:offline||retained.current,files_offset:offset,request_id})
       .then(value=>{if(live){retained.current=true;setReview(value);}}).catch(err=>{if(live)setError(err instanceof Error?err.message:'openface_unavailable');})
       .finally(()=>{if(live)setLoading(false);});
     return()=>{live=false;void api('desktop-openface-cancel',{request_id}).catch(()=>{});};
-  },[row.selection_id,offline,offset]);
+  },[row.selection_id,offline,offset,initial]);
   return <div className="sk-file-review" aria-label="OpenFace metadata review">
     <h4>Exact OpenFace selection</h4>
     {loading&&<p role="status">Checking metadata…</p>}
@@ -59,9 +61,9 @@ export function OpenFaceReview({row,offline,onClose,explainError,canSave=false,o
       <Details summary={`Files · ${offset+1}–${offset+review.files.length} of ${review.file_count}`}><ul className="sk-list">{review.files.map(file=><li className="sk-list-row" key={file.path}><span className="sk-wrap">{file.path}</span><span className="sk-meta">{bytes(file.size_bytes)}</span></li>)}</ul></Details>
       <div className="sk-actions">{offset>0&&<button className="sk-btn sk-quiet" onClick={()=>setOffset(Math.max(0,offset-100))}>Previous files</button>}{review.files_next_offset!==null&&<button className="sk-btn sk-outline" onClick={()=>setOffset(review.files_next_offset!)}>More files</button>}</div>
       <Details summary="Original record fingerprints"><Mono value={review.entry_sha256} label="original catalog entry"/><Mono value={review.metainfo_sha256} label="original torrent document"/><Mono value={review.infohash_v1} label="torrent v1"/><Mono value={review.infohash_v2} label="torrent v2"/></Details>
-      {saved?<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open(saved)}>Open in Library</button></div>:onSave&&<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={onSave}>Keep a copy</button></div>}
+      {!initial&&saved?<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open(saved)}>Open in Library</button></div>:onSave&&<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={onSave}>Keep a copy</button></div>}
     </>}
-    <button className="sk-btn sk-quiet" onClick={onClose}>Close review</button>
+    {onClose&&<button className="sk-btn sk-quiet" onClick={onClose}>Close review</button>}
   </div>;
 }
 

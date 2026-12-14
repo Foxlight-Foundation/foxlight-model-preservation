@@ -9,7 +9,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from test_openface import REPO, REV, _encode, _example
+from test_openface import REPO, REV, _encode, _example, _scoped_example
 
 from foxlight_model_preservation import openface_find
 from foxlight_model_preservation.models import PreservationError
@@ -59,11 +59,12 @@ def service():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             state["requests"].append(self.path)
+            current_hash = state["entry"]["manifest"]["infohash_v2"]
             if self.path.startswith("/api/v1/repos?"):
                 data = json.dumps(state["page"]).encode()
             elif self.path.startswith("/api/v1/repos/model/"):
                 data = json.dumps(state["entry"]).encode()
-            elif self.path == f"/api/v1/torrents/{selection.infohash_v2}.torrent":
+            elif self.path == f"/api/v1/torrents/{current_hash}.torrent":
                 data = state["torrent"]
             else:
                 self.send_response(404)
@@ -411,3 +412,80 @@ def test_cancellation_during_connect_closes_before_sending_http(monkeypatch):
             "demo", source="http://example.test", policy=LOCAL, control=control
         )
     assert closed == [True]
+
+
+def test_model_link_pins_exact_part_and_reuses_checked_documents(service, tmp_path):
+    source, state = service
+    cache = OpenFaceCache(tmp_path / "cache")
+    subset = "weights-p001-of-004"
+    entry, torrent = _scoped_example(subset, 1, 4, ("weights/",))
+    state["entry"], state["torrent"] = json.loads(entry), torrent
+    manifest = state["entry"]["manifest"]
+    manifest["security"] = {"status": "unknown", "has_pickle_files": False}
+    manifest["created_at"] = "2026-12-12T00:00:00Z"
+    link = openface_find.OpenFaceLink(REPO, subset)
+    result = openface_find.lookup(link, source=source, policy=LOCAL, cache=cache)
+    assert state["requests"] == [
+        f"/api/v1/repos/model/{REPO}?subset={subset}",
+        f"/api/v1/torrents/{manifest['infohash_v2']}.torrent",
+    ]
+    row = result.view()
+    assert (
+        row["repository"],
+        row["revision"],
+        row["subset"],
+        row["part_index"],
+        row["part_total"],
+    ) == (REPO, REV, subset, 1, 4)
+    assert (
+        openface_find.cached_selection(cache, row["selection_id"], source=source)
+        == result.selection
+    )
+    assert (
+        openface_find.lookup(link, source=source, cache=cache, offline=True).selection
+        == result.selection
+    )
+    with pytest.raises(PreservationError, match="openface_not_cached"):
+        openface_find.lookup(
+            link, source="https://elsewhere.invalid", cache=cache, offline=True
+        )
+    assert len(state["requests"]) == 2
+    manifest["revision"] = "b" * 40
+    with pytest.raises(PreservationError, match="openface_selection_differs"):
+        openface_find.lookup(result.selection, source=source, cache=cache, policy=LOCAL)
+    assert len(state["requests"]) == 3
+
+
+def test_link_rejects_wrong_model_part_or_revision_before_torrent(service):
+    source, state = service
+    for link in (
+        openface_find.OpenFaceLink("other/model"),
+        openface_find.OpenFaceLink(REPO, "weights"),
+        openface_find.OpenFaceLink(REPO, revision="c" * 40),
+    ):
+        with pytest.raises(PreservationError, match="openface_selection_differs"):
+            openface_find.lookup(link, source=source, policy=LOCAL)
+    assert len(state["requests"]) == 3
+    assert all(path.startswith("/api/v1/repos/model/") for path in state["requests"])
+
+
+def test_offline_link_never_guesses_between_cached_revisions(service, tmp_path):
+    source, state = service
+    cache = OpenFaceCache(tmp_path / "cache")
+    link = openface_find.OpenFaceLink(REPO)
+    first = openface_find.lookup(link, source=source, policy=LOCAL, cache=cache)
+    model, info = _example()
+    model["security"] = {"status": "unknown", "has_pickle_files": False}
+    model.update(revision="c" * 40, created_at="2026-12-12T00:00:00Z")
+    info["name"] = "example--demo@" + "c" * 12
+    entry, state["torrent"] = _encode(model, info)
+    state["entry"] = json.loads(entry)
+    openface_find.lookup(link, source=source, policy=LOCAL, cache=cache)
+    with pytest.raises(PreservationError, match="openface_link_ambiguous"):
+        openface_find.lookup(link, source=source, offline=True, cache=cache)
+    pinned = openface_find.OpenFaceLink(REPO, revision=REV)
+    assert (
+        openface_find.lookup(pinned, source=source, cache=cache, offline=True).selection
+        == first.selection
+    )
+    assert len(state["requests"]) == 4
