@@ -131,6 +131,13 @@ def test_bounded_handshake(tmp_path, operator, reply):
     assert set(p.name for p in root.iterdir()) == {".write.lock"}
 
 
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+def test_only_windows_waits_for_the_tray(monkeypatch, operator, platform):
+    monkeypatch.setattr(skulk_start, "sys", SimpleNamespace(platform=platform))
+    assert skulk_start.start(lambda: True) == "ready"
+    assert (operator.now >= 2.5) == (platform == "win32")
+
+
 def test_revocation_and_overlapping_use(operator):
     allowed = True
 
@@ -170,7 +177,8 @@ def test_launch_uses_only_the_detected_app(tmp_path, monkeypatch, platform):
     if platform == "darwin":
         assert command == ["/usr/bin/open", "-g", str(app)]
     else:
-        assert command == [str(app)]
+        args = ["--sovereign-start"] if platform == "linux" else []
+        assert command == [str(app), *args]
         assert not {"HF_TOKEN", "SKULK_LIBP2P_NAMESPACE"} & options["env"].keys()
         assert options["creationflags"] == (0x01000000 if platform == "win32" else 0)
     assert not options.get("shell")

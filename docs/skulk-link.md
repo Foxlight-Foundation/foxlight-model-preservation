@@ -32,6 +32,11 @@ location. A CLI, legacy app, URL, custom command or folder is insufficient.
 A marker indicates compatibility. It does not authenticate a cluster or grant
 access to files.
 
+On Linux, Sovereign requests a background start so the Skulk window does
+not cover the Library. Desktop starts the user service only after permission
+is confirmed. This leaves the sign-in preference alone. Opening Skulk
+directly still shows its window.
+
 The apps trust the local OS account. Sovereign locks a private directory
 `~/.sovereign-skulk-v1` and publishes one empty `ask-<time>-<nonce>` file.
 The time is Unix seconds and the nonce is 16 random bytes as lowercase hex.

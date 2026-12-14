@@ -113,7 +113,7 @@ def _open(app: Path) -> None:
         "USERNAME",
     }
     process = subprocess.Popen(  # noqa: S603
-        [str(app)],
+        [str(app), "--sovereign-start"] if sys.platform == "linux" else [str(app)],
         cwd=app.parent,
         # Sovereign for Windows ends its Library job on exit. Skulk has its
         # own supervisor and must outlive that job.
@@ -159,10 +159,10 @@ def _exchange(root: int, app: Path, allowed: Callable[[], bool]) -> str:
                 safefs.rename_at(root, "ack" + token, root, "go" + token)
                 submitted = True
                 deadline = time.monotonic() + _READY_WAIT
-            # Launch Services reuses an open app. Give the tray operators
-            # one normal health tick to respond before starting a process.
+            # Only the Windows tray needs a health tick to answer before
+            # launch. macOS reuses an open app. Linux runs a one-shot helper.
             elif not opened and (
-                sys.platform == "darwin" or time.monotonic() - began >= 2.5
+                sys.platform != "win32" or time.monotonic() - began >= 2.5
             ):
                 _open(app)
                 opened = True
