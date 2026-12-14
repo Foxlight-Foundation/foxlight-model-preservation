@@ -141,19 +141,25 @@ export function LibraryNote({repository,manifests=[],mixed=false,selected=false}
   return <p className="sk-meta sk-wrap"><span className="sk-signed">{exact?'In your Library':'A version is in your Library'}</span>{!exact&&version&&<> · {version}</>}</p>;
 }
 
+// Activity has the unique operation receipt even when the copy is off the
+// first page. Find additionally pins the manifest it showed in the result.
+export type LibraryTarget=CopyTarget|{activityReceipt:string};
+
 /** Recheck the receipt and the archive together. A new import of the same
  * archive must not replace a removed receipt while a result is on screen. */
-export function useOpenedCopy<T extends CopyTarget>(target:CopyTarget|null,libraryKey:string){
-  const [result,setResult]=useState<{target:CopyTarget;key:string;copy?:T;failed?:boolean}|null>(null);
+export function useOpenedCopy<T extends CopyTarget>(target:LibraryTarget|null,libraryKey:string){
+  const [result,setResult]=useState<{target:LibraryTarget;key:string;copy?:T;failed?:boolean}|null>(null);
   useEffect(()=>{
     if(!target)return;
     let active=true;
-    async function find(wanted:CopyTarget){
+    async function find(wanted:LibraryTarget){
       let offset=0;
       while(active){
         const page=await api<{results:T[];next_offset:number|null;stored_total:number}>('desktop-copy-search',{query:'',purpose:'',offset});
         if(!active)return;
-        const copy=page.results.find(row=>row.copy_id===wanted.copy_id&&row.manifest_id===wanted.manifest_id);
+        const copy=page.results.find(row=>'activityReceipt' in wanted
+          ?row.copy_id===wanted.activityReceipt
+          :row.copy_id===wanted.copy_id&&row.manifest_id===wanted.manifest_id);
         if(copy||page.next_offset===null){
           setResult({target:wanted,key:libraryKey,copy});
           return;

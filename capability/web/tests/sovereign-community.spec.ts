@@ -739,6 +739,7 @@ test('paused and failed choices can be stopped together and a refused stop stays
   });
   await page.goto('/');await page.getByRole('button',{name:'Sharing',exact:true}).click();
   const panel=page.getByRole('region',{name:'OpenFace sharing'});
+  await expect(panel.getByText('0 of 2 sharing now')).toBeVisible();
   await expect(panel.getByText('Paused',{exact:true})).toBeVisible();
   await expect(panel.getByText('Check failed',{exact:true})).toBeVisible();
   const all=panel.getByRole('button',{name:'Stop all on OpenFace'});

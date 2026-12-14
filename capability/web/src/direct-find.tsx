@@ -112,8 +112,10 @@ const KIND_LABELS:Record<ResolvedInput['kind'],string>={
   local_file:'Local model file',
 };
 
+export interface DirectMatch {hub:boolean;pirate:boolean}
+
 /** Universal "paste anything" card when someone pastes a link, magnet, CID, manifest ID, or path into Find. */
-export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainError,onEnableHub,onEnablePirate,onSwarm,onPlan,onAdoptPath}:{query:string;hubEnabled:boolean;pirateEnabled:boolean;swarm:boolean;busy:boolean;explainError:(code:string)=>string;onEnableHub:()=>Promise<boolean>;onEnablePirate:()=>Promise<boolean>;onSwarm:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onAdoptPath?:(path:string)=>void}) {
+export function DirectFind({grouped,query,hubEnabled,pirateEnabled,swarm,busy,explainError,onEnableHub,onEnablePirate,onSwarm,onPlan,onAdoptPath}:{grouped?:DirectMatch;query:string;hubEnabled:boolean;pirateEnabled:boolean;swarm:boolean;busy:boolean;explainError:(code:string)=>string;onEnableHub:()=>Promise<boolean>;onEnablePirate:()=>Promise<boolean>;onSwarm:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onAdoptPath?:(path:string)=>void}) {
   const library=useFindLibrary();
   const trimmed=query.trim();
   const quickRepo=parseDirectRepository(trimmed);
@@ -151,6 +153,16 @@ export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainErr
     const pinnedRevision=effective.revision&&/^[0-9a-f]{40}$/i.test(effective.revision)?effective.revision.toLowerCase():null;
     async function openHub(){if(!hubEnabled&&!(await onEnableHub()))return;setMode('hub');}
     async function openPirate(){if(!pirateEnabled&&!(await onEnablePirate()))return;setMode('pirate');}
+    // A late network response must never dismiss a file picker already in use.
+    if(grouped&&!mode&&trimmed===repository&&!effective.revision&&!effective.file_path){
+      if(grouped.hub&&grouped.pirate)return null;
+      return <Details summary={'Check '+(grouped.hub?'Pirate Face':grouped.pirate?'Hugging Face':'other sources')+' directly'}>
+        <div className="sk-actions">
+          {!grouped.hub&&<button className="sk-btn sk-outline" disabled={busy} onClick={()=>void openHub()}>Choose files on Hugging Face</button>}
+          {!grouped.pirate&&<button className="sk-btn sk-outline" disabled={busy} onClick={()=>void openPirate()}>Check Pirate Face</button>}
+        </div>
+      </Details>;
+    }
     return <section className="sk-hub" aria-label="Direct model link">
       <h2 className="sk-section-title">Direct model</h2>
       <div className="sk-cards"><article className="sk-card sk-result" aria-label={`Direct ${repository}`}>

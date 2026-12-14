@@ -65,11 +65,14 @@ test('one repository card keeps three networks and exact OpenFace variants disti
   await expect(card).toContainText('0 full copies; unknown partial copies');
   if(process.env.SOVEREIGN_QA_SCREENSHOT_DIR){await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:join(process.env.SOVEREIGN_QA_SCREENSHOT_DIR,`network-${info.project.name}.png`)});}
   await card.getByRole('button',{name:'Review OpenFace metadata'}).nth(1).click();
-  await expect(page.getByRole('heading',{name:'Exact OpenFace selection'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'OpenFace version and files'})).toBeVisible();
+  await expect(page.getByText('No witness key',{exact:false})).toBeHidden();
+  await page.getByText('Witness evidence',{exact:true}).click();
+  await expect(page.getByText('signed witness label',{exact:false})).toBeVisible();
   await expect(page.getByText('No witness key has been enrolled for this review.',{exact:false})).toBeVisible();
   await expect(page.getByText('You can’t save this listing from OpenFace yet.',{exact:false})).toBeVisible();
   await page.getByText('Archive scope',{exact:true}).click();
-  await expect(page.getByText('Part 1 of 2',{exact:true})).toBeVisible();
+  await expect(page.getByText('Part 1 of 2 · 2 files',{exact:false})).toBeVisible();
   await expect(page.getByText('weights/',{exact:true})).toBeVisible();
   expect(state.reviews[0]).toMatchObject({selection_id:second,offline:false});
   expect(state.plans).toBe(0);expect(state.starts).toBe(0);
@@ -445,7 +448,7 @@ test('OpenFace requires explicit peer consent and an unconfirmed archive needs a
   await card.getByRole('button',{name:'Allow OpenFace peer downloads'}).click();
   await expect.poll(()=>state.downloads).toBe(true);
   await card.getByRole('button',{name:'Review archive'}).last().click();
-  await expect(card.getByText('You can keep this version from Find.',{exact:false})).toBeVisible();
+  await expect(card.getByText('Sovereign checks each file when you save it.',{exact:false})).toBeVisible();
   await card.getByRole('button',{name:'Keep a copy'}).click();
   const start=page.getByRole('button',{name:'Start download'});
   await expect(start).toBeDisabled();
@@ -498,15 +501,14 @@ test('Find notes saved versions across pages without sending Library data to sou
   await search.fill('demo');
   const card=page.getByRole('article',{name:repo,exact:true});
   const note='A version is in your Library';
-  await expect(card.getByText(note)).toBeVisible();
+  await expect(card.getByText(note).first()).toBeVisible();
   await expect(card).toContainText('GGUF · Q4_K_M');
   await expect(card).toContainText('OpenFace');
   await expect(card.getByRole('button',{name:'Open in Library'})).toBeEnabled();
   await expect(card.getByRole('button',{name:'Keep a copy'})).toHaveCount(0);
-  const registry=page.getByRole('article').filter({hasText:listing.name});
-  await expect(registry.getByText(note)).toBeVisible();
-  await expect(registry.getByRole('button',{name:'Keep a copy'})).toBeEnabled();
-  await expect(registry.getByText('In your Library',{exact:true})).toHaveCount(0);
+  const registry=card.getByRole('region',{name:'gguf Q8 version'});
+  await expect(card).toContainText('Foxlight registry');
+  await expect(page.getByRole('button',{name:'Keep a copy'})).toHaveCount(0);
   await expect(page.locator('vite-error-overlay')).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   if(process.env.OPENFACE_SHOTS){
@@ -515,14 +517,17 @@ test('Find notes saved versions across pages without sending Library data to sou
     await page.screenshot({path:join(process.env.OPENFACE_SHOTS,`saved-${info.project.name}.png`),animations:'disabled',scale:'css'});
   }
   await card.getByText('Versions and files').click();
+  await expect(registry.getByRole('button',{name:'Keep a copy'})).toBeEnabled();
+  await expect(registry.getByText('In your Library',{exact:true})).toHaveCount(0);
   await expect(card.getByText('In your Library',{exact:true})).toBeVisible();
   await expect(card.getByRole('button',{name:'Review copy'})).toHaveCount(0);
   await expect(card.getByRole('button',{name:'Review archive'})).toHaveCount(2);
   await expect(card.getByRole('button',{name:'Choose files on Hugging Face'})).toBeEnabled();
   const reads=lookups.length;
   await search.fill(repo);
-  await expect(page.getByRole('article',{name:'Direct '+repo}).getByText(note)).toBeVisible();
   await expect.poll(()=>state.searches.length).toBeGreaterThan(1);
+  await expect(page.getByRole('article',{name:'Direct '+repo})).toHaveCount(0);
+  await expect(card.getByText(note).first()).toBeVisible();
   expect(lookups).toHaveLength(reads);
   expect(lookups.every(body=>body.query===''&&body.purpose==='')).toBe(true);
   expect(state.searches.map(body=>Object.keys(body).sort())).toEqual(state.searches.map(()=>['offline','query','request_id']));
@@ -883,5 +888,101 @@ test('OpenFace link opens the exact Library copy and keeps other versions availa
   await expect(card.getByRole('button',{name:'Keep a copy'})).toHaveCount(0);
   await card.getByRole('button',{name:'Open in Library'}).click();
   await expect(page.getByRole('article',{name:copy.name})).toBeFocused();
+  expect(state.plans).toBe(0);
+});
+
+test('a plain repository has one main action and preserves every signed variant and source',async({page})=>{
+  const state=await fixture(page,{enabled:true,downloads:false});
+  const listing={name:'Demo GGUF',card_id:'q4',format:'gguf',quantization:'Q4',size_bytes:2048,complete_file_map:true,workloads:['text'],details:{repository:repo}};
+  const results=[listing,{...listing,card_id:'q8',quantization:'Q8'},
+    {...listing,card_id:'other',details:{repository:'another/demo'},name:'Other demo'}];
+  await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:second,results,total:3,next_offset:null}}));
+  await page.route('**/api/desktop-resolve-input',r=>r.fulfill({json:{kind:'huggingface',repository:repo,display_name:'demo',normalized:repo}}));
+  await page.goto('/');
+  await page.getByRole('searchbox',{name:'Search models'}).fill(repo);
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await expect(card).toContainText('OpenFace · Foxlight registry');
+  await expect(page.getByRole('region',{name:'Direct model link'})).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Other demo'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Demo GGUF'})).toHaveCount(0);
+  await expect(card.getByRole('button',{name:'Keep a copy'})).toHaveCount(1);
+  await card.getByText('Versions and files',{exact:true}).click();
+  await expect(card.getByRole('button',{name:'Review archive'})).toHaveCount(2);
+  await expect(card.getByRole('button',{name:'Review Pirate Face version'})).toBeEnabled();
+  await expect(card.getByRole('button',{name:'Choose files on Hugging Face'})).toBeEnabled();
+  await expect(card.getByRole('button',{name:'Review copy'})).toBeEnabled();
+  await expect(card.getByRole('region',{name:'gguf Q4 version'})).toBeVisible();
+  const q8=card.getByRole('region',{name:'gguf Q8 version'});
+  await expect(q8.getByText('Verification details')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await q8.getByRole('button',{name:'Keep a copy'}).click();
+  await expect.poll(()=>state.requests).toEqual([{kind:'receive',catalog_id:second,card_id:'q8'}]);
+  expect(state.starts).toBe(0);
+});
+
+test('a grouped registry receipt opens the exact copy and keeps a different network version available',async({page})=>{
+  const state=await fixture(page,{enabled:true,downloads:false});
+  const saved={...savedArchive,manifest_id:'f'.repeat(64),saved_selection:{catalog_id:first,card_id:'q4'}};
+  await page.route('**/api/library*',r=>r.fulfill({json:{host_kind:'sovereign',copies:[saved],jobs:[],next_offset:null,openface_swarm:false,hub_search:true}}));
+  await page.route('**/api/desktop-copy-search',r=>r.fulfill({json:{results:[saved],total:1,stored_total:1,next_offset:null}}));
+  const listing={card_id:'q4',name:'Example GGUF',details:{repository:repo},format:'gguf',quantization:'Q4',size_bytes:1024,workloads:['text'],complete_file_map:true};
+  await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:first,results:[listing],total:1,next_offset:null}}));
+  await page.goto('/');
+  await expect(page.getByRole('heading',{name:'Your Library'})).toBeVisible();
+  await page.getByRole('button',{name:'Find',exact:true}).click();
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await expect(card).toContainText('Hugging Face · Foxlight registry');
+  await expect(card.getByRole('button',{name:'Keep a copy'})).toHaveCount(0);
+  await card.getByText('Versions and files',{exact:true}).click();
+  await expect(card.getByRole('button',{name:'Review copy'})).toBeEnabled();
+  await card.getByText('Versions and files',{exact:true}).click();
+  await card.getByRole('button',{name:'Open in Library'}).click();
+  await expect(page.getByRole('article',{name:saved.name})).toBeFocused();
+  expect(state.plans).toBe(0);
+});
+
+test('a completed download opens its own Library receipt beyond the first page',async({page})=>{
+  const state=await fixture(page);
+  const job={job_id:second,kind:'receive',state:'succeeded',name:repo,copy_id:second};
+  const other={...unrelated,name:'Same model, different receipt',manifest_id:savedArchive.manifest_id};
+  await page.route('**/api/library*',r=>r.fulfill({json:{host_kind:'sovereign',copies:[other],copy_count:2,jobs:[job],next_offset:null}}));
+  await page.route('**/api/desktop-copy-search',r=>{
+    const {offset}=r.request().postDataJSON();
+    return r.fulfill({json:{results:offset?[savedArchive]:[other],total:2,stored_total:2,next_offset:offset?null:1}});
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading',{name:'Your Library'})).toBeVisible();
+  await page.getByRole('button',{name:'Activity',exact:true}).click();
+  await page.getByRole('button',{name:'Open in Library'}).click();
+  await expect(page.getByRole('article',{name:savedArchive.name})).toBeFocused();
+  await expect(page.getByText(other.name)).toHaveCount(0);
+  expect(state.plans).toBe(0);
+});
+
+test('late search results preserve a file choice already in progress',async({page})=>{
+  const state=await fixture(page,{enabled:true,downloads:false});
+  await page.route('**/api/desktop-resolve-input',r=>r.fulfill({json:{kind:'huggingface',repository:repo,display_name:'demo',normalized:repo}}));
+  let release!:()=>void;
+  const ready=new Promise<void>(resolve=>{release=resolve;});
+  await page.route(/desktop-(held|hub|pirate-face|openface)-search$/,async route=>{
+    const body=route.request().postDataJSON();
+    if(body.query===repo)await ready;
+    await route.fallback();
+  });
+  await page.goto('/');
+  await page.getByRole('searchbox',{name:'Search models'}).fill(repo);
+  const direct=page.getByRole('region',{name:'Direct model link'});
+  await direct.getByRole('button',{name:'Choose files on Hugging Face'}).click();
+  await direct.getByText(/Files · 1 of 2 selected/).click();
+  const q8=direct.getByRole('checkbox',{name:/Q8.gguf/});
+  await q8.check();
+  release();
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await expect(card).toContainText('Hugging Face · Pirate Face · OpenFace');
+  await expect(q8).toBeChecked();
+  await direct.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(direct).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Keep a copy'})).toHaveCount(1);
   expect(state.plans).toBe(0);
 });
