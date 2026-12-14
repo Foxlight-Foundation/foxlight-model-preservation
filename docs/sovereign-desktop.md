@@ -867,18 +867,27 @@ Sovereign**.
 ### Use this model (explicit runtime handoff)
 
 On any saved copy in **Library**, **Use this model** opens the runtime handoff
-sheet (`desktop-runtimes-detect`, `desktop-runtime-handoff`):
+sheet. The standalone launcher uses folder preparation. **Installed** needs
+an executable or recognizable app bundle. A leftover models folder alone
+doesn’t count. On macOS, **Running** means the desktop app was observed.
+Neither state means Sovereign can start a model.
+
+The [local Skulk placement contract](skulk-link.md) also supports a trusted
+embedding application that already has an authorized connection. Only a
+confirmed exact match offers **Use in Skulk**. **Other apps** keeps the
+folder choices available. The standalone launcher has no built-in connection
+to Skulk.
 
 - Sovereign detects installed local inference platforms on this machine and
   presents **Skulk** first, followed by **Ollama**, **llama.cpp**, **LM
   Studio**, **MLX**, and **Any inference platform (plain folder)**.
-- Choosing a platform verifies every stored object by SHA-256 and materializes a
+- Preparing a folder verifies every stored object by SHA-256 and creates a
   fresh, isolated handoff folder (refusing existing directories so nothing is
   ever overwritten) with `.sovereign-handoff.json`, platform helper files (such
   as an Ollama `Modelfile`), and exact copyable run commands.
-- On APFS, Btrfs, and XFS on the same filesystem, files are materialized via
-  copy-on-write clones with zero extra disk blocks. Sovereign never installs a
-  runtime, starts inference, or executes model code.
+- Folder preparation uses copy-on-write clones where supported and may need
+  extra space for file copies. It never installs a runtime, starts inference
+  or executes model code.
 
 ### IPFS CAR export and Also mirror to Hugging Face
 

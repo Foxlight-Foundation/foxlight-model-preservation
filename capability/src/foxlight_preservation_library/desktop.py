@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO, NoReturn
 
@@ -25,11 +26,17 @@ from .stopping import stop_on_signals, stop_when_input_closes
 class DesktopClient(CoreClient):
     """Adapt local public-core ownership to the same ticket-scoped view server."""
 
-    def __init__(self, home: Path) -> None:
+    def __init__(
+        self, home: Path, *, skulk_transport: Callable[[bytes], bytes] | None = None
+    ) -> None:
         # Optional import: managed Library remains usable with Core alone.
         from foxlight_model_preservation.local_host.owner import LocalOwner
 
-        self.owner = LocalOwner(home)
+        self.owner = (
+            LocalOwner(home)
+            if skulk_transport is None
+            else LocalOwner(home, skulk_transport=skulk_transport)
+        )
         self.owner_id = "sovereign-local"
         self.sharing_owner_id = "sovereign-local-sharing"
         self.discovery_owner_id = "sovereign-local-discovery"

@@ -749,3 +749,42 @@ async def test_openface_sharing_is_a_separate_operator_only_control(tmp_path):
     finally:
         await asyncio.to_thread(server.close)
         await client.close()
+
+
+async def test_skulk_operations_are_local_ticket_controls_only(tmp_path):
+    import json
+
+    actions = []
+
+    def transport(payload):
+        actions.append(json.loads(payload)["action"])
+        return b'{"state":"running","version":"sovereign.skulk.v1"}'
+
+    client = DesktopClient(tmp_path / "owner", skulk_transport=transport)
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            headers = {"X-Preservation-Action": "operator"}
+            url = server.url + "api/desktop-skulk"
+            body = {"action": "place", "operation_id": "1" * 64}
+            assert (await browser.post(url, json=body)).status_code == 400
+            assert (
+                await browser.post(
+                    url,
+                    json=body,
+                    headers={**headers, "Origin": "https://invalid.example"},
+                )
+            ).status_code == 403
+            assert (await browser.post(url, json=body, headers=headers)).json() == {
+                "state": "expired"
+            }
+            assert actions == []
+            status = await browser.post(
+                server.url + "api/desktop-runtimes-detect", json={}, headers=headers
+            )
+            assert status.json()["skulk"] == {"state": "running"}
+            assert actions == ["hello"]
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()
