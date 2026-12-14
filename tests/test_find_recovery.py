@@ -309,3 +309,75 @@ def test_openface_retry_refreshes_access_and_recovers_original_signed_capture_of
         assert (
             recipient.restored_directory(restored["job_id"]) / "members/base/model.bin"
         ).read_bytes() == b"\0"
+
+
+def test_resume_stays_one_row_across_archive_restart_and_removal(tmp_path, monkeypatch):
+    catalog, repo, data = accepted_catalog(
+        tmp_path, companion=False, primary_paths=("first", "second")
+    )
+    home = tmp_path / "home"
+    calls = []
+
+    def download(repo, rev, file, target, worker, **kwargs):
+        calls.append(file.path)
+        if len(calls) == 2:
+            raise OperationCancelled("stopped")
+        target.write_bytes(data)
+
+    def fill(owner, batch):
+        # Cross the real 256-entry rollover boundary without network jobs.
+        jobs = owner._journal.jobs
+        more = tuple(
+            host.Job(
+                kind="catalog_refresh",
+                job_id=digest(f"job-{batch}-{n}".encode()),
+                operation_id=f"refresh-operation-{batch}-{n}",
+                plan_id="f" * 64,
+                created_at=time.time(),
+                name="Refresh",
+                state="succeeded",
+            )
+            for n in range(256 - len(jobs))
+        )
+        owner._journal = owner._journal.model_copy(update={"jobs": (*jobs, *more)})
+
+    def downloads(owner):
+        rows = []
+        offset = 0
+        while offset is not None:
+            page = owner.read(offset)
+            rows.extend(
+                row["job_id"] for row in page["jobs"] if row["kind"] == "receive"
+            )
+            offset = page["next_offset"]
+        return rows
+
+    monkeypatch.setattr(host, "download_file", download)
+    with closing(host.LocalOwner(home, catalog=catalog)) as owner:
+        review = _plan(owner, repo)
+        first = finish(owner, submit(owner, review))
+        request = {"resume_job_id": first["job_id"]}
+        fill(owner, 1)
+        resumed = owner.control("plan", request)
+        last = finish(owner, submit(owner, resumed))
+        assert last["state"] == "succeeded", last
+        assert calls == ["first", "second", "second"]
+        assert downloads(owner) == [last["job_id"]]
+        for batch in (2, 3):
+            fill(owner, batch)
+            owner._archive_history()
+        owner._save()
+        assert not any(j.kind == "receive" for j in owner._journal.jobs)
+
+    with closing(host.LocalOwner(home, catalog=catalog)) as owner:
+        assert downloads(owner) == [last["job_id"]]
+        with pytest.raises(PreservationError, match="plan_changed"):
+            owner.control("plan", request)
+        removed = owner.control("activity-remove", {"job_ids": [last["job_id"]]})
+        assert removed == {"removed": 1}
+        assert not downloads(owner)
+        assert len(owner.read()["copies"]) == 1
+        # Neither of the original operation bindings may replay the network.
+        for job, plan in ((first, review), (last, resumed)):
+            assert submit(owner, plan, job["operation_id"])["job_id"] == job["job_id"]
+        assert calls == ["first", "second", "second"]

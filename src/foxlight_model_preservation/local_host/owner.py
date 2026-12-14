@@ -370,6 +370,7 @@ class LocalOwner:
             self._progress: dict[str, Progress] = {}
             self._totals: dict[str, int | None] = {}
             self._resume_choices: dict[str, bool] = {}
+            self._archive_index: dict[str, tuple[str, str | None]] = {}
             # In-memory-only per-job write tokens (never persisted on disk).
             self._ephemeral_tokens: dict[str, str] = {}
             # Per running save: bytes of finished files, and the resume buffer
@@ -825,7 +826,12 @@ class LocalOwner:
             recent = sorted(
                 latest.values(), key=lambda job: job.created_at, reverse=True
             )
-            history = self._history_names()
+            seen = set(latest)
+            history: list[str] = []
+            for name, (group, _) in self._history().items():
+                if group not in seen:
+                    history.append(name)
+                    seen.add(group)
             selected = recent[offset : offset + 48]
             if len(selected) < 48:
                 start = max(0, offset - len(recent))
@@ -972,18 +978,45 @@ class LocalOwner:
             else None,
         }
 
-    def _history_names(self) -> list[str]:
-        current = {job.job_id for job in self._journal.jobs}
-        with directory(self.home / "history/receipts", create=True) as root:
-            return sorted(
-                (
-                    name
-                    for name in safefs.list_dir(root)
-                    if re.fullmatch(r"[0-9]{20}-[0-9a-f]{64}\.json", name)
-                    and name[21:85] not in current
-                ),
-                reverse=True,
-            )
+    def _history(self) -> dict[str, tuple[str, str | None]]:
+        """Index immutable receipts newest first without retaining full jobs.
+
+        Only the first observation of an archived receipt reads it. Activity
+        paging, retry and removal all need the same grouping across rollover.
+        """
+        with self._lock, directory(self.home / "history/receipts", create=True) as root:
+            current = {job.job_id for job in self._journal.jobs}
+            index: dict[str, tuple[str, str | None]] = {}
+            for name in sorted(safefs.list_dir(root), reverse=True):
+                if (
+                    not re.fullmatch(r"[0-9]{20}-[0-9a-f]{64}\.json", name)
+                    or name[21:85] in current
+                ):
+                    continue
+                cached = self._archive_index.get(name)
+                if cached is None:
+                    job = Job.model_validate_json(read_metadata(root, name))
+                    if job.job_id != name[21:85]:
+                        raise PreservationError("invalid_job_identity")
+                    stopped = job.kind == "receive" and job.state in {
+                        "failed",
+                        "cancelled",
+                        "interrupted",
+                    }
+                    cached = (job.activity_id, job.name if stopped else None)
+                index[name] = cached
+            self._archive_index = index
+            return index
+
+    def _latest_attempt(self, job: Job) -> bool:
+        """Reject a second resume from an old tab, including after rollover."""
+        for current in reversed(self._journal.jobs):
+            if current.activity_id == job.activity_id:
+                return current.job_id == job.job_id
+        for name, (group, _) in self._history().items():
+            if group == job.activity_id:
+                return name[21:85] == job.job_id
+        return False
 
     def _job_done(self, job: Job) -> int | None:
         """Bytes of a running save that are actually kept: finished files plus
@@ -1142,43 +1175,46 @@ class LocalOwner:
         replayed: its operation receipt stays.
         """
         identifiers = body.get("job_ids")
+        history = self._history()
         if body == {"finished": True}:
-            selected = [job.job_id for job in self._journal.jobs] + [
-                name[21:85] for name in self._history_names()
-            ]
+            groups = {job.activity_id for job in self._journal.jobs}
+            groups.update(group for group, _ in history.values())
         elif (
             set(body) == {"job_ids"}
             and isinstance(identifiers, list)
             and 0 < len(identifiers) <= 256
             and all(isinstance(item, str) for item in identifiers)
         ):
-            selected = [str(item) for item in identifiers]
+            groups = {self._job(str(item)).activity_id for item in identifiers}
         else:
             raise PreservationError("invalid_control")
-        groups = {self._job(identifier).activity_id for identifier in selected}
-        selected.extend(
-            job.job_id for job in self._journal.jobs if job.activity_id in groups
-        )
         active = {
             job.activity_id
             for job in self._journal.jobs
             if job.state in {"queued", "running"} or job.job_id in self._controls
         }
+        groups.difference_update(active)
         removed: set[str] = set()
-        for identifier in dict.fromkeys(selected):
-            job = self._job(identifier)
-            if job.activity_id in active:
+        with directory(self.home / "history/receipts", create=True) as root:
+            # Remove older attempts first, so a partial cleanup cannot expose
+            # a previous attempt in place of the one the person selected.
+            for name, (group, _) in reversed(history.items()):
+                if group not in groups:
+                    continue
+                prior = Job.model_validate_json(read_metadata(root, name))
+                if prior.job_id != name[21:85] or prior.activity_id != group:
+                    raise PreservationError("invalid_job_identity")
+                self._remove_job_files(prior)
+                safefs.unlink_at(root, name)
+        for job in self._journal.jobs:
+            if job.activity_id not in groups:
                 continue
-            # Replays of this request stay recognised after it leaves Activity.
+            # Archived requests already have this durable replay binding.
             atomic_bytes(
                 self._root,
                 "history/operations/" + digest(job.operation_id.encode()) + ".json",
                 encode_record(job),
             )
-            with directory(self.home / "history/receipts", create=True) as root:
-                for name in safefs.list_dir(root):
-                    if name.endswith("-" + job.job_id + ".json"):
-                        safefs.unlink_at(root, name)
             self._remove_job_files(job)
             removed.add(job.job_id)
         if removed:
@@ -1190,7 +1226,7 @@ class LocalOwner:
                 }
             )
             self._save()
-        return {"removed": len(removed)}
+        return {"removed": len(groups)}
 
     def _discard_work(self, job_ids: Sequence[str]) -> None:
         """Delete finished jobs' working folders; never a saved copy itself."""
@@ -2742,11 +2778,7 @@ class LocalOwner:
         receipt: dict[str, JsonValue] | None = None
         if plan["kind"] == "receive" and "resume_job_id" in plan:
             prior = self._job(str(plan["resume_job_id"]))
-            if self._stopped_plan(prior) is None or any(
-                other.activity_id == prior.activity_id
-                and other.created_at > prior.created_at
-                for other in self._journal.jobs
-            ):
+            if self._stopped_plan(prior) is None or not self._latest_attempt(prior):
                 raise PreservationError("plan_changed")
             receipt = {"download_id": prior.activity_id}
         self._archive_history()
@@ -3339,7 +3371,10 @@ class LocalOwner:
     def _resume_plan(self, identifier: str) -> dict[str, JsonValue]:
         with self._lock:
             self._check()
-            previous = self._stopped_plan(self._job(identifier))
+            prior = self._job(identifier)
+            if not self._latest_attempt(prior):
+                raise PreservationError("plan_changed")
+            previous = self._stopped_plan(prior)
             request = review_request(previous) if previous else None
             if previous is None or request is None:
                 raise PreservationError("job_unavailable")
@@ -3358,11 +3393,20 @@ class LocalOwner:
     def _recovery(self, plan: dict[str, JsonValue]) -> Recovery:
         """Limit reuse to the current drive and stopped saves of this selection."""
         stopped: list[str] = []
-        for prior in reversed(self._journal.jobs):
-            if prior.name == plan["name"]:
-                previous = self._stopped_plan(prior)
-                if previous is not None and same_selection(previous, plan):
-                    stopped.append(prior.job_id)
+
+        def consider(prior: Job) -> None:
+            previous = self._stopped_plan(prior)
+            if previous is not None and same_selection(previous, plan):
+                stopped.append(prior.job_id)
+
+        with self._lock:
+            for prior in reversed(self._journal.jobs):
+                if prior.name == plan["name"]:
+                    consider(prior)
+            with directory(self.home / "history/receipts", create=True) as root:
+                for name, (_, stopped_name) in self._history().items():
+                    if stopped_name == plan["name"]:
+                        consider(Job.model_validate_json(read_metadata(root, name)))
         return Recovery(self._data(), tuple(stopped))
 
     def _save_file(
