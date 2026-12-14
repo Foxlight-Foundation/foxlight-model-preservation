@@ -261,12 +261,12 @@ def test_bundle_and_cli_detection_require_executable_evidence(tmp_path, monkeypa
             )
         )
     )
-    assert not runtime_handoff._skulk_bundle(app)
+    assert not runtime_handoff.is_skulk_bundle(app)
     binary.write_bytes(b"synthetic")
     binary.chmod(0o755)
-    assert runtime_handoff._skulk_bundle(app)
+    assert runtime_handoff.is_skulk_bundle(app)
     info.write_bytes(b"<plist>")
-    assert not runtime_handoff._skulk_bundle(app)
+    assert not runtime_handoff.is_skulk_bundle(app)
     monkeypatch.setattr(
         runtime_handoff.shutil,
         "which",

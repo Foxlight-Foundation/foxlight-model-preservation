@@ -2,18 +2,55 @@
 
 `sovereign.skulk.v1` describes Sovereign's client and a read-only Library
 projection for a trusted, already connected embedding application. The
-standalone launcher supplies no transport. It works independently and offers
-folder preparation. The contract tests use a simulated host. There is no new
-listener, production pairing, model-serving endpoint or automatic launch.
+standalone app can start a compatible Skulk Desktop and prepare folders.
+It supplies no placement transport. The placement tests use a simulated host.
+Startup requires no new listener, production pairing or model-serving endpoint.
 
 ## Installation and connection
 
 An executable on PATH or a recognized desktop installation is an installation
 hint. A models folder only suggests an export destination. macOS may also
 identify a running desktop app through Launch Services. Neither an executable
-nor a running process authorizes requests. No port scanning, service startup,
-credentials in the browser or automatic disclosure of Library contents is
-part of this interface.
+nor a running process authorizes requests. Detection opens no app and scans
+no ports. The browser receives no credentials or command line.
+
+## Starting Skulk from Sovereign
+
+When someone chooses **Use this model**, a compatible Skulk Desktop can
+start Skulk and join its configured cluster. **Allow and start** remembers
+permission for that Sovereign profile. Closing the question or choosing
+**Other apps & folders** leaves permission off. Later uses can start Skulk
+without prompting. **Settings → Skulk** can revoke permission even after
+uninstalling Skulk. Revocation prevents future requests and does not stop a
+running node. Neither opening Sovereign nor changing a setting starts Skulk.
+
+Only the standalone operator can use `desktop-skulk-permission` with a
+boolean `enabled`, or `desktop-skulk-start` with a current Library
+`copy_id` and `manifest_id`. The owner checks permission and looks for a
+packaged app with the `SovereignStartV1` marker in a standard install
+location. A CLI, legacy app, URL, custom command or folder is insufficient.
+A marker indicates compatibility. It does not authenticate a cluster or grant
+access to files.
+
+The apps trust the local OS account. Sovereign locks a private directory
+`~/.sovereign-skulk-v1` and publishes one empty `ask-<time>-<nonce>` file.
+The time is Unix seconds and the nonce is 16 random bytes as lowercase hex.
+Desktop renames it to `ack` with the same suffix. Sovereign checks its saved
+permission again and renames that response to `go`. Only the acknowledging
+process can consume the grant within 15 seconds of the offer. It changes the
+name to `starting` once, reuses a running or starting node, and reports
+`ready` only on a positive dashboard health check. A failure or a 60-second
+wait after submitting the grant leaves retry up to the user. Closing the
+sheet does not cancel a submitted request. No model data crosses this
+boundary. Processes running as the same user are inside the trust boundary.
+
+Runtime readiness does not establish a connection or load a model. If a
+trusted transport becomes available, Sovereign can inspect the exact copy.
+Placement continues to require its own explicit action. Folder preparation
+remains available on all versions.
+
+See [startup tests](../tests/test_skulk_start.py) for consent, revocation,
+request lifetime and failure recovery.
 
 A trusted embedder may construct `LocalOwner` or `DesktopClient` with
 `skulk_transport`, a synchronous bytes-to-bytes function scoped to a single

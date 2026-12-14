@@ -101,7 +101,7 @@ from ..storage import (
     writer_lock,
 )
 from ..transfer import SourcesExhausted, TransferPolicy, fetch_object
-from . import adaptive, openface_receive, skulk_link
+from . import adaptive, openface_receive, skulk_link, skulk_start
 from .adopt import (
     confirm_local_hf_origin,
     discover_local_models,
@@ -917,6 +917,7 @@ class LocalOwner:
                 "host_kind": "sovereign",
                 "software": installed_software(),
                 "hub_search": self.hub_search_enabled(),
+                "skulk_start": self._enabled(skulk_start.PERMISSION),
                 **self.openface.read(),
                 "openface_swarm": self._enabled("openface-swarm.json"),
                 "library": library,
@@ -1848,7 +1849,33 @@ class LocalOwner:
                 return {
                     "runtimes": cast(JsonValue, detect_local_runtimes()),
                     "skulk": self._skulk.status(),
+                    "startup": {
+                        "available": skulk_start.desktop() is not None,
+                        "allowed": self._enabled(skulk_start.PERMISSION),
+                    },
                 }
+        if action == "skulk-permission":
+            if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                atomic_bytes(self._root, skulk_start.PERMISSION, identity_json(body))
+                return {"enabled": body["enabled"]}
+        if action == "skulk-start":
+            identifier = body.get("copy_id")
+            if set(body) != {"copy_id", "manifest_id"} or not isinstance(
+                identifier, str
+            ):
+                raise PreservationError("invalid_control")
+            with self._backup_call():
+                with self._lock:
+                    if self._copy(identifier).manifest_id != body["manifest_id"]:
+                        raise PreservationError("invalid_control")
+
+                def allowed() -> bool:
+                    return not self._closing and self._enabled(skulk_start.PERMISSION)
+
+                return {"state": skulk_start.start(allowed)}
         if action == "skulk":
             with self._backup_call():
                 return self._skulk.control(body, self._skulk_selection)

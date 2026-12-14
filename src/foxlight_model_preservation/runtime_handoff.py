@@ -53,7 +53,7 @@ def _slug(name: str) -> str:
     return cleaned or "sovereign-model"
 
 
-def _skulk_bundle(bundle: Path) -> bool:
+def is_skulk_bundle(bundle: Path) -> bool:
     """Require the desktop identifier and executable, even for an empty bundle."""
     executable = bundle / "Contents/MacOS/SkulkDesktop"
     if not executable.is_file() or not os.access(executable, os.X_OK):
@@ -84,7 +84,7 @@ def _skulk_installed(home: Path) -> bool:
         return True
     if sys.platform == "darwin":
         return any(
-            _skulk_bundle(parent / "Skulk.app")
+            is_skulk_bundle(parent / "Skulk.app")
             for parent in (Path("/Applications"), home / "Applications")
         )
     if sys.platform == "win32":

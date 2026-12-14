@@ -7,7 +7,7 @@ import {LibraryLocation,type LibraryState} from './library-location';
 import {Callout,Icon,Mono,Pill,Row} from './ui';
 
 export interface SoftwareInfo {channel:string;label:string;tag?:string|null;core_version?:string;library_version?:string|null;update_command?:string|null}
-export interface SettingsPage {openface_swarm?:boolean;openface_discovery?:boolean;openface_search?:boolean;openface_source?:string;openface_source_error?:boolean;library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean;sovereign_swarm?:boolean}
+export interface SettingsPage {skulk_start?:boolean;openface_swarm?:boolean;openface_discovery?:boolean;openface_search?:boolean;openface_source?:string;openface_source_error?:boolean;library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean;sovereign_swarm?:boolean}
 
 interface UpdateCheckResult {
   installed:SoftwareInfo;
@@ -139,6 +139,13 @@ export function SovereignSettings({page,busy,theme,registryFingerprint,backups,e
     </div>
     <p className="sk-hint sk-pad">Saving or restoring a model never runs it or grants permission to execute repository code, and receiving never starts sharing.</p>
     {registryFingerprint&&<Row k="Foxlight registry root fingerprint"><Mono value={registryFingerprint} label="registry root fingerprint"/></Row>}
+
+    {typeof page?.skulk_start==='boolean'&&<>
+      <h2 className="sk-section-title">Skulk</h2>
+      <Choice title="Start Skulk when I use a model" on={page.skulk_start} busy={busy} explainError={explainError} onChange={next=>set('desktop-skulk-permission',next)}>
+        <p>When you choose Use this model, Sovereign can start Skulk and join your configured cluster. Turning this off makes Sovereign ask next time. It won’t stop a running Skulk.</p>
+      </Choice>
+    </>}
 
     <h2 className="sk-section-title" id="settings-sharing">Sharing</h2>
     <div className="sk-cards">

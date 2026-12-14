@@ -785,6 +785,21 @@ async def test_skulk_operations_are_local_ticket_controls_only(tmp_path):
             )
             assert status.json()["skulk"] == {"state": "running"}
             assert actions == ["hello"]
+            for control, data in (
+                ("skulk-permission", {"enabled": True}),
+                ("skulk-start", {"copy_id": "a" * 64, "manifest_id": "b" * 64}),
+            ):
+                endpoint = server.url + "api/desktop-" + control
+                assert (await browser.post(endpoint, json=data)).status_code == 400
+                assert (
+                    await browser.post(
+                        endpoint,
+                        json=data,
+                        headers={**headers, "Origin": "https://invalid.example"},
+                    )
+                ).status_code == 403
+            assert client.owner.read()["skulk_start"] is False
+            assert actions == ["hello"]
     finally:
         await asyncio.to_thread(server.close)
         await client.close()

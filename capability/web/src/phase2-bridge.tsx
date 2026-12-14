@@ -7,6 +7,8 @@ interface CopySummary {copy_id:string;manifest_id:string;name:string;size_bytes:
 
 interface RuntimeOption {id:string;label:string;detected:boolean;running?:boolean;default_dir:string|null;summary:string}
 type Session={state:'running'}|{state:'connected';cluster_id:string;label:string};
+type Startup={available:boolean;allowed:boolean};
+type StartState='ask'|'waiting'|'ready'|'failed'|'timeout'|'unavailable'|'denied'|'busy'|'permissionError';
 type Placement={state:'available'|'starting'|'ready'|'failed'|'unavailable'|'expired'|'disconnected'|'busy';operation_id?:string};
 interface HandoffResult {runtime:string;manifest_id:string;name:string;destination:string;file_count:number;total_bytes:number;cloned_files:number;copied_files:number;zero_copy:boolean;primary_file:string|null;helper_files:string[];command:string|null;instructions:string}
 interface CarExportResult {manifest_id:string;name:string;output_path:string;root_cid:string;ipfs_uri:string;car_bytes:number;block_count:number;file_count:number}
@@ -51,15 +53,46 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
   const [manual,setManual]=useState(false);
   const [checking,setChecking]=useState(true);
   const [attempt,setAttempt]=useState(0);
+  const [startup,setStartup]=useState<StartState>();
+  const requested=useRef(false);
+
+  async function startSkulk(grant:boolean){
+    if(requested.current)return;
+    requested.current=true;
+    setStartup('waiting');
+    try{
+      if(grant){
+        const saved=await api<{enabled:boolean}>('desktop-skulk-permission',{enabled:true});
+        if(saved.enabled!==true)throw new Error();
+        grant=false;
+      }
+      const result=await api<{state:StartState}>('desktop-skulk-start',{
+        copy_id:copy.copy_id,manifest_id:copy.manifest_id,
+      });
+      if(result.state==='ready'){
+        setChecking(true);
+        setAttempt(a=>a+1);
+      }
+      setStartup(result.state);
+    }catch{
+      setStartup(grant?'permissionError':'unavailable');
+    }finally{requested.current=false;}
+  }
 
   useEffect(()=>{
     let live=true;
     async function inspect(){
       try{
-        const info=await api<{runtimes:RuntimeOption[];skulk?:Session}>('desktop-runtimes-detect',{});
+        const info=await api<{runtimes:RuntimeOption[];skulk?:Session;startup?:Startup}>('desktop-runtimes-detect',{});
         if(!live)return;
         if(info.runtimes?.length)setRuntimes(info.runtimes);
         setSession(info.skulk);
+        // Only the first check after an explicit Use this model can request startup.
+        // A health refresh, retry of inspection or placement can never start Skulk.
+        if(!info.skulk&&info.startup?.available&&attempt===0){
+          if(info.startup.allowed===true)void startSkulk(false);
+          else setStartup('ask');
+        }
         if(info.skulk?.state!=='connected')return;
         const review=await api<Placement>('desktop-skulk',{
           action:'inspect',cluster_id:info.skulk.cluster_id,copy_id:copy.copy_id,manifest_id:copy.manifest_id,
@@ -139,6 +172,39 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
     </Sheet>;
   }
 
+  if(!manual&&startup){
+    const ask=startup==='ask'||startup==='denied'||startup==='permissionError';
+    const waiting=startup==='waiting'||checking;
+    const ready=startup==='ready';
+    return <Sheet kicker="Use in Skulk" title={copy.name} back="Close runtime handoff" onClose={onClose}
+      footer={<>
+        <button className="sk-btn sk-outline" onClick={()=>setManual(true)}>Other apps & folders</button>
+        {waiting||ready?<button className="sk-btn sk-solid" onClick={onClose}>{waiting?'Close':'Done'}</button>
+          :<button className="sk-btn sk-solid" disabled={busy} onClick={()=>void startSkulk(ask)}>{ask?'Allow and start':'Try again'}</button>}
+      </>}>
+      <div role="status">
+        {waiting?<p>Waiting for Skulk to start… You can close this window.</p>
+          :ask?<>
+            {startup==='permissionError'&&<Callout tone="warn">Your choice couldn’t be saved. Skulk hasn’t been asked to start.</Callout>}
+            <h3>Allow Sovereign to start Skulk when you use a model?</h3>
+            <p>Skulk can join your configured cluster. Starting Skulk won’t load this model.</p>
+            <p className="sk-hint">We’ll remember your choice. You can turn it off in Settings.</p>
+          </>
+          :ready?<><Callout tone="ok">Skulk is running.</Callout><p>This model hasn’t been loaded. You can prepare a folder for Skulk or another app.</p></>
+          :<Callout tone="warn">{startup==='timeout'?'Skulk is taking longer than usual. Check Skulk before trying again.'
+            :startup==='busy'?'Another request is starting Skulk. Give it a moment.'
+            :startup==='failed'?'Skulk couldn’t start. Open Skulk to check what happened.'
+            :'Sovereign couldn’t reach Skulk. You can open it yourself or prepare a folder.'}</Callout>}
+      </div>
+    </Sheet>;
+  }
+
+  if(checking&&!manual&&!session){
+    return <Sheet kicker="Use this model" title={copy.name} back="Close runtime handoff" onClose={onClose}>
+      <p role="status">Checking available apps…</p>
+    </Sheet>;
+  }
+
   return <Sheet kicker="Use a verified model" title={copy.name} back="Close runtime handoff" onClose={onClose} footer={!result?<button className="sk-btn sk-solid" disabled={busy||working||checking} onClick={()=>void prepare()}>{working?'Verifying & preparing…':`Prepare for ${current?.label??selected}`}</button>:<button className="sk-btn sk-solid" onClick={onClose}>Done</button>}>
     {error&&<Callout tone="bad" role="alert">{bridgeError(error,explainError)}</Callout>}
     {!result?<>
@@ -152,7 +218,7 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
           </label>
           {item.id==='skulk'
             ?session?.state==='connected'?<Pill tone="ok">Connected</Pill>
-              :session?.state==='running'||item.running?<Pill tone="ok">Running</Pill>
+              :startup==='ready'||session?.state==='running'||item.running?<Pill tone="ok">Running</Pill>
               :item.detected&&<Pill tone="ok">Installed</Pill>
             :item.detected&&item.id!=='folder'&&<Pill tone="ok">Detected</Pill>}
         </li>)}</ul>
