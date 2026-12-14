@@ -176,3 +176,57 @@ def test_fetch_object_refuses_when_no_source_has_verified_bytes(tmp_path):
             budget=TransferBudget(64),
             control=OperationControl(),
         )
+
+
+def test_bad_full_object_is_skipped_even_when_a_probe_becomes_fallback(tmp_path):
+    data = b"one signed object"
+    wrong = str(_store(tmp_path / "wrong", b"x" * len(data), name=digest(data)))
+    good = str(_store(tmp_path / "good", data))
+    target = tmp_path / "target"
+    rejected = set()
+    budget = TransferBudget(2 * len(data))
+    with directory(target, create=True) as root:
+
+        def attempt(sources):
+            return fetch_object(
+                sources,
+                FileIdentity(path="model.bin", size=len(data), sha256=digest(data)),
+                root,
+                DEFAULT_POLICY,
+                deadline=float("inf"),
+                budget=budget,
+                control=OperationControl(),
+                rejected=rejected,
+            )
+
+        with pytest.raises(SourcesExhausted):
+            attempt((wrong,))
+        assert rejected == {wrong}
+        assert attempt((wrong, good)) == good
+    assert budget.remaining == 0
+    assert (target / object_path(digest(data))).read_bytes() == data
+
+
+def test_bad_resume_prefix_allows_one_clean_transfer(tmp_path):
+    data = b"one signed object"
+    good = str(_store(tmp_path / "good", data))
+    target = tmp_path / "target"
+    (target / ".partial").mkdir(parents=True)
+    (target / ".partial" / digest(data)).write_bytes(b"bad")
+    rejected = set()
+    with directory(target, create=True) as root:
+        assert (
+            fetch_object(
+                (good,),
+                FileIdentity(path="model.bin", size=len(data), sha256=digest(data)),
+                root,
+                DEFAULT_POLICY,
+                deadline=float("inf"),
+                budget=TransferBudget(2 * len(data) - 3),
+                control=OperationControl(),
+                rejected=rejected,
+            )
+            == good
+        )
+    assert not rejected
+    assert (target / object_path(digest(data))).read_bytes() == data

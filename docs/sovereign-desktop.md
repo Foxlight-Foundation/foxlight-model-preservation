@@ -683,17 +683,22 @@ been packaged. A mirror or an enabled peer can supply a file with that same
 fingerprint and length. Gated Hub selections stay on Hugging Face.
 
 With at least 16 MiB left at the start, Sovereign samples the download in
-six-second windows. If more than 30 seconds appear to remain and the rate
-is below 8 MiB/s or a third of the previous peak, it can try one additional
-transfer alongside the original. This needs free space for two copies of
+six-second windows. With more than 30 seconds left, it can try one additional
+transfer if the rate falls below 8 MiB/s or a third of the previous peak.
+For a steady faster origin, it also considers whether a full restart at a
+reference speed of 64 MiB/s could finish in a third of the time remaining.
+That speed is an estimate used to decide whether to try. The decision to
+continue uses observed speeds. This needs free space for two copies of
 that file plus 64 MiB. The additional path tries community mirrors and then
 permitted peers under one allowance. It can use extra bandwidth. After the second
 transfer starts delivering bytes, Sovereign compares both rates every two
 seconds. If the second transfer trails a moving origin, it must project
 more than a ten percent speed advantage for the remaining work to continue.
 The comparison accounts for bytes kept before a restart. A later origin
-failure can still trigger the
-ordinary fallback, using only the remaining transfer allowance. The first
+failure can still trigger ordinary fallback within the remaining transfer
+allowance. A mirror that sent an entire file with the wrong hash is skipped
+for that file during this save. A bad resumed file can get one clean retry
+because the saved prefix may have been corrupt. The first
 complete, verified file wins. Sovereign stops the other transfer and keeps
 a single copy. It never combines unverified fragments from different sources.
 With less room, small files or healthy speeds, the ordinary resume and

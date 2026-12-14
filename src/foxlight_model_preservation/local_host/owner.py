@@ -3639,6 +3639,9 @@ class LocalOwner:
                         _pause(worker, deadline, delay)
                 raise SourcesExhausted("origin_unavailable") from origin_error
 
+            # Reuse this file's exclusions if the origin fails after a probe.
+            rejected: set[str] = set()
+
             def fallback(target: Path, worker: OperationControl) -> str:
                 worker.checkpoint()
                 check_drive()
@@ -3658,6 +3661,7 @@ class LocalOwner:
                         deadline,
                         preferred,
                         origin_error,
+                        rejected,
                         budget,
                     )
                 except SourcesExhausted:
@@ -3811,6 +3815,7 @@ class LocalOwner:
         deadline: float,
         preferred: tuple[str, ...],
         origin_error: BaseException | None,
+        rejected: set[str],
         budget: TransferBudget,
     ) -> str:
         """Fetch one file by SHA-256 from community mirrors."""
@@ -3873,6 +3878,7 @@ class LocalOwner:
                     budget=budget,
                     control=control,
                     source_outcome=outcomes.__setitem__,
+                    rejected=rejected,
                 )
         except SourcesExhausted:
             raise SourcesExhausted("origin_unavailable") from origin_error

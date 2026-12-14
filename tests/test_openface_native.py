@@ -1017,7 +1017,7 @@ def test_http_recovery_of_go_packed_file_is_independent_of_peer_success(
     policy = TransferPolicy(
         allow_http=True, allow_private=True, timeout=3, deadline_seconds=10
     )
-    budget = TransferBudget(4 * len(data))
+    budget = TransferBudget(2 * len(data))
     with (
         serving(bad) as (bad_url, bad_requests),
         serving(good) as (good_url, good_requests),
@@ -1033,12 +1033,12 @@ def test_http_recovery_of_go_packed_file_is_independent_of_peer_success(
                 control=control,
             )
         assert chosen == good_url
-        assert len(bad_requests) == 2 and len(good_requests) == 1
+        assert len(bad_requests) == len(good_requests) == 1
     assert (
         digest((tmp_path / "received" / object_path(identity)).read_bytes()) == identity
     )
-    assert control.progress.bytes_received >= 3 * len(data)
-    assert budget.remaining <= len(data)
+    assert control.progress.bytes_received == 2 * len(data)
+    assert budget.remaining == 0
 
 
 def test_find_openface_to_private_kit_and_fresh_restore(binary, tmp_path, monkeypatch):
