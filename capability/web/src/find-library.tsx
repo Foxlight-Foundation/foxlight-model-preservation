@@ -7,13 +7,21 @@ interface Index {manifests:Set<string>;repositories:Map<string,string>}
 const empty=():Index=>({manifests:new Set(),repositories:new Map()});
 const LibraryContext=createContext<Index>(empty());
 
+// A portable archive may carry a source label such as "huggingface" in
+// its format field. Show file formats here without implying a supplier.
+const formats=new Map([
+  ['gguf','GGUF'],['mlx','MLX'],['safetensors','Safetensors'],['onnx','ONNX'],['ggml','GGML'],
+]);
+
 function indexCopies(copies:SavedCopy[]):Index {
   const index=empty();
   for(const {manifest_id,details} of copies){
     if(manifest_id)index.manifests.add(manifest_id);
     const repository=details?.repository;
     if(!repository)continue;
-    const version=[details.format?.toUpperCase(),details.quantization].filter(Boolean).join(' · ');
+    const format=formats.get(details.format?.trim().toLowerCase()??'');
+    const quantization=details.quantization?.trim();
+    const version=[format,quantization&&!/^(unknown|none|n\/a)$/i.test(quantization)?quantization:null].filter(Boolean).join(' · ');
     const prior=index.repositories.get(repository);
     // Don't arbitrarily pick one format when several are saved.
     index.repositories.set(repository,prior===undefined||prior===version?version:'');

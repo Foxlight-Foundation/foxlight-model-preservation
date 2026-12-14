@@ -458,14 +458,18 @@ test('Find notes saved versions across pages without sending Library data to sou
 test('a saved manifest with no repository is recognized even without optional metadata',async({page})=>{
   await fixture(page,{otherSources:false,downloads:false});
   const copy={copy_id:first,manifest_id:second,name:'Local archive',size_bytes:100,member_count:1};
-  await page.route('**/api/library*',route=>route.fulfill({json:{host_kind:'sovereign',openface_swarm:false,copies:[copy],copy_count:1,jobs:[],next_offset:null}}));
-  await page.route('**/api/desktop-copy-search',route=>route.fulfill({json:{results:[copy],total:1,stored_total:1,next_offset:null}}));
+  const related={...copy,copy_id:second,manifest_id:'f'.repeat(64),details:{repository:repo,format:'huggingface'}};
+  await page.route('**/api/library*',route=>route.fulfill({json:{host_kind:'sovereign',openface_swarm:false,copies:[copy,related],copy_count:2,jobs:[],next_offset:null}}));
+  await page.route('**/api/desktop-copy-search',route=>route.fulfill({json:{results:[copy,related],total:2,stored_total:2,next_offset:null}}));
   const held={manifest:second,name:'Public archive',origin_repository:null,format:'mlx',size_bytes:100,mirror_count:1};
-  await page.route('**/api/desktop-held-search',route=>route.fulfill({json:{results:[held,{...held,manifest:first,name:'Another archive'}]}}));
+  await page.route('**/api/desktop-held-search',route=>route.fulfill({json:{results:[held,{...held,manifest:first,name:'Another archive'},{...held,origin_repository:repo,manifest:'c'.repeat(64)}]}}));
   await page.goto('/');
   await expect(page.getByRole('heading',{name:'Your Library'})).toBeVisible();
   await page.getByRole('button',{name:'Find',exact:true}).click();
   await page.getByRole('searchbox',{name:'Search models'}).fill('archive');
   await expect(page.getByRole('article',{name:'Public archive'}).getByText('In your Library',{exact:true})).toBeVisible();
+  const relatedResult=page.getByRole('article',{name:repo,exact:true});
+  await expect(relatedResult.getByText('A version is in your Library')).toBeVisible();
+  await expect(relatedResult).not.toContainText('HUGGINGFACE');
   await expect(page.getByRole('article',{name:'Another archive'}).getByText('In your Library',{exact:true})).toHaveCount(0);
 });
