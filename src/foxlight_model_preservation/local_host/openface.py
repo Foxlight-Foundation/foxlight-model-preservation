@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import JsonValue, field_validator
 
 from .. import openface_find as provider
+from ..input_resolver import require_search_terms
 from ..models import PreservationError, Record
 from ..openface import OpenFaceSelection
 from ..openface_cache import OpenFaceCache
@@ -181,6 +182,8 @@ class OpenFaceDiscovery:
                 query = body.get("query")
                 if not isinstance(query, str) or len(query) > 200:
                     raise PreservationError("invalid_control")
+                if not offline:
+                    require_search_terms(query)
                 result = provider.search(
                     query,
                     source=settings.source,

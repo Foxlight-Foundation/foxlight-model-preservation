@@ -36,7 +36,12 @@ from ..archives import (
 from ..cards import ArtifactFile, ModelCardEnvelope, identity_json
 from ..collections import BudgetStrategy, plan_collection_budget, verify_collection
 from ..hf_mirror import publish_hf_mirror, review_hf_mirror, validate_write_token
-from ..input_resolver import DedupFile, preview_deduplication, resolve_input
+from ..input_resolver import (
+    DedupFile,
+    preview_deduplication,
+    require_search_terms,
+    resolve_input,
+)
 from ..ipfs_car import export_car_v1
 from ..kits import export_kit, import_kit, inspect_kit, read_kit_envelope
 from ..ledger import TransferBudget
@@ -4330,6 +4335,7 @@ class LocalOwner:
                 raise PreservationError("invalid_control")
             if not self.pirate_face_enabled():
                 raise PreservationError("pirate_face_search_not_enabled")
+            require_search_terms(query)
             self._open_check()
             return {
                 "source": "pirateface",
@@ -4598,6 +4604,7 @@ class LocalOwner:
                 raise PreservationError("invalid_control")
             if not self.hub_search_enabled():
                 raise PreservationError("hub_search_not_enabled")
+            require_search_terms(query)
             self._open_check()
             return {
                 "source": "huggingface",

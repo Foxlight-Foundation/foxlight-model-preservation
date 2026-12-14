@@ -175,6 +175,73 @@ test('bare filenames search selected networks without a local lookup or an extra
   expect(state.starts).toBe(0);
 });
 
+test('pasted links stay private and only the chosen model name can go online',async({page})=>{
+  const state=await fixture(page,{enabled:true,downloads:true});
+  const calls:string[]=[],resolved:string[]=[];
+  page.on('request',request=>{
+    const match=new URL(request.url()).pathname.match(/\/api\/desktop-(hub|pirate-face|openface)-search$/);
+    if(match&&!request.postDataJSON().offline)calls.push(match[1]+' '+request.postDataJSON().query);
+  });
+  await page.route('**/api/desktop-resolve-input',route=>{
+    const query=route.request().postDataJSON().query;
+    resolved.push(query);
+    return route.fulfill({json:query.includes('huggingface.co')
+      ?{kind:'huggingface',repository:repo,display_name:'demo',normalized:repo}
+      :{kind:'mirror',display_name:'Mirror link',normalized:query}});
+  });
+  await page.goto('/');
+  const search=page.getByRole('searchbox',{name:'Search models'});
+  const online=page.getByRole('button',{name:'Search online',exact:true});
+  const scope=page.locator('#sovereign-search-meta');
+  const saved=page.getByRole('checkbox',{name:'Search saved listings only'});
+  for(const link of [
+    'https://openface.co/example/demo?token=private#fragment',
+    'https://huggingface.co/example/demo/resolve/main/private.gguf?token=private',
+    'https://pirateface.co/models/example/demo?key=private',
+  ]){
+    await search.fill(link);
+    await expect.poll(()=>resolved.at(-1)).toBe(link);
+    await expect(scope).toContainText('example/demo');
+    await expect(scope).not.toContainText('private');
+    await expect(online).toBeVisible();
+    if(link.includes('huggingface.co'))await expect(page.getByRole('article',{name:'Direct example/demo'})).toBeVisible();
+    await page.waitForTimeout(600); // Beyond the online search debounce.
+    expect(calls).toEqual([]);
+    await online.click();
+    await expect.poll(()=>calls.slice().sort()).toEqual(['hub '+repo,'openface '+repo,'pirate-face '+repo]);
+    calls.length=0;
+  }
+  await page.getByRole('switch',{name:'Pirate Face',exact:true}).click();
+  await expect(scope).not.toContainText('pirateface.co');
+  await expect(online).toBeVisible();
+  await saved.check();
+  await expect(online).toHaveCount(0);
+  await saved.uncheck();
+  await online.click();
+  await expect.poll(()=>calls.slice().sort()).toEqual(['hub '+repo,'openface '+repo]);
+  calls.length=0;
+  for(const link of [
+    'https://example.invalid/private?signature=hidden',
+    'example.invalid?signature=hidden',
+    'example.invalid:443/private?signature=hidden',
+    'mailto:private@example.invalid',
+    'https://user:pass@huggingface.co/example/demo',
+    'https://openface.co.example.invalid/example/demo',
+    'magnet:?xt=urn:btih:private&tr=https://tracker.invalid',
+    's3://private-bucket/model.gguf',
+    'file:///private/model.gguf?token=private',
+    'see '+'x'.repeat(205)+' https://example.invalid/private',
+  ]){
+    await search.fill(link);
+    await expect(scope).toContainText('This link stays on this device');
+    await expect(online).toHaveCount(0);
+    await page.waitForTimeout(550);
+    expect(calls).toEqual([]);
+  }
+  expect(state.plans).toBe(0);
+  expect(state.starts).toBe(0);
+});
+
 test('a local path stays private until requested for that exact text and source choice',async({page})=>{
   const state=await fixture(page,{enabled:true,downloads:true});
   const calls:string[]=[];

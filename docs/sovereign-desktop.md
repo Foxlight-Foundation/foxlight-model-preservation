@@ -112,6 +112,12 @@ on this device unless you choose **Search online**. That sends the path as
 search text to the sites shown beside the button. Editing the text or
 changing your source choices resets this permission.
 
+Pasted links stay on this device. When Find recognizes a model link from
+Hugging Face, Pirate Face or OpenFace, it shows the name you can search for.
+Choose **Search online** to send only that name, such as `owner/model`, to
+the selected sites. The address, access tokens and file details stay private.
+If Find cannot pick out a model name, type it into the search box instead.
+
 Find groups results from the same repository. When it recognizes the exact
 archive or file selection you saved, choose **Open in Library** to go straight
 to that copy. This checks the saved copy on your device and starts no

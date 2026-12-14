@@ -14,7 +14,7 @@ import {CatalogModels,type CatalogListing} from './catalog-models';
 import {NetworkFind} from './network-find';
 import {openFaceError} from './openface-find';
 import {rediscoverHeld} from './held-find';
-import {DirectFind,looksLikeLocalPath} from './direct-find';
+import {DirectFind,findSearchInput} from './direct-find';
 import {AdoptLocalSheet} from './adopt-local';
 import {BridgeMirrorSection,RuntimeHandoffSheet} from './phase2-bridge';
 import {CollectionPlannerSheet,PortableDriveSheet} from './phase3-mission';
@@ -110,7 +110,7 @@ export function Sovereign() {
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[uploading,setUploading]=useState<number|null>(null);
   const [theme,toggleTheme]=useTheme();
   const [networkOffline,setNetworkOffline]=useState(false);
-  const [approvedPathSearch,setApprovedPathSearch]=useState<string|null>(null);
+  const [approvedSearch,setApprovedSearch]=useState<string|null>(null);
   // An unconfirmed mirror copy needs an explicit acknowledgement for its exact plan.
   const [originAckFor,setOriginAckFor]=useState<string|null>(null);
   const [sharingCopy,setSharingCopy]=useState<Capture|null>(null);
@@ -151,11 +151,11 @@ export function Sovereign() {
     setCopyResults(null);setLoadingMoreCopies(false);shownCopyPages.current=1;
   }
   function findVersions(repository:string){
-    setApprovedPathSearch(null);setPages(1);setQuery(repository);
+    setApprovedSearch(null);setPages(1);setQuery(repository);
     const search=document.getElementById('sovereign-search');
     search?.focus();search?.scrollIntoView({block:'center'});
   }
-  function navigate(next:Area){setTarget(null);epoch.current++;setApprovedPathSearch(null);setSourceOpen(false);setBackupCopy(null);setHandoffCopy(null);setPortableOpen(false);setCollectionsOpen(false);setSharingCopy(null);setReferenceJob(null);setSharingChoice(null);setGuideCopy(null);setJourneyOpen(false);setAdoptOpen(false);setAdoptPath('');setActivityPages(1);setKeepAsk(null);setArea(next);setReview(null);setConfirmed(false);pending.current=null;setError('');}
+  function navigate(next:Area){setTarget(null);epoch.current++;setApprovedSearch(null);setSourceOpen(false);setBackupCopy(null);setHandoffCopy(null);setPortableOpen(false);setCollectionsOpen(false);setSharingCopy(null);setReferenceJob(null);setSharingChoice(null);setGuideCopy(null);setJourneyOpen(false);setAdoptOpen(false);setAdoptPath('');setActivityPages(1);setKeepAsk(null);setArea(next);setReview(null);setConfirmed(false);pending.current=null;setError('');}
   async function effect(work:()=>Promise<void>):Promise<boolean>{setBusy(true);setError('');try{await work();return true;}catch(err){if(live.current)setError(err instanceof Error?err.message:'host_unavailable');return false;}finally{if(live.current)setBusy(false);}}
   const separatePeers=typeof page?.sovereign_swarm==='boolean';
   function allowPeerDownloads(provider:'sovereign'|'pirateface'|'openface'){
@@ -182,10 +182,11 @@ export function Sovereign() {
   // answer (or fail), so a reload never flashes the first-launch screen.
   const settled=results!==null||Boolean(error);
   const hasIncompleteMatches=readyOnly&&(results?.matching_total??0)>0;
-  // A one-off search for a path must never grant access to another query or site.
-  const pathScope=looksLikeLocalPath(query)?JSON.stringify([query,page?.hub_search,page?.pirate_face_search,page?.openface_discovery,page?.openface_search,page?.openface_source]):null;
-  const privatePath=pathScope!==null&&pathScope!==approvedPathSearch;
-  const networkResults=<NetworkFind openfacePeers={page?.openface_swarm} onOpenFacePeers={()=>allowPeerDownloads('openface')} query={query} hub={Boolean(page?.hub_search)} pirate={Boolean(page?.pirate_face_search)} openface={Boolean(page?.openface_search)} supportsOpenFace={page?.openface_discovery===true} source={page?.openface_source??'https://openface.co'} offline={networkOffline||privatePath} swarm={page?.sovereign_swarm??Boolean(page?.pirate_face_swarm)} pirateSwarm={Boolean(page?.pirate_face_swarm)} separatePeers={separatePeers} busy={busy} onSovereignPeers={()=>allowPeerDownloads('sovereign')} onPiratePeers={()=>allowPeerDownloads('pirateface')} onPlan={plan} explainError={localError}/>;
+  // Permission applies only to this exact input and set of destinations.
+  const input=findSearchInput(query);
+  const searchScope=input.kind!=='words'?JSON.stringify([query,page?.hub_search,page?.pirate_face_search,page?.openface_discovery,page?.openface_search,page?.openface_source]):null;
+  const privateSearch=searchScope!==null&&searchScope!==approvedSearch;
+  const networkResults=input.terms!==null&&<NetworkFind openfacePeers={page?.openface_swarm} onOpenFacePeers={()=>allowPeerDownloads('openface')} query={privateSearch&&input.kind==='path'?query:input.terms} hub={Boolean(page?.hub_search)} pirate={Boolean(page?.pirate_face_search)} openface={Boolean(page?.openface_search)} supportsOpenFace={page?.openface_discovery===true} source={page?.openface_source??'https://openface.co'} offline={networkOffline||privateSearch} swarm={page?.sovereign_swarm??Boolean(page?.pirate_face_swarm)} pirateSwarm={Boolean(page?.pirate_face_swarm)} separatePeers={separatePeers} busy={busy} onSovereignPeers={()=>allowPeerDownloads('sovereign')} onPiratePeers={()=>allowPeerDownloads('pirateface')} onPlan={plan} explainError={localError}/>;
   const activeCount=page?.active_count??active.length;
   const visibleCopies=target?(opened?.copy?[opened.copy]:[]):copyResults?.results??copies;
   const totalCopies=copyResults?.stored_total??page?.copy_count??copies.length;
@@ -200,15 +201,16 @@ export function Sovereign() {
             <div className="sk-search">
               <label className="sk-sr" htmlFor="sovereign-search">Search models</label>
               <Icon name="search"/>
-              <input id="sovereign-search" className="sk-input" type="search" placeholder={networkOffline?'Search saved listings':'Search or paste a link'} maxLength={500} aria-describedby="sovereign-search-meta" value={query} onChange={event=>{setPages(1);setApprovedPathSearch(null);setQuery(event.target.value);}}/>
-              <Help label="What can I search for?">Search by name or use, like writing or images. {networkOffline?'Turn off saved-only search to open links and paths.':'You can also paste a Hugging Face or Pirate Face link, owner/model, magnet link, CID or file path. Recognized file paths stay on this device unless you choose Search online.'}</Help>
+              <input id="sovereign-search" className="sk-input" type="search" placeholder={networkOffline?'Search saved listings':'Search or paste a link'} maxLength={500} aria-describedby="sovereign-search-meta" value={query} onChange={event=>{setPages(1);setApprovedSearch(null);setQuery(event.target.value);}}/>
+              <Help label="What can I search for?">Search by name or use, like writing or images. {networkOffline?'Turn off saved-only search to open links and paths.':'You can also paste a Hugging Face or Pirate Face link, owner/model, magnet link, CID or file path. Links stay on this device. You can search for just the model name. Recognized file paths stay on this device unless you choose Search online.'}</Help>
             </div>
             <PurposeFilter id="find-purpose" value={purpose} onChange={value=>{setPages(1);setPurpose(value);}}/>
           </div>
           <SourceToggles hub={Boolean(page?.hub_search)} pirate={Boolean(page?.pirate_face_search)} openface={page?.openface_discovery===true?Boolean(page?.openface_search):undefined} openfaceSource={page?.openface_source}
-            busy={busy} offline={networkOffline} onOffline={value=>{setApprovedPathSearch(null);setNetworkOffline(value);}}
-            onSearchPath={privatePath?()=>setApprovedPathSearch(pathScope):undefined}
-            onChange={(source,on)=>void effect(async()=>{setApprovedPathSearch(null);await api(source==='hub'?'desktop-hub-consent':source==='openface'?'desktop-openface-source':'desktop-pirate-face-consent',{enabled:on});await refresh();})}>
+            busy={busy} offline={networkOffline} onOffline={value=>{setApprovedSearch(null);setNetworkOffline(value);}}
+            linkName={input.kind==='link'?input.terms:undefined}
+            onSearchOnline={privateSearch&&input.terms!==null?()=>setApprovedSearch(searchScope):undefined}
+            onChange={(source,on)=>void effect(async()=>{setApprovedSearch(null);await api(source==='hub'?'desktop-hub-consent':source==='openface'?'desktop-openface-source':'desktop-pirate-face-consent',{enabled:on});await refresh();})}>
             <span className="sk-source-toggle"><label className="sk-switch"><input type="checkbox" role="switch" aria-checked={!readyOnly} checked={!readyOnly} onChange={event=>{setPages(1);setReadyOnly(!event.target.checked);}}/><span>Also show listings Sovereign can’t save yet</span></label><Help label="About listings Sovereign can’t save yet">This filter applies to registry listings Sovereign can save completely: the signed listing names every file the model needs, including companions. Some listings don’t yet, so they’re hidden unless you ask to see them. Saving still checks freshness, storage and connections.</Help></span>
           </SourceToggles>
           {!networkOffline&&<DirectFind query={query} hubEnabled={Boolean(page?.hub_search)} pirateEnabled={Boolean(page?.pirate_face_search)} swarm={Boolean(page?.pirate_face_swarm)} busy={busy} explainError={localError} onEnableHub={()=>effect(async()=>{await api('desktop-hub-consent',{enabled:true});await refresh();})} onEnablePirate={()=>effect(async()=>{await api('desktop-pirate-face-consent',{enabled:true});await refresh();})} onSwarm={()=>allowPeerDownloads('pirateface')} onPlan={plan} onAdoptPath={path=>{setAdoptPath(path);setAdoptOpen(true);}}/>}{query.trim()?networkResults:null}

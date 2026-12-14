@@ -40,6 +40,7 @@ export function parseDirectRepository(raw:string):string|null {
   if(REPO.test(text)&&!text.includes('..'))return text;
   try{
     const url=new URL(text);
+    if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.port)return null;
     const host=url.hostname.toLowerCase().replace(/^www\./,'');
     if(host==='huggingface.co'||host==='hf.co'||host==='pirateface.co'){
       const parts=url.pathname.split('/').filter(Boolean);
@@ -64,6 +65,28 @@ export function looksLikeLocalPath(raw:string):boolean {
   // has a directory as well as the suffix. Keep plain owner/model names searchable.
   return text.includes('\\')||/^[^/]+\/[^/]+\//.test(text)||
     /\/[^/]*\.(torrent|gguf|safetensors|bin|onnx|pt|pth|pmf|tar|zip)$/i.test(text);
+}
+
+// Keep this check in sync with require_search_terms in the owner. Run it on
+// the full input before provider truncation, including links inside text.
+const LINK=/\/\/|\b(?:https?|magnet|ipfs|s3|gs|r2|file|pirateface|sovereign|pmf|data|mailto):|^\/ipfs\/|(?:^|\s)[^\s/]+\.[a-z]{2,}(?::\d+)?(?:\/\S*)?[?#]/i;
+
+function linkSearchName(text:string):string|null {
+  // An OpenFace model page can suggest a name, never a download identity.
+  const page=/^https:\/\/(?:www\.)?openface\.co\/(?:models?\/)?([^/?#]+\/[^/?#]+)\/?(?:[?#].*)?$/i.exec(text);
+  if(page)return REPO.test(page[1])&&!page[1].includes('..')?page[1]:null;
+  if(!/^https?:\/\//i.test(text)||text.includes('\\')||text.includes('/../'))return null;
+  return parseDirectRepository(text);
+}
+
+/** Only known model links can offer a separate, name-only online search. */
+export function findSearchInput(raw:string){
+  const text=raw.trim();
+  // A local file URI uses path consent. Only the path may be sent online.
+  const filePath=/^file:\/\/(\/[^/?#][^?#]*)$/i.exec(text)?.[1];
+  if(filePath&&!LINK.test(filePath))return {kind:'path',terms:filePath} as const;
+  if(LINK.test(text))return {kind:'link',terms:linkSearchName(text)} as const;
+  return {kind:looksLikeLocalPath(text)?'path':'words',terms:raw} as const;
 }
 
 function looksResolvable(raw:string):boolean {

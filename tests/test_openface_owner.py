@@ -5,7 +5,7 @@ from contextlib import closing
 
 import pytest
 
-from foxlight_model_preservation import openface_find
+from foxlight_model_preservation import hub, openface_find, pirateface_find
 from foxlight_model_preservation.local_host.owner import LocalOwner
 from foxlight_model_preservation.models import PreservationError
 
@@ -120,3 +120,36 @@ def test_corrupt_new_settings_do_not_break_existing_library(tmp_path):
             "openface-source", {"source": "https://catalog.example", "enabled": False}
         )
         assert owner.read()["openface_source_error"] is False
+
+
+def test_online_search_rejects_links_before_contacting_any_provider(
+    tmp_path, monkeypatch
+):
+    def unexpected(*args, **kwargs):
+        pytest.fail("raw reference reached online search")
+
+    for provider in (hub, pirateface_find, openface_find):
+        monkeypatch.setattr(provider, "search", unexpected)
+    with closing(LocalOwner(tmp_path / "owner")) as owner:
+        for action in ("hub-consent", "pirate-face-consent", "openface-source"):
+            owner.control(action, {"enabled": True})
+        for query in (
+            "https://openface.co/example/demo?key=private#fragment",
+            "see HTTPS://huggingface.co/example/demo",
+            "magnet:?xt=urn:btih:private",
+            "s3://private/model.gguf",
+            "file:///models/model.gguf?key=private",
+            "file:///models/model.gguf",
+            "//host.invalid/path",
+            "example.org/path?key=private",
+            "example.org?key=private",
+            "example.org:443/path?key=private",
+            "mailto:private@example.org",
+            "ipfs://example",
+        ):
+            for action in ("hub-search", "pirate-face-search", "openface-search"):
+                body = {"query": query}
+                if action == "openface-search":
+                    body["request_id"] = "private"
+                with pytest.raises(PreservationError, match="invalid_control"):
+                    owner.control(action, body)

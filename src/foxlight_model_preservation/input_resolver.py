@@ -579,6 +579,18 @@ def _parse_bare_repository(text: str) -> ResolvedInput | None:
     )
 
 
+def require_search_terms(query: str) -> None:
+    """Keep pasted links out of online provider searches, including older UIs."""
+    text = query.strip()
+    if re.search(
+        r"//|\b(?:https?|magnet|ipfs|s3|gs|r2|file|pirateface|sovereign|pmf|data|mailto):"
+        r"|^/ipfs/|(?:^|\s)[^\s/]+\.[a-z]{2,}(?::\d+)?(?:/\S*)?[?#]",
+        text,
+        re.I,
+    ):
+        raise PreservationError("invalid_control")
+
+
 def resolve_input(raw: str, *, check_filesystem: bool = True) -> ResolvedInput:
     """Classify one owner-supplied model reference without network access.
 
