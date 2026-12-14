@@ -36,11 +36,19 @@ def owner(tmp_path):
 
 
 def test_slow_window_is_relative_and_ignores_near_completion():
-    assert not adaptive.slow(800 * MB, 0, 5, 0)
-    assert not adaptive.slow(800 * MB, 60 * MB, 6, 0)
-    assert adaptive.slow(800 * MB, 60 * MB, 6, 40 * MB)
-    assert adaptive.slow(800 * MB, MB, 6, 0)
-    assert not adaptive.slow(MB, MB, 6, 0)
+    assert not adaptive.slow(800 * MB, 800 * MB, 0, 5, 0)
+    assert adaptive.slow(800 * MB, 800 * MB, MB, 6, 0)
+    assert not adaptive.slow(800 * MB, MB, MB, 6, 0)
+    assert not adaptive.slow(4096 * MB, 3800 * MB, 240 * MB, 6, 0)
+    assert adaptive.slow(4096 * MB, 3800 * MB, 240 * MB, 6, 150 * MB)
+
+
+def test_steady_origin_compares_full_restart_with_remaining_time():
+    # 9 MiB/s with ~37 seconds left vs a possible six-second full fetch.
+    assert adaptive.slow(384 * MB, 330 * MB, 54 * MB, 6, 0)
+    # Same rate, near completion or a substantial head start from a resume.
+    assert not adaptive.slow(384 * MB, 270 * MB, 54 * MB, 6, 0)
+    assert not adaptive.slow(2048 * MB, 330 * MB, 54 * MB, 6, 0)
 
 
 @pytest.mark.parametrize(

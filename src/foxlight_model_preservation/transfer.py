@@ -123,6 +123,10 @@ class MirrorProtocolError(PreservationError):
     """An invalid or truncated HTTP response; callers may try another supplier."""
 
 
+class _InvalidFullObject(PreservationError):
+    """The supplier sent every byte and the signed digest did not match."""
+
+
 class SourcesExhausted(PreservationError):
     """Every given source was tried and none supplied the manifest or an object.
 
@@ -551,7 +555,8 @@ def _download(
     observed = _local(lambda: file_identity(target, pending, control=control))
     if (observed.size, observed.sha256) != (file.size, file.sha256):
         _local(lambda: _truncate(target, pending))
-        raise PreservationError("mirror object hash differs from signed identity")
+        error = _InvalidFullObject if offset == 0 else PreservationError
+        raise error("mirror object hash differs from signed identity")
     _publish_partial(target, pending, file, control)
 
 
@@ -565,23 +570,35 @@ def fetch_object(
     budget: TransferBudget,
     control: OperationControl,
     source_outcome: Callable[[str, bool], None] | None = None,
+    rejected: set[str] | None = None,
 ) -> str:
     """Fetch one object by its signed hash from the first source that has it.
 
     No manifest is needed: the caller already holds the exact size and SHA-256
     from signed evidence (for example a registry card), and the bytes are
     published under ``objects/sha256/<sha>`` in ``target`` only after they
-    match. A source that answers 404 is skipped at once; other supplier
-    failures get one retry, resuming any verified prefix. Cancellation,
+    match. Skip a 404 or a bad digest on a full response immediately. A caller
+    can share a rejected set across attempts for this object to skip suppliers
+    that sent a corrupt full response. Other failures, including an ambiguous
+    digest mismatch after a resume, get one retry. Cancellation,
     deadlines, budgets and receiver storage failures are never retried.
     Returns the source that supplied the object.
     """
+    if rejected is None:
+        rejected = set()
     for source in sources:
+        if source in rejected:
+            continue
         for _attempt in range(2):
             try:
                 _download(source, file, target, policy, deadline, budget, control)
             except OperationError:
                 raise
+            except _InvalidFullObject:
+                rejected.add(source)
+                if source_outcome is not None:
+                    source_outcome(source, False)
+                break
             except MirrorHTTPError as error:
                 if source_outcome is not None:
                     source_outcome(source, False)
@@ -904,9 +921,15 @@ def fetch(
                                 break
                             except OperationError:
                                 raise
-                            except (OSError, ValueError, http.client.HTTPException):
+                            except (
+                                OSError,
+                                ValueError,
+                                http.client.HTTPException,
+                            ) as error:
                                 if source_outcome is not None:
                                     source_outcome(source, False)
+                                if isinstance(error, _InvalidFullObject):
+                                    break
                                 if isinstance(policy, I2PTransferPolicy):
                                     current = _partial_size(target, file)
                                     stalled = 0 if current > previous else stalled + 1

@@ -12,14 +12,22 @@ from ..transfer import SourcesExhausted
 
 SAMPLE_SECONDS = 6.0
 MINIMUM_FILE = 16 * 1024**2
+# A planning estimate for an unmeasured alternate, not a measured link speed.
+FAST_ALTERNATE = 64 * 1024**2
 
 
-def slow(remaining: int, received: int, seconds: float, peak: float) -> bool:
-    """Skip near-finished files and healthy links, even for huge objects."""
+def slow(size: int, remaining: int, received: int, seconds: float, peak: float) -> bool:
+    """Probe a long download if a fresh start could substantially beat it."""
     if seconds < SAMPLE_SECONDS or remaining <= 0:
         return False
     rate = received / seconds
-    return remaining > 30 * rate and rate < max(8 * 1024**2, peak / 3)
+    if remaining <= 30 * rate:
+        return False
+    if rate < max(8 * 1024**2, peak / 3):
+        return True
+    # For a steady origin, require a projected threefold improvement even
+    # charging the challenger for the entire file, including any saved prefix.
+    return remaining * FAST_ALTERNATE >= 3 * size * rate
 
 
 def keep_both(size: int, kept: int, other: int, gained: int, other_gained: int) -> bool:
@@ -139,7 +147,9 @@ def compete(
                     and elapsed >= SAMPLE_SECONDS
                 ):
                     gained = received - sampled
-                    if slow(size - origin_base() - received, gained, elapsed, peak):
+                    if slow(
+                        size, size - origin_base() - received, gained, elapsed, peak
+                    ):
                         tried = True
                         if can_compete():
                             active.add(pool.submit(alternate, secondary))
