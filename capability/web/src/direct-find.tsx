@@ -1,3 +1,4 @@
+import {LibraryNote} from './find-library';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './client';
 import {HubFiles} from './hub-find';
@@ -130,6 +131,7 @@ export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainErr
       <h2 className="sk-section-title">Direct model</h2>
       <div className="sk-cards"><article className="sk-card sk-result" aria-label={`Direct ${repository}`}>
         <div className="sk-model-head"><Monogram text={initials(name)}/><div className="sk-model-title"><h3>{name}</h3><p className="sk-meta">{owner} · {repository}{effective.revision?` · @${effective.revision.slice(0,12)}`:''}</p></div><span className="sk-tag">{KIND_LABELS[effective.kind]}</span></div>
+        <LibraryNote repository={repository}/>
         {mode==='hub'?<HubFiles repository={repository} revision={pinnedRevision} busy={busy} pirateFace={pirateEnabled} explainError={explainError} onClose={()=>setMode(null)} onPlan={onPlan} onCheckPirate={()=>void openPirate()}/>
           :mode==='pirate'?<PirateFiles result={{repository,revision:pinnedRevision}} swarm={swarm} busy={busy} explainError={explainError} onSwarm={onSwarm} onClose={()=>setMode(null)} onPlan={onPlan}/>
           :<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>void openHub()}>Choose files on Hugging Face</button><button className="sk-btn sk-outline" disabled={busy} onClick={()=>void openPirate()}>Check Pirate Face</button></div>}
