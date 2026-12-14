@@ -96,23 +96,49 @@ class Recovery:
             yield work + ".staging/mirror/" + object_path(key)
             yield work + "original/" + object_path(key)
 
+    @staticmethod
+    def _size(root: int, candidate: str) -> int | None:
+        try:
+            with parent_directory(root, candidate) as (parent, name):
+                info = safefs.stat_at(parent, name)
+            if stat.S_ISREG(info.st_mode) and info.st_dev == os.fstat(root).st_dev:
+                return info.st_size
+        except (OSError, PreservationError):
+            pass
+        return None
+
+    def _mirror_prefix(
+        self, root: int, key: str, size: int, seen: set[str]
+    ) -> tuple[int, str]:
+        """Pick just one usable mirror prefix, never a sum of overlapping bytes."""
+        best = (0, "")
+        for job in self.stopped:
+            path = f"work/{job}/.staging/mirror/.partial/{key}"
+            if path not in seen:
+                length = self._size(root, path)
+                if length is not None and best[0] < length <= size:
+                    best = length, path
+        return best
+
     def retained_bytes(
         self,
         recipe: Recipe,
         files: dict[tuple[str, str, str], ArtifactFile],
         *,
         origin: bool,
-    ) -> int:
-        """Estimate space recoverable by rename, never by copying or trusting bytes.
+        mirrors: bool,
+        needed: int,
+    ) -> tuple[int, dict[str, int]]:
+        """Estimate reclaimable space and identify necessary mirror resumes.
 
-        Only used on a tight drive. Count each physical buffer at most once,
-        even if several files have identical content. Writes and verification
-        still run normally if a buffer disappears or proves corrupt.
+        Count a buffer only once. Keep the origin first if possible. A drive
+        with room only for a mirror's missing bytes must use that prefix,
+        since starting a separate origin transfer could fill the drive.
         """
         seen: set[str] = set()
         total = 0
+        pending: list[tuple[str, str, int, int]] = []
         with directory(self.library) as root:
-            device = os.fstat(root).st_dev
             for member in recipe.members:
                 for selected in member.files:
                     key = selected.expected_sha256
@@ -122,33 +148,35 @@ class Recovery:
                         member.origin_repository, member.origin_revision, selected.path
                     ]
                     relative = f"{member.member_id}/{file.path}"
-                    prefix = f"partials/{key}.partial"
-                    for candidate in (
-                        *self.candidates(relative, key),
-                        *([prefix] if origin else []),
-                    ):
-                        if candidate in seen:
-                            continue
-                        try:
-                            with parent_directory(root, candidate) as (parent, name):
-                                info = safefs.stat_at(parent, name)
-                        except (OSError, PreservationError):
-                            continue
+                    for path in self.candidates(relative, key):
                         if (
-                            stat.S_ISREG(info.st_mode)
-                            and info.st_dev == device
-                            and (
-                                info.st_size == file.size_bytes
-                                or (
-                                    candidate == prefix
-                                    and info.st_size < file.size_bytes
-                                )
-                            )
+                            path not in seen
+                            and self._size(root, path) == file.size_bytes
                         ):
-                            total += info.st_size
-                            seen.add(candidate)
+                            total += file.size_bytes
+                            seen.add(path)
                             break
-        return total
+                    else:
+                        prefix = f"partials/{key}.partial"
+                        length = 0
+                        if origin and prefix not in seen:
+                            retained = self._size(root, prefix)
+                            if retained is not None and retained <= file.size_bytes:
+                                length = retained
+                                seen.add(prefix)
+                                total += retained
+                        if mirrors and length < file.size_bytes:
+                            pending.append((relative, key, file.size_bytes, length))
+            required: dict[str, int] = {}
+            for relative, key, size, length in pending:
+                if total >= needed:
+                    break
+                amount, path = self._mirror_prefix(root, key, size, seen)
+                if amount > length:
+                    total += amount - length
+                    seen.add(path)
+                    required[relative] = amount
+        return total, required
 
     def take(
         self,
@@ -196,30 +224,32 @@ class Recovery:
                 return True
         return False
 
-    def resume_mirror(self, key: str, size: int, pending: Path) -> None:
-        """Return a mirror prefix to the mirror receiver for full verification."""
+    def resume_mirror(
+        self, key: str, size: int, pending: Path, *, required: int = 0
+    ) -> None:
+        """Recover a separate mirror prefix and recheck any space credit."""
         if not self.stopped:
             return
         relative = pending.relative_to(self.library).as_posix()
         with directory(self.library) as root:
-            for job in self.stopped:
-                prior = f"work/{job}/.staging/mirror/.partial/{key}"
-                try:
-                    with parent_directory(root, prior) as (parent, name):
-                        info = safefs.stat_at(parent, name)
-                        if (
-                            not stat.S_ISREG(info.st_mode)
-                            or not 0 < info.st_size <= size
-                        ):
-                            continue
-                        with parent_directory(root, relative, create=True) as (
-                            target,
-                            leaf,
-                        ):
-                            try:
-                                safefs.stat_at(target, leaf)
-                            except FileNotFoundError:
-                                safefs.rename_at(parent, name, target, leaf)
-                            return
-                except (FileNotFoundError, NotADirectoryError, PreservationError):
-                    continue
+            # The ordinary fallback can follow a probe in this same save.
+            if self._size(root, relative) is not None:
+                return
+            length, prior = self._mirror_prefix(root, key, size, set())
+            if length < required:
+                raise StorageFailed("insufficient_space")
+            if not length:
+                return
+            try:
+                with (
+                    parent_directory(root, prior) as (parent, name),
+                    parent_directory(root, relative, create=True) as (target, leaf),
+                ):
+                    info = safefs.stat_at(parent, name)
+                    if stat.S_ISREG(info.st_mode) and info.st_size == length:
+                        safefs.rename_at(parent, name, target, leaf)
+                        return
+            except (FileNotFoundError, NotADirectoryError, PreservationError):
+                pass
+            if required:
+                raise StorageFailed("insufficient_space")

@@ -1455,9 +1455,13 @@ class LocalOwner:
             free = self.library.free_bytes()
             required = working_space(selected_bytes)
             if download is not None and free is not None and free < required:
-                required -= self._recovery(value).retained_bytes(
-                    *download, origin=self._try_origin(value)
+                retained, _ = self._recovery(value).retained_bytes(
+                    *download,
+                    origin=self._try_origin(value),
+                    mirrors=value.get("origin_only") is not True,
+                    needed=required - free,
                 )
+                required -= retained
             value = {
                 **value,
                 "required_free_bytes": required,
@@ -3425,6 +3429,7 @@ class LocalOwner:
         origin_only: bool = False,
         job_id: str | None = None,
         recovery: Recovery | None = None,
+        mirror_credit: int = 0,
     ) -> str:
         """Download one signed catalog file, falling back to mirrors by its hash.
 
@@ -3454,14 +3459,16 @@ class LocalOwner:
                 control,
             ):
                 return "local"
-            if self._reuse_local_object(key, file.size_bytes, destination, control):
+            if not mirror_credit and self._reuse_local_object(
+                key, file.size_bytes, destination, control
+            ):
                 return "local"
         with contextlib.ExitStack() as held:
             partial = staging / "partial" / (key + ".partial")
             if file.object_id is not None and file.object_id.startswith("sha256:"):
                 shared = self._shared_partial(key, held, destination)
                 partial = shared or partial
-                if shared is not None and origin:
+                if shared is not None and origin and not mirror_credit:
                     # Kept from an earlier save of this file: already done.
                     control.advance(reused=_size(shared))
             if job_id is not None:
@@ -3540,7 +3547,10 @@ class LocalOwner:
                 check_drive()
                 if recovery is not None:
                     recovery.resume_mirror(
-                        key, file.size_bytes, staging / "mirror" / ".partial" / key
+                        key,
+                        file.size_bytes,
+                        staging / "mirror" / ".partial" / key,
+                        required=mirror_credit,
                     )
                 try:
                     return self._save_from_mirrors(
@@ -3598,7 +3608,7 @@ class LocalOwner:
                 free = self.library.free_bytes()
                 return free is not None and free >= 2 * file.size_bytes + 64 * 1024**2
 
-            if origin:
+            if origin and not mirror_credit:
                 remaining = file.size_bytes - base
                 try:
                     if origin_only or not signed or remaining < adaptive.MINIMUM_FILE:
@@ -3638,7 +3648,8 @@ class LocalOwner:
                 raise PreservationError("origin_unavailable") from origin_error
             if partial == staging / "partial" / (key + ".partial"):
                 partial.unlink(missing_ok=True)
-        self._room_for_fallback(key, file.size_bytes, destination)
+        if not mirror_credit:
+            self._room_for_fallback(key, file.size_bytes, destination)
         source = fallback(destination, control)
         self._release_origin_buffer(key, destination)
         return source
@@ -3929,14 +3940,16 @@ class LocalOwner:
         recovery = self._recovery(plan)
         required = working_space(selected_bytes)
         # A fresh review cannot reserve bytes. Recheck the drive and scratch.
+        mirror_resumes: dict[str, int] = {}
         if free is not None and free < required:
-            if (
-                free
-                + recovery.retained_bytes(
-                    recipe, selected_files, origin=self._try_origin(plan)
-                )
-                < required
-            ):
+            retained, mirror_resumes = recovery.retained_bytes(
+                recipe,
+                selected_files,
+                origin=self._try_origin(plan),
+                mirrors=plan.get("origin_only") is not True,
+                needed=required - free,
+            )
+            if free + retained < required:
                 raise PreservationError("insufficient_space")
         work = recovery.library / "work" / job.job_id
         with directory(work, create=True):
@@ -3986,6 +3999,9 @@ class LocalOwner:
                         origin_only=plan.get("origin_only") is True,
                         job_id=job.job_id,
                         recovery=recovery,
+                        mirror_credit=mirror_resumes.get(
+                            f"{member.member_id}/{file.path}", 0
+                        ),
                     )
                     supplied[source] = supplied.get(source, 0) + 1
                     finished = self._kept.get(job.job_id, (0, None))[0]

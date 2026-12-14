@@ -206,7 +206,8 @@ def test_drive_disconnect_does_not_retry_elsewhere_then_reconnect_resumes(
         assert [h.get("Range") for h in origin.requests] == ["bytes=8-"]
 
 
-def test_stopped_mirror_prefix_is_resumed_and_verified(tmp_path, monkeypatch):
+@pytest.mark.parametrize("tight", [False, True])
+def test_stopped_mirror_prefix_is_resumed_and_verified(tmp_path, monkeypatch, tight):
     catalog, repo, data = accepted_catalog(tmp_path, companion=False)
     source = tmp_path / "mirror"
     obj = source / object_path(digest(data))
@@ -233,7 +234,33 @@ def test_stopped_mirror_prefix_is_resumed_and_verified(tmp_path, monkeypatch):
         owner._seeds_learned_at = time.monotonic()
         stopped = finish(owner, submit(owner, _plan(owner, repo)))
         assert stopped["state"] == "cancelled"
-        plan = owner.control("plan", {"resume_job_id": stopped["job_id"]})
+        request = {"resume_job_id": stopped["job_id"]}
+        if tight:
+            free = host.working_space(len(data)) - 5
+            monkeypatch.setattr(owner.library, "free_bytes", lambda: free)
+            # The shorter Hub prefix overlaps with the five bytes from the mirror.
+            (owner._data() / "partials" / (digest(data) + ".partial")).write_bytes(
+                data[:2]
+            )
+            monkeypatch.setattr(
+                host,
+                "download_file",
+                lambda *a, **kw: pytest.fail("no room for a second transfer"),
+            )
+        plan = owner.control("plan", request)
+        if tight:
+            assert plan["required_free_bytes"] == free
+            # A disappeared mirror buffer cannot grant its old space credit.
+            pending = (
+                owner._work(stopped["job_id"])
+                / ".staging/mirror/.partial"
+                / digest(data)
+            )
+            pending.write_bytes(data[:3])
+            short = finish(owner, submit(owner, plan))
+            assert short["error_code"] == "insufficient_space"
+            pending.write_bytes(data[:5])
+            plan = owner.control("plan", {"resume_job_id": short["job_id"]})
         saved = finish(owner, submit(owner, plan))
         assert saved["state"] == "succeeded", saved
         assert counts == [len(data), len(data) - 5]

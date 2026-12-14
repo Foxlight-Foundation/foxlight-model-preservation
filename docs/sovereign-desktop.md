@@ -169,7 +169,10 @@ has changed, return to Find.
 On the same drive, Sovereign checks finished files against their expected
 length and SHA-256 before moving them into the new save. A partial download
 can continue from the first missing byte when the server supports it.
-Sovereign checks the whole file before saving it. A server that ignores a
+If space is tight, Sovereign counts overlapping bytes only once. When only
+the remainder of a mirror download fits, it resumes that transfer directly.
+Gated models still use Hugging Face only. Sovereign checks the whole file
+before saving it. A server that ignores a
 range request or a file that fails verification may require a fresh download.
 Keep the stopped entry until the save finishes. **Remove from Activity**
 discards that job’s working files and any kit prepared for download.
