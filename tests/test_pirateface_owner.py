@@ -119,6 +119,8 @@ def test_rescued_model_is_saved_from_the_swarm_only_after_both_choices(
         assert job["state"] == "succeeded", job
         copy = owner.read()["copies"][0]
         assert copy["copy_id"] == job["copy_id"]
+        row = owner.control("copy-search", {})["results"][0]
+        assert row["saved_selection"]["files"].startswith(review["infohash"] + ":hub:")
         sources = (owner.home / "job-sources" / (job["job_id"] + ".json")).read_text()
         assert "swarm" in sources
         assert owner._job_sources(job["job_id"])["pirateface_files"] == 2

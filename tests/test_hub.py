@@ -266,6 +266,16 @@ def test_search_waits_for_consent_and_a_hub_save_completes(
         assert job["state"] == "succeeded", job
         assert job["sources"]["origin_files"] == 3
         assert owner.read()["copies"][0]["name"] == REPO
+        row = owner.control("copy-search", {})["results"][0]
+        key = json.dumps(
+            dict(
+                files=sorted(review["default_files"]),
+                repository=REPO,
+                revision=REVISION,
+            ),
+            separators=(",", ":"),
+        )
+        assert row["saved_selection"] == {"files": "hub:" + digest(key.encode())}
     finally:
         owner.close()
 

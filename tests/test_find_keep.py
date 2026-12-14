@@ -8,7 +8,7 @@ from test_local_openface_sharing import REV, cache
 from test_local_owner import finish, submit
 
 from foxlight_model_preservation import hub
-from foxlight_model_preservation.cards import ArtifactFile
+from foxlight_model_preservation.cards import ArtifactFile, identity_json
 from foxlight_model_preservation.local_host import adaptive, openface_receive
 from foxlight_model_preservation.local_host import owner as host
 from foxlight_model_preservation.models import PreservationError
@@ -161,6 +161,16 @@ def test_archive_matches_hub_and_downloads_without_peer_permission(owner, monkey
     job = finish(owner, submit(owner, plan))
     assert job["state"] == "succeeded", job
     assert job["sources"]["origin_files"] == 1
+    row = owner.control("copy-search", {})["results"][0]
+    assert row["saved_selection"] == {"openface": body["selection_id"]}
+
+    # A different, valid-looking review must never redirect this copy.
+    (owner.home / "plans" / (plan["plan_id"] + ".json")).write_bytes(
+        identity_json({**body, "selection_id": "b" * 64})
+    )
+    owner._summaries.clear()
+    row = owner.control("copy-search", {})["results"][0]
+    assert "saved_selection" not in row
 
 
 def test_openface_never_overrides_a_denial_or_changed_file(owner, monkeypatch):

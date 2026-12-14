@@ -187,6 +187,11 @@ def test_restart_checks_and_reclaims_completed_files_only_on_new_review(
             ["first", "nested/second"] if corrupt else ["nested/second"]
         )
         assert saved["sources"].get("local_files", 0) == int(not corrupt)
+        selection = restarted.control("copy-search", {})["results"][0]
+        assert selection["saved_selection"] == {
+            "catalog_id": digest(repo.target),
+            "card_id": repo.card.card_id,
+        }
         assert scratch.exists() == corrupt
         assert [j["job_id"] for j in restarted.read()["jobs"]] == [saved["job_id"]]
         with pytest.raises(PreservationError, match="plan_changed"):
@@ -196,6 +201,17 @@ def test_restart_checks_and_reclaims_completed_files_only_on_new_review(
         restarted.control("activity-remove", {"job_ids": [saved["job_id"]]})
         assert not restarted.read()["jobs"]
         assert len(restarted.read()["copies"]) == 1
+
+    with closing(host.LocalOwner(home, catalog=catalog)) as reopened:
+        row = reopened.control("copy-search", {})["results"][0]
+        assert row["saved_selection"] == selection["saved_selection"]
+        assert not reopened.read()["jobs"]
+
+    binding = home / "history/copy-plans" / (saved["job_id"] + ".json")
+    binding.write_bytes(b"{}")
+    with closing(host.LocalOwner(home, catalog=catalog)) as reopened:
+        row = reopened.control("copy-search", {})["results"][0]
+        assert "saved_selection" not in row
 
 
 @pytest.mark.parametrize(
