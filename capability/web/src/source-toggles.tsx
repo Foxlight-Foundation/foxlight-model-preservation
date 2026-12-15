@@ -4,16 +4,26 @@ import {Help} from './ui';
 export type ExtraSource='hub'|'pirate'|'openface';
 
 /** Keep online choices editable while saved-only search pauses their use. */
-export function SourceToggles({hub,pirate,openface,openfaceSource='https://openface.co',busy,onChange,offline,onOffline,onSearchPath,children}:{
+export function SourceToggles({hub,pirate,openface,openfaceSource='https://openface.co',busy,onChange,offline,onOffline,onSearchOnline,linkName,openFaceLink,children}:{
   hub:boolean;pirate:boolean;openface?:boolean;openfaceSource?:string;busy:boolean;
-  onChange:(source:ExtraSource,on:boolean)=>void;offline:boolean;onOffline:(value:boolean)=>void;onSearchPath?:()=>void;children:ReactNode;
+  onChange:(source:ExtraSource,on:boolean)=>void;offline:boolean;onOffline:(value:boolean)=>void;onSearchOnline?:()=>void;linkName?:string|null;openFaceLink?:boolean;children:ReactNode;
 }) {
   const sites=[hub&&'huggingface.co',pirate&&'pirateface.co',openface&&openfaceSource].filter(Boolean).join(', ');
-  const summary=!sites?'Your search stays on this device.':onSearchPath
-    ?offline?'Online search is paused. This path stays on this device.':`This looks like a local path. Only “Search online” sends it to ${sites}.`
-    :offline
-    ?`Online search is paused. Uncheck to send your search to ${sites}.`
-    :`Your search also goes to ${sites}.`;
+  let summary='Your search stays on this device.';
+  if(openFaceLink&&openface&&!offline){
+    summary='Only OpenFace checks this model. The link stays on this device.';
+  }else if(linkName!==undefined){
+    summary='This link stays on this device.';
+    if(linkName&&sites&&!offline){
+      summary=onSearchOnline
+        ?`This link stays on this device. You can search for “${linkName}” on ${sites}.`
+        :`Only “${linkName}” goes to ${sites}.`;
+    }
+  }else if(sites&&onSearchOnline){
+    summary=offline?'Online search is paused. This path stays on this device.':`This looks like a local path. Only “Search online” sends it to ${sites}.`;
+  }else if(sites){
+    summary=offline?`Online search is paused. Uncheck to send your search to ${sites}.`:`Your search also goes to ${sites}.`;
+  }
   return <div className="sk-find-sources">
     <div className="sk-find-options">
       <div className="sk-source-toggles" role="group" aria-label="Also search">
@@ -32,7 +42,7 @@ export function SourceToggles({hub,pirate,openface,openfaceSource='https://openf
         <Help label="About saved listings">Search the lists already on this device, including saved Sovereign{openface!==undefined?' and OpenFace':''} results. This pauses online searches and mirror updates in Find. Your source choices stay the same.</Help>
       </span>
       <p id="sovereign-search-meta" className="sk-hint sk-wrap" role="status">{summary}</p>
-      {sites&&onSearchPath&&!offline&&<button className="sk-btn sk-outline" aria-describedby="sovereign-search-meta" disabled={busy} onClick={onSearchPath}>Search online</button>}
+      {sites&&onSearchOnline&&!offline&&<button className="sk-btn sk-outline" aria-describedby="sovereign-search-meta" disabled={busy} onClick={onSearchOnline}>Search online</button>}
     </div>
   </div>;
 }

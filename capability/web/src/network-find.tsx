@@ -1,6 +1,8 @@
 import {defaultSaved,LibraryNote,OtherVersions,useFindLibrary} from './find-library';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {CatalogModels,type CatalogListing} from './catalog-models';
 import {api,bytes} from './client';
+import type {DirectMatch} from './direct-find';
 import {prepareHeldFind,subscribeHeldFind,type HeldModel} from './held-find';
 import {HubFiles,type HubReview,type HubResult} from './hub-find';
 import {PirateFiles,type PirateResult} from './pirate-find';
@@ -11,20 +13,23 @@ interface Rows {held:HeldModel[];hub:HubResult[];pirate:PirateResult[];openface:
 type Source=keyof Rows;
 const empty=():Rows=>({held:[],hub:[],pirate:[],openface:[]});
 const labels:Record<Source,string>={held:'Sovereign',hub:'Hugging Face',pirate:'Pirate Face',openface:'OpenFace'};
-interface Group extends Rows {key:string;repository:string;name:string}
+interface Group extends Rows {listings:CatalogListing[];key:string;repository:string;name:string}
 function multipleChoices(group:Group){
-  return group.held.length+group.hub.length+group.pirate.length+group.openface.length>1;
+  return group.held.length+group.hub.length+group.pirate.length+group.openface.length+group.listings.length>1;
 }
-function SavedVersion({group}:{group:Group}){
+function SavedVersion({group,listed}:{group:Group;listed?:boolean}){
   const library=useFindLibrary();
-  return <LibraryNote selected={group.openface.some(item=>library.openface.has(item.selection_id))} repository={group.repository} manifests={group.held.map(item=>item.manifest)}
+  return <LibraryNote selected={listed||group.openface.some(item=>library.openface.has(item.selection_id))} repository={group.repository} manifests={group.held.map(item=>item.manifest)}
     mixed={multipleChoices(group)}/>;
 }
 type Open={kind:'hub';repository:string}|{kind:'pirate';repository:string}|{kind:'openface';repository:string;row:OpenFaceResult};
 interface OpenFacePage {results:OpenFaceResult[];next_offset:number|null}
 
 /** Group repository claims for presentation, without merging exact selections. */
-export function NetworkFind({openfacePeers,onOpenFacePeers,query,hub,pirate,openface,supportsOpenFace,source,offline,swarm,pirateSwarm,separatePeers,busy,onSovereignPeers,onPiratePeers,onPlan,explainError}:{openfacePeers?:boolean;onOpenFacePeers:()=>Promise<boolean>;query:string;hub:boolean;pirate:boolean;openface:boolean;supportsOpenFace:boolean;source:string;offline:boolean;swarm:boolean;pirateSwarm:boolean;separatePeers:boolean;busy:boolean;onSovereignPeers:()=>Promise<boolean>;onPiratePeers:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;explainError:(code:string)=>string}){
+export function NetworkFind({plainQuery,catalog,listings,renderResults,openfacePeers,onOpenFacePeers,query,hub,pirate,openface,supportsOpenFace,source,offline,swarm,pirateSwarm,separatePeers,busy,onSovereignPeers,onPiratePeers,onPlan,explainError}:{
+  plainQuery:boolean;catalog?:string|null;listings:CatalogListing[];
+  renderResults:(network:ReactNode,remaining:CatalogListing[],direct?:DirectMatch)=>ReactNode;
+  openfacePeers?:boolean;onOpenFacePeers:()=>Promise<boolean>;query:string;hub:boolean;pirate:boolean;openface:boolean;supportsOpenFace:boolean;source:string;offline:boolean;swarm:boolean;pirateSwarm:boolean;separatePeers:boolean;busy:boolean;onSovereignPeers:()=>Promise<boolean>;onPiratePeers:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;explainError:(code:string)=>string}){
   const library=useFindLibrary();
   const [rows,setRows]=useState<Rows>(empty),[pending,setPending]=useState<Partial<Record<Source,boolean>>>({}),[errors,setErrors]=useState<Partial<Record<Source,string>>>({});
   const [open,setOpen]=useState<Open|null>(null),[next,setNext]=useState<number|null>(null),[shown,setShown]=useState('');
@@ -59,15 +64,26 @@ export function NetworkFind({openfacePeers,onOpenFacePeers,query,hub,pirate,open
     },450);
     return()=>{clearTimeout(timer);sequence.current++;reloadHeld.current=()=>{};for(const request_id of active)void api('desktop-openface-cancel',{request_id}).catch(()=>{});};
   },[key,words,hub,pirate,openface,supportsOpenFace,source,offline]);
-  const groups=useMemo(()=>{
+  const combine=Boolean(words)&&typeof openfacePeers==='boolean'&&!offline&&shown===key;
+  const {groups,remaining,direct}=useMemo(()=>{
     const result=new Map<string,Group>();
-    function group(repository:string|null,name:string,identity:string){const id=repository??`manifest:${identity}`;let value=result.get(id);if(!value){value={key:id,repository:repository??'',name:repository?.split('/').at(-1)??name,...empty()};result.set(id,value);}return value;}
+    function group(repository:string|null,name:string,identity:string){const id=repository??`manifest:${identity}`;let value=result.get(id);if(!value){value={key:id,repository:repository??'',name:repository?.split('/').at(-1)??name,listings:[],...empty()};result.set(id,value);}return value;}
     for(const item of rows.held)group(item.origin_repository,item.name,item.manifest).held.push(item);
     for(const item of rows.hub)group(item.repository,item.name,item.repository).hub.push(item);
     for(const item of rows.pirate)group(item.repository,item.name,item.infohash).pirate.push(item);
     for(const item of rows.openface)group(item.repository,item.repository,item.selection_id).openface.push(item);
-    return [...result.values()].sort((a,b)=>a.key.localeCompare(b.key));
-  },[rows]);
+    // Keep unrelated cards, browsing, offline results and older hosts unchanged.
+    const remaining:CatalogListing[]=[];
+    for(const listing of listings){
+      const repository=listing.details?.repository;
+      const match=combine&&repository?result.get(repository):undefined;
+      if(match?.repository&&match.repository===repository)match.listings.push(listing);
+      else remaining.push(listing);
+    }
+    const match=combine?result.get(words):undefined;
+    const direct=match?.repository===words?{hub:!!match.hub.length,pirate:!!match.pirate.length}:undefined;
+    return {groups:[...result.values()].sort((a,b)=>a.key.localeCompare(b.key)),remaining,direct};
+  },[rows,listings,combine,words]);
   async function more(){
     if(next===null||pending.openface)return;
     const current=sequence.current,request_id=crypto.randomUUID();requests.current.add(request_id);setPending(old=>({...old,openface:true}));
@@ -80,7 +96,7 @@ export function NetworkFind({openfacePeers,onOpenFacePeers,query,hub,pirate,open
     await onPlan({kind:'receive',origin:'mirror',manifest:item.manifest});
   }
   const searching=shown!==key||Object.values(pending).some(Boolean);
-  return <section className="sk-hub" aria-label="Model network results">
+  const network=<section className="sk-hub" aria-label="Model network results">
     <div className="sk-network-heading">
       <h2 className="sk-section-title">Across model networks <Help label="About network sources">Sovereign searches community listings on this device. Listings with the same repository name appear together. Each version keeps its own files, signatures and permissions. Each source reports its own availability.</Help></h2>
       <button className="sk-btn sk-quiet" disabled={busy||searching||(!words&&!offline)} onClick={()=>setRound(value=>value+1)}>{offline?'Search saved listings again':'Search again'}</button>
@@ -91,7 +107,7 @@ export function NetworkFind({openfacePeers,onOpenFacePeers,query,hub,pirate,open
       {offline?'No matches in saved network listings.':'No matches on the networks searched.'}
     </p>}
     <div className="sk-cards">{shown===key&&groups.map(group=>typeof openfacePeers==='boolean'&&!offline?
-      <KeepResult key={JSON.stringify([key,group.key])} group={group} source={source} busy={busy||Boolean(pending.hub)}
+      <KeepResult directPirate={plainQuery&&words===group.repository&&pirate} catalog={catalog} key={JSON.stringify([key,group.key])} group={group} source={source} busy={busy||Boolean(pending.hub)}
         swarm={swarm} pirateSwarm={pirateSwarm} openfacePeers={openfacePeers}
         onSovereignPeers={onSovereignPeers} onOpenFacePeers={onOpenFacePeers} onPiratePeers={onPiratePeers}
         onPlan={onPlan} explainError={explainError}/>:
@@ -114,27 +130,30 @@ export function NetworkFind({openfacePeers,onOpenFacePeers,query,hub,pirate,open
     </article>)}</div>
     {next!==null&&<button className="sk-btn sk-outline" disabled={Boolean(pending.openface)} onClick={()=>void more()}>More OpenFace versions</button>}
   </section>;
+  return renderResults(network,remaining,direct);
 }
 
 type KeepProps = Pick<Parameters<typeof NetworkFind>[0],
-  'busy'|'swarm'|'pirateSwarm'|'onOpenFacePeers'|'onSovereignPeers'|'onPiratePeers'|'source'|'onPlan'|'explainError'
-> & {group:Group;openfacePeers:boolean};
+  'catalog'|'busy'|'swarm'|'pirateSwarm'|'onOpenFacePeers'|'onSovereignPeers'|'onPiratePeers'|'source'|'onPlan'|'explainError'
+> & {directPirate:boolean;group:Group;openfacePeers:boolean};
 type Choice = {kind:'hub';review?:HubReview}|{kind:'pirate'}|{kind:'openface';row:OpenFaceResult}|{kind:'held';row:HeldModel}|{kind:'versions'};
 
 function archiveName(row:OpenFaceResult){
-  const scope=row.part_total?`Part ${row.part_index} of ${row.part_total}`:row.subset||'Full archive';
-  return `${scope} · ${row.revision.slice(0,10)} · ${bytes(row.size_bytes)}`;
+  const scope=row.part_total?`Part ${row.part_index} of ${row.part_total}`:row.subset||'Archive';
+  return `${scope} · Version ${row.revision.slice(0,10)} · ${bytes(row.size_bytes)}`;
 }
 
 /** One ordinary save path. Repository names group choices, never file identities. */
-function KeepResult({group,source,busy,swarm,pirateSwarm,openfacePeers,onSovereignPeers,onPiratePeers,onOpenFacePeers,onPlan,explainError}:KeepProps){
+function KeepResult({directPirate,group,catalog,source,busy,swarm,pirateSwarm,openfacePeers,onSovereignPeers,onPiratePeers,onOpenFacePeers,onPlan,explainError}:KeepProps){
   const [choice,setChoice]=useState<Choice|null>(null);
   const [reading,setReading]=useState(false),[error,setError]=useState('');
   const current=useRef(0);
   useEffect(()=>()=>{current.current++;},[]);
   const {repository,held,hub,pirate,openface}=group;
   const library=useFindLibrary();
+  const listed=catalog?group.listings.flatMap(item=>library.cards.get(JSON.stringify([catalog,item.card_id]))??[]):[];
   const saved=[...new Set([
+    ...listed,
     ...held.flatMap(item=>library.manifests.get(item.manifest)??[]),
     ...openface.flatMap(item=>library.openface.get(item.selection_id)??[]),
   ])];
@@ -143,6 +162,7 @@ function KeepResult({group,source,busy,swarm,pirateSwarm,openfacePeers,onSoverei
   // available via several mirrors. Get its variants on demand, never on search.
   const choose=saved.length>1||(!hub.length&&multipleChoices(group));
   const names=(Object.keys(labels) as Source[]).filter(name=>group[name].length).map(name=>labels[name]);
+  if(group.listings.length)names.push('Foxlight registry');
   const close=()=>{current.current++;setChoice(null);setError('');setReading(false);};
   const disabled=busy||reading;
   function plan(body:Record<string,unknown>){
@@ -177,7 +197,7 @@ function KeepResult({group,source,busy,swarm,pirateSwarm,openfacePeers,onSoverei
       if(request!==current.current)return;
       const code=err instanceof Error?err.message:'hub_unavailable';
       setError(code);
-      if(['hub_not_found','hub_unavailable','hub_rate_limited'].includes(code)&&(held.length||pirate.length||openface.length))setChoice({kind:'versions'});
+      if(['hub_not_found','hub_unavailable','hub_rate_limited'].includes(code)&&multipleChoices(group))setChoice({kind:'versions'});
     }finally{if(request===current.current)setReading(false);}
   }
   const options=<ul className="sk-list">
@@ -200,9 +220,11 @@ function KeepResult({group,source,busy,swarm,pirateSwarm,openfacePeers,onSoverei
     {pirate.length>0&&<li className="sk-list-row"><button className="sk-btn sk-outline" disabled={disabled} onClick={()=>setChoice({kind:'pirate'})}>Review Pirate Face version</button></li>}
   </ul>;
   return <article className="sk-card sk-result" aria-label={repository||group.name}>
-    <div className="sk-model-head"><Monogram text={initials(group.name)}/><div className="sk-model-title"><h3>{group.name}</h3><p className="sk-meta sk-wrap">{repository||'Origin not stated'}</p><SavedVersion group={group}/></div></div>
+    <div className="sk-model-head"><Monogram text={initials(group.name)}/><div className="sk-model-title"><h3>{group.name}</h3><p className="sk-meta sk-wrap">{repository||'Origin not stated'}</p><SavedVersion group={group} listed={listed.length>0}/></div></div>
     <p className="sk-hint sk-wrap">{names.join(' · ')}</p>
-    {!hub.length&&openface.length===1&&!held.length&&!pirate.length&&<p className="sk-meta sk-wrap">{archiveName(openface[0])}</p>}
+    {!multipleChoices(group)&&openface.length===1&&<p className="sk-meta sk-wrap">{archiveName(openface[0])}</p>}
+    {!multipleChoices(group)&&held.length===1&&<p className="sk-meta sk-wrap">{held[0].format.toUpperCase()} · {bytes(held[0].size_bytes)}{held[0].origin_revision&&' · Version '+held[0].origin_revision.slice(0,10)}</p>}
+    {!multipleChoices(group)&&pirate.length===1&&<p className="sk-meta sk-wrap">{bytes(pirate[0].size_bytes)}{pirate[0].revision&&' · Version '+pirate[0].revision.slice(0,10)}</p>}
     {error&&<Callout tone="bad" role="alert">{explainError(error)}</Callout>}
     {!choice&&<div className="sk-actions">
       {exact?<button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open(exact)}>Open in Library</button>
@@ -211,10 +233,16 @@ function KeepResult({group,source,busy,swarm,pirateSwarm,openfacePeers,onSoverei
     </div>}
     <Details summary="Versions and files" key={choice?.kind??'default'} open={choice?.kind==='versions'}>
       {options}
+      {group.listings.length>0&&<>
+        <h4>From Foxlight’s registry</h4>
+        <CatalogModels embedded catalog={catalog} models={group.listings} busy={disabled} explainError={explainError}
+          onReview={model=>void onPlan({kind:'receive',catalog_id:catalog,card_id:model.card_id})}/>
+      </>}
       {exact&&!multipleChoices(group)&&<OtherVersions repository={exact.details?.repository??repository}/>}
     </Details>
     {choice?.kind==='versions'&&<button className="sk-btn sk-quiet" onClick={close}>Cancel</button>}
-    {choice?.kind==='hub'&&<HubFiles repository={repository} busy={busy} revision={choice.review?.revision} initial={choice.review} explainError={explainError} onClose={close} onPlan={plan}/>}
+    {choice?.kind==='hub'&&<HubFiles repository={repository} busy={busy} revision={choice.review?.revision} initial={choice.review}
+      pirateFace={directPirate&&!choice.review} onCheckPirate={directPirate?()=>setChoice({kind:'pirate'}):undefined} explainError={explainError} onClose={close} onPlan={plan}/>}
     {choice?.kind==='pirate'&&<PirateFiles result={{repository,revision:pirate[0]?.revision??null}} swarm={pirateSwarm} busy={busy} explainError={explainError} onSwarm={onPiratePeers} onClose={close} onPlan={plan}/>}
     {choice?.kind==='held'&&<>
       <p>This copy needs Sovereign peers. Public peers can see this computer’s address. Downloading doesn’t turn on sharing.</p>

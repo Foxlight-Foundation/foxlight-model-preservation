@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import JsonValue, field_validator
 
 from .. import openface_find as provider
+from ..input_resolver import require_search_terms
 from ..models import PreservationError, Record
 from ..openface import OpenFaceSelection
 from ..openface_cache import OpenFaceCache
@@ -69,6 +70,7 @@ class OpenFaceDiscovery:
                 settings, invalid = _Settings(), True
             return {
                 "openface_discovery": True,
+                "openface_links": True,
                 "openface_search": settings.enabled,
                 "openface_source": settings.source,
                 "openface_source_error": invalid,
@@ -155,6 +157,47 @@ class OpenFaceDiscovery:
                 if active:
                     active[1].cancel()
             return {"cancel_requested": active is not None}
+        if action == "openface-link":
+            repository, subset, revision = (
+                body.get("repository"),
+                body.get("subset", ""),
+                body.get("revision"),
+            )
+            request_id, offline, source = (
+                body.get("request_id"),
+                body.get("offline", False),
+                body.get("expected_source"),
+            )
+            if (
+                set(body)
+                - {
+                    "repository",
+                    "subset",
+                    "revision",
+                    "request_id",
+                    "offline",
+                    "expected_source",
+                }
+                or not isinstance(repository, str)
+                or not isinstance(subset, str)
+                or (revision is not None and not isinstance(revision, str))
+                or not isinstance(request_id, str)
+                or type(offline) is not bool
+                or not isinstance(source, str)
+            ):
+                raise PreservationError("invalid_control")
+            link = provider.OpenFaceLink(repository, subset, revision)
+            with self._request(request_id, action, offline, source) as (
+                settings,
+                control,
+            ):
+                return provider.lookup(
+                    link,
+                    source=settings.source,
+                    offline=offline,
+                    cache=self.cache,
+                    control=control,
+                ).view()
         allowed = (
             {"request_id", "offline", "query", "offset"}
             if action == "openface-search"
@@ -181,6 +224,8 @@ class OpenFaceDiscovery:
                 query = body.get("query")
                 if not isinstance(query, str) or len(query) > 200:
                     raise PreservationError("invalid_control")
+                if not offline:
+                    require_search_terms(query)
                 result = provider.search(
                     query,
                     source=settings.source,

@@ -163,6 +163,7 @@ class DesktopClient(CoreClient):
             "openface_cancelled",
             "openface_deadline_exceeded",
             "openface_metadata_budget_exceeded",
+            "openface_link_ambiguous",
             "openface_not_cached",
             "openface_cache_invalid",
             "openface_cache_capacity",

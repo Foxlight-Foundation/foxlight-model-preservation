@@ -33,7 +33,8 @@ links and DHT hints in returned records are not contacted.
 online searches and mirror refreshes without changing your source switches.
 You can search previously saved repository and subset names and review
 cached OpenFace results even with online search disabled. Clearing the
-checkbox sends any words still in the box to the selected search sites.
+checkbox resumes searches for words still in the box. Pasted links and local
+paths keep their own privacy rules.
 
 A cached review rechecks both original documents and the current witness policy. Observed counts retain their
 date and may be stale. Full-copy reports, partial-copy reports and aggregate
@@ -56,6 +57,27 @@ OS DNS resolution and filesystem stalls remain uninterruptible. New query,
 opt-out and owner close cancel outstanding OpenFace requests cooperatively;
 late browser replies cannot replace a newer query. No partial response becomes
 an accepted candidate.
+
+## Paste a model link
+
+Copy a model link from OpenFace and paste it in **Find**. With OpenFace
+search on, the standalone app checks that model directly with the configured
+catalog. It sends the model name and archive part only. Other search sites
+do not receive the query. Extra link parameters or a fragment can prompt
+**Check on OpenFace** before the lookup. The address itself stays local.
+
+An OpenFace share link such as `https://openface.co/?repo=model%2Fexample%2Fdemo`
+usually identifies a model and optionally a `subset`. It does not freeze the
+revision at the time the link was copied. Find shows the exact version
+listed when it checks the link. A link with a full 40-character commit in
+`revision` or `rev` must match that commit. A part is labeled separately.
+
+Choose **Keep a copy** to review that selection, or **Open in Library** if
+you already saved that exact archive. **Versions and files** includes the
+full revision, files and a separate search for other versions. Changing the
+catalog, editing the link or switching to saved listings discards the old
+result. Saved-only mode can show one unambiguous previously checked version
+from that catalog. It never contacts the catalog or starts a download.
 
 ## Keep a copy
 

@@ -115,6 +115,10 @@ def open_file(root: int, path: str, *, write: bool = False) -> Generator[BinaryI
                 os.fsync(parent)
 
 
+class WriterBusy(PreservationError):
+    """Another writer holds the destination lock. No transaction has started."""
+
+
 @contextmanager
 def writer_lock(root: int) -> Generator[None]:
     """Fence concurrent writers; kernel releases the lock after a process crash."""
@@ -122,7 +126,7 @@ def writer_lock(root: int) -> Generator[None]:
         try:
             safefs.lock(stream.fileno())
         except BlockingIOError as error:
-            raise PreservationError("another writer owns this destination") from error
+            raise WriterBusy("another writer owns this destination") from error
         try:
             yield
         finally:

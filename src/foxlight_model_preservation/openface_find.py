@@ -9,6 +9,7 @@ WebSeed, reporting endpoint or upstream daemon is contacted by this adapter.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import cast
@@ -16,6 +17,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 from pydantic import JsonValue, ValidationError
 
+from .hub import repository_id
 from .models import MAX_METADATA_BYTES, MAX_TOTAL_BYTES, PreservationError
 from .openface import OpenFaceSelection, inspect_openface
 from .openface_cache import OpenFaceCache
@@ -356,8 +358,65 @@ class OpenFaceCandidate:
         }
 
 
+@dataclass(frozen=True)
+class OpenFaceLink:
+    """A model page names a repository and scope, usually without a revision."""
+
+    repository: str
+    subset: str = ""
+    revision: str | None = None
+
+    def __post_init__(self) -> None:
+        """Allow only fields used to construct a model catalog request."""
+        repository_id(self.repository)
+        if (
+            self.subset
+            and not re.fullmatch(
+                r"[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,78}[A-Za-z0-9_])?", self.subset
+            )
+        ) or (
+            self.revision is not None
+            and not re.fullmatch(r"[a-f0-9]{40}", self.revision)
+        ):
+            raise PreservationError("openface_query_invalid")
+
+    def matches(self, selection: OpenFaceSelection) -> bool:
+        """Never resolve a different repository, archive part or pinned revision."""
+        return (
+            self.repository == selection.repository
+            and self.subset == selection.subset
+            and self.revision in (None, selection.revision)
+        )
+
+    def cached_selection(
+        self, cache: OpenFaceCache | None, source: str, control: OperationControl
+    ) -> OpenFaceSelection:
+        """Offline, require one unambiguous previously checked version."""
+        found = None
+        for blobs, _ in cache.records(digest(source.encode())) if cache else []:
+            control.checkpoint()
+            if "entry" not in blobs:
+                continue
+            selected = _selection(_object(blobs["entry"]))
+            if self.matches(selected):
+                if found is not None and selected != found:
+                    raise PreservationError("openface_link_ambiguous")
+                found = selected
+        if found is None:
+            raise PreservationError("openface_not_cached")
+        return found
+
+
+def _review_key(source: str, selection: OpenFaceSelection) -> str:
+    return digest(
+        canonical_bytes(
+            {"source": source, "selection": selection.model_dump(mode="json")}
+        )
+    )
+
+
 def lookup(
-    selection: OpenFaceSelection,
+    selection: OpenFaceSelection | OpenFaceLink,
     *,
     source: str = DEFAULT_SOURCE,
     offline: bool = False,
@@ -366,7 +425,10 @@ def lookup(
     witness_policy: WitnessPolicy | None = None,
     control: OperationControl | None = None,
 ) -> OpenFaceCandidate:
-    """Review an explicitly pinned scope and hashes; reject changed current entries.
+    """Pin the exact catalog selection for a link or check an existing pin.
+
+    Resolve the entry once. Its scope and hashes govern both inspection and
+    the cache key used by subsequent reviews and saves.
 
     Offline review reruns consistency and current witness policy on original
     cached bytes. Search, review and cache access never create peer sessions.
@@ -374,21 +436,20 @@ def lookup(
     source = source_url(source)
     if witness_policy:
         witness_policy.validate()
-    key = digest(
-        canonical_bytes(
-            {"source": source, "selection": selection.model_dump(mode="json")}
-        )
-    )
     control = control or OperationControl()
     with control.operation("openface_lookup"):
         if offline:
-            kept = cache.get(key) if cache else None
+            if isinstance(selection, OpenFaceLink):
+                selection = selection.cached_selection(cache, source, control)
+            kept = cache.get(_review_key(source, selection)) if cache else None
             if kept is None:
                 raise PreservationError("openface_not_cached")
             blobs, observed = kept
             if set(blobs) != {"entry", "torrent"}:
                 raise PreservationError("openface_cache_invalid")
             entry, torrent = blobs["entry"], blobs["torrent"]
+            if _selection(_object(entry)) != selection:
+                raise PreservationError("openface_selection_differs")
         else:
             reader = _Reader(source, policy, control)
             entry = reader.read(
@@ -398,15 +459,18 @@ def lookup(
                 + urlencode({"subset": selection.subset}),
                 MAX_METADATA_BYTES,
             )
-            if _selection(_object(entry)) != selection:
+            listed = _selection(_object(entry))
+            if isinstance(selection, OpenFaceLink):
+                if not selection.matches(listed):
+                    raise PreservationError("openface_selection_differs")
+                selection = listed
+            elif listed != selection:
                 raise PreservationError("openface_selection_differs")
             torrent = reader.read(
                 "api/v1/torrents/" + selection.infohash_v2 + ".torrent",
                 MAX_METADATA_BYTES,
             )
             observed = datetime.now(UTC).isoformat()
-        if _selection(_object(entry)) != selection:
-            raise PreservationError("openface_selection_differs")
         inspection = inspect_openface(
             entry,
             torrent,
@@ -425,7 +489,7 @@ def lookup(
         control.checkpoint()
         if cache and not offline:
             cache.put(
-                key,
+                _review_key(source, selection),
                 {"entry": entry, "torrent": torrent},
                 observed,
                 namespace=digest(source.encode()),

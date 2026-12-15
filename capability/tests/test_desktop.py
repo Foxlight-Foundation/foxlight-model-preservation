@@ -102,6 +102,18 @@ async def test_openface_controls_preserve_ticket_consent_and_large_review_bounda
                 )
             ).status_code == 200
             assert len(searches) == 1
+            assert page["openface_links"] is True
+            linked = await browser.post(
+                server.url + "api/desktop-openface-link",
+                json={
+                    "repository": "example/demo",
+                    "expected_source": page["openface_source"],
+                    "request_id": "link",
+                },
+                headers=headers,
+            )
+            assert linked.status_code == 200 and len(linked.content) > 64 * 1024
+            assert len(linked.json()["files"]) == 100
             reviewed = await browser.post(
                 server.url + "api/desktop-openface-review",
                 json={"selection_id": "b" * 64, "request_id": "review"},
@@ -784,6 +796,21 @@ async def test_skulk_operations_are_local_ticket_controls_only(tmp_path):
                 server.url + "api/desktop-runtimes-detect", json={}, headers=headers
             )
             assert status.json()["skulk"] == {"state": "running"}
+            assert actions == ["hello"]
+            for control, data in (
+                ("skulk-permission", {"enabled": True}),
+                ("skulk-start", {"copy_id": "a" * 64, "manifest_id": "b" * 64}),
+            ):
+                endpoint = server.url + "api/desktop-" + control
+                assert (await browser.post(endpoint, json=data)).status_code == 400
+                assert (
+                    await browser.post(
+                        endpoint,
+                        json=data,
+                        headers={**headers, "Origin": "https://invalid.example"},
+                    )
+                ).status_code == 403
+            assert client.owner.read()["skulk_start"] is False
             assert actions == ["hello"]
     finally:
         await asyncio.to_thread(server.close)

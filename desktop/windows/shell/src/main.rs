@@ -433,7 +433,11 @@ fn end_with_this_process(child: &Child) {
             return;
         };
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // The Library and its ordinary children still end with Sovereign.
+        // An explicitly opened Skulk Desktop owns its own runtime and must
+        // survive closing this window. Only that launch asks to break away.
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
         let set = SetInformationJobObject(
             job,
             JobObjectExtendedLimitInformation,

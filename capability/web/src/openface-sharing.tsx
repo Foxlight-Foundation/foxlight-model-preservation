@@ -80,6 +80,7 @@ export function OpenFaceSharing({state,canAdd,refresh,onDialogChange,managed=fal
   const [notice,setNotice]=useState('');
   useEffect(()=>{onDialogChange(open);return()=>onDialogChange(false);},[open,onDialogChange]);
   const choices=state.choices;
+  const sharing=choices.filter(item=>item.status==='sharing').length;
   const control=managed?managedControl:desktopControl;
   async function stop(item?:Choice){
     setStopping(item?.binding_id??'all');setError('');setNotice('');
@@ -107,24 +108,26 @@ export function OpenFaceSharing({state,canAdd,refresh,onDialogChange,managed=fal
     {notice&&<p role="status">{notice}</p>}
     {!choices.length&&!notice&&<p className="sk-hint">{emptyHint}</p>}
     {choices.length>0&&<>
+      {choices.length>1&&<p className="sk-hint">{sharing} of {choices.length} sharing now</p>}
       <ul className="sk-list">{choices.map(item=>{
         const [label,tone]=labels[item.status];
         const name=[item.repository,scope(item)].filter(Boolean).join(' · ');
+        const version=choices.some(other=>other!==item&&other.repository===item.repository)?' · Version '+item.revision.slice(0,8):'';
         return <li key={item.binding_id} className="sk-list-row">
           <div className="sk-wrap">
             <strong>{name}</strong>
-            <div className="sk-meta">{coverage(item)}{choices.some(other=>other!==item&&other.repository===item.repository)&&' · '+item.revision.slice(0,8)}</div>
+            <div className="sk-meta">{coverage(item)}{version}</div>
             {item.status==='error'&&<p className="sk-hint">Stop this share and check the model again.</p>}
           </div>
           <div className="sk-actions">
             <Pill tone={tone}>{label}</Pill>
-            <button className="sk-btn sk-outline" disabled={!!stopping} aria-label={'Stop sharing '+name+' on OpenFace'} onClick={()=>void stop(item)}>{stopping===item.binding_id?'Stopping…':'Stop'}</button>
+            <button className="sk-btn sk-outline" disabled={!!stopping} aria-label={'Stop sharing '+name+version+' on OpenFace'} onClick={()=>void stop(item)}>{stopping===item.binding_id?'Stopping…':'Stop'}</button>
           </div>
           <SharedFiles item={item} control={control}/>
         </li>;
       })}</ul>
       {choices.length>1&&<button className="sk-btn sk-outline" disabled={!!stopping} onClick={()=>void stop()}>{stopping==='all'?'Stopping…':'Stop all on OpenFace'}</button>}
-      <p className="sk-hint">Stop keeps your files. Other networks can still share them.</p>
+      <p className="sk-hint">Stop only ends sharing on OpenFace. You keep your files and your other sharing settings.</p>
     </>}
     {open&&createPortal(<ChooseModel control={control} close={()=>setOpen(false)} refresh={refresh}/>,document.body)}
   </section>;

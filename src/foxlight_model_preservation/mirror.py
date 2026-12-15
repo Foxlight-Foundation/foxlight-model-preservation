@@ -58,6 +58,7 @@ from .signing import (
     strict_json,
 )
 from .storage import (
+    WriterBusy,
     atomic_bytes,
     manifest_path,
     object_path,
@@ -1188,7 +1189,9 @@ def reconcile(ledger: MirrorLedger, control: OperationControl) -> None:
             with ledger.child("store") as store:
                 verify_retained(store, identity, held, control.fork(), ledger=ledger)
             _record_verified(ledger, identity)
-        except OperationCancelled:
+        except (OperationCancelled, WriterBusy):
+            # An operator can be changing sharing while we verify. Never turn
+            # contention into a persistent model error or overwrite that choice.
             raise
         except MirrorBudgetDeferred as deferral:
             # Budget refusals are not sticky: the next cycle retries this model.
@@ -1708,6 +1711,11 @@ def run_mirror(
                         raise failed
                 except OperationCancelled:
                     return
+                except WriterBusy:
+                    # Keep the listener. Each response still needs fresh
+                    # authorization and a durable reservation. Let the normal
+                    # refresh resume work without replaying charged intake.
+                    pass
                 except (ValueError, OSError) as failure:
                     try:
                         code = failure_code(failure)
@@ -1716,6 +1724,9 @@ def run_mirror(
                                 update={"last_error": code}
                             )
                         )
+                    except WriterBusy:
+                        # A competing write can also preempt a status update.
+                        pass
                     except (ValueError, OSError):
                         error.append(failure)
                         return

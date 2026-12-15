@@ -112,6 +112,16 @@ on this device unless you choose **Search online**. That sends the path as
 search text to the sites shown beside the button. Editing the text or
 changing your source choices resets this permission.
 
+Paste an [OpenFace model link](openface.md#paste-a-model-link) into Find.
+With OpenFace on, Sovereign checks the model and archive part with that
+catalog alone. Check the version shown and choose **Keep a copy**.
+**Versions and files** shows the full revision and file list.
+
+Pasted addresses stay on this device. For recognized Hugging Face and
+Pirate Face links, choose **Search online** to send only the model name,
+such as `owner/model`, to your selected sites. If Find cannot pick out a
+model name, type it into the search box instead.
+
 Find groups results from the same repository. When it recognizes the exact
 archive or file selection you saved, choose **Open in Library** to go straight
 to that copy. This checks the saved copy on your device and starts no

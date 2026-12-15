@@ -36,7 +36,12 @@ from ..archives import (
 from ..cards import ArtifactFile, ModelCardEnvelope, identity_json
 from ..collections import BudgetStrategy, plan_collection_budget, verify_collection
 from ..hf_mirror import publish_hf_mirror, review_hf_mirror, validate_write_token
-from ..input_resolver import DedupFile, preview_deduplication, resolve_input
+from ..input_resolver import (
+    DedupFile,
+    preview_deduplication,
+    require_search_terms,
+    resolve_input,
+)
 from ..ipfs_car import export_car_v1
 from ..kits import export_kit, import_kit, inspect_kit, read_kit_envelope
 from ..ledger import TransferBudget
@@ -101,7 +106,7 @@ from ..storage import (
     writer_lock,
 )
 from ..transfer import SourcesExhausted, TransferPolicy, fetch_object
-from . import adaptive, openface_receive, skulk_link
+from . import adaptive, openface_receive, skulk_link, skulk_start
 from .adopt import (
     confirm_local_hf_origin,
     discover_local_models,
@@ -917,6 +922,7 @@ class LocalOwner:
                 "host_kind": "sovereign",
                 "software": installed_software(),
                 "hub_search": self.hub_search_enabled(),
+                "skulk_start": self._enabled(skulk_start.PERMISSION),
                 **self.openface.read(),
                 "openface_swarm": self._enabled("openface-swarm.json"),
                 "library": library,
@@ -1848,7 +1854,33 @@ class LocalOwner:
                 return {
                     "runtimes": cast(JsonValue, detect_local_runtimes()),
                     "skulk": self._skulk.status(),
+                    "startup": {
+                        "available": skulk_start.desktop() is not None,
+                        "allowed": self._enabled(skulk_start.PERMISSION),
+                    },
                 }
+        if action == "skulk-permission":
+            if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                atomic_bytes(self._root, skulk_start.PERMISSION, identity_json(body))
+                return {"enabled": body["enabled"]}
+        if action == "skulk-start":
+            identifier = body.get("copy_id")
+            if set(body) != {"copy_id", "manifest_id"} or not isinstance(
+                identifier, str
+            ):
+                raise PreservationError("invalid_control")
+            with self._backup_call():
+                with self._lock:
+                    if self._copy(identifier).manifest_id != body["manifest_id"]:
+                        raise PreservationError("invalid_control")
+
+                def allowed() -> bool:
+                    return not self._closing and self._enabled(skulk_start.PERMISSION)
+
+                return {"state": skulk_start.start(allowed)}
         if action == "skulk":
             with self._backup_call():
                 return self._skulk.control(body, self._skulk_selection)
@@ -4303,6 +4335,7 @@ class LocalOwner:
                 raise PreservationError("invalid_control")
             if not self.pirate_face_enabled():
                 raise PreservationError("pirate_face_search_not_enabled")
+            require_search_terms(query)
             self._open_check()
             return {
                 "source": "pirateface",
@@ -4571,6 +4604,7 @@ class LocalOwner:
                 raise PreservationError("invalid_control")
             if not self.hub_search_enabled():
                 raise PreservationError("hub_search_not_enabled")
+            require_search_terms(query)
             self._open_check()
             return {
                 "source": "huggingface",

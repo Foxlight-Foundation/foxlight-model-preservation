@@ -23,14 +23,14 @@ function SelectedModel({variants}:{variants:CatalogListing[]}) {
 }
 
 /** Group only matching descriptions; every file variant keeps its exact review. */
-export function CatalogModels({models,catalog,busy,onReview,explainError}:{catalog?:string|null;models:CatalogListing[];busy:boolean;onReview:(model:CatalogListing)=>void;explainError:(code:string)=>string}) {
+export function CatalogModels({embedded=false,models,catalog,busy,onReview,explainError}:{embedded?:boolean;catalog?:string|null;models:CatalogListing[];busy:boolean;onReview:(model:CatalogListing)=>void;explainError:(code:string)=>string}) {
   const library=useFindLibrary();
   const saved=(model:CatalogListing)=>catalog?library.cards.get(JSON.stringify([catalog,model.card_id])):undefined;
   const [chosen,setChosen]=useState<string|null>(null);
   const groups=new Map<string,CatalogListing[]>();
   for(const model of models){const common={...model.details,format:null,quantization:null};const key=JSON.stringify([model.name,model.publisher,model.workloads,common]);const existing=groups.get(key);if(existing)existing.push(model);else groups.set(key,[model]);}
   const selected=chosen!==null&&groups.has(chosen)?chosen:[...groups.keys()][0];
-  return <div className="sk-results"><div className="sk-cards">{[...groups].map(([key,variants])=>{
+  const cards=<div className="sk-cards">{[...groups].map(([key,variants])=>{
     const first=variants[0],multiple=variants.length>1;
     const matches=variants.flatMap(model=>saved(model)??[]);
     const exact=matches.length===1?matches[0]:undefined;
@@ -46,13 +46,14 @@ export function CatalogModels({models,catalog,busy,onReview,explainError}:{catal
         <Details summary="Verification details"><p>This listing was authenticated against Foxlight’s saved catalog. That checks where the card came from; it does not rate model quality or prove it will run on your device.</p><Mono value={model.card_id} label="card identity"/><p>Keep this fingerprint when you need to compare the exact card with a trusted source. The complete download is reviewed separately.</p></Details>
       </section>;})}</div>;
     const isSelected=key===selected;
-    return <article key={key} className="sk-card sk-result" data-selected={isSelected?'true':undefined} onFocusCapture={()=>setChosen(key)} onPointerDown={()=>setChosen(key)}>
+    return <article key={key} className="sk-card sk-result" data-selected={!embedded&&isSelected?'true':undefined} onFocusCapture={()=>setChosen(key)} onPointerDown={()=>setChosen(key)}>
       <div className="sk-job-head"><Monogram text={initials(first.name)}/><div className="sk-model-title"><h2>{first.name}</h2><p className="sk-meta">{first.publisher&&<>{first.publisher} · </>}<span className="sk-signed">signed listing</span></p><LibraryNote repository={first.details?.repository} selected={matches.length>0} mixed={multiple}/></div>{sizes.length>0&&<span className="sk-size">{multiple?`from ${bytes(Math.min(...sizes))}`:bytes(sizes[0])}</span>}</div>
       <ModelInformation details={{...first.details,format:null,quantization:null}} tasks={first.workloads}/>
       {multiple&&<p className="sk-hint">{variants.length} file versions on this page{sizes.length?` · listed downloads from ${bytes(Math.min(...sizes))}`:''}. Choose one supported by the app you plan to use. <Help label="About model versions">These are separate file variants of the same model description, not extra models you need to download together. Precision and file format can affect size and compatibility. Sovereign does not recommend a variant or run it on your device.</Help></p>}
-      {multiple&&exact&&<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open(exact)}>Open in Library</button></div>}
-      {multiple?<Details summary="Versions and files">{choices}</Details>:choices}
-      {!multiple&&exact&&<Details summary="Versions and files"><OtherVersions repository={first.details?.repository}/></Details>}
+      {!embedded&&multiple&&exact&&<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open(exact)}>Open in Library</button></div>}
+      {multiple&&!embedded?<Details summary="Versions and files">{choices}</Details>:choices}
+      {!embedded&&!multiple&&exact&&<Details summary="Versions and files"><OtherVersions repository={first.details?.repository}/></Details>}
     </article>;
-  })}</div>{selected!==undefined&&<SelectedModel key={selected} variants={groups.get(selected)!}/>}</div>;
+  })}</div>;
+  return embedded?cards:<div className="sk-results">{cards}{selected!==undefined&&<SelectedModel key={selected} variants={groups.get(selected)!}/>}</div>;
 }
