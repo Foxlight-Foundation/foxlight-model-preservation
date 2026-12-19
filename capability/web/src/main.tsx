@@ -1,3 +1,4 @@
+import {Details} from './ui';
 import {ModelInformation} from './model-info';
 import {SovereignBrand} from './brand';
 import { StrictMode, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -135,8 +136,12 @@ function CoreApp() {
     </div></header>
     <main id="library-main" className="sk-main" inert={Boolean(sheet)}>
       <PageBanner/>
+      {page?.sovereign_find==='sovereign.find.v1'&&(area==='find'||area==='library'||area==='activity')&&
+        <Sovereign managed={{area,navigate}}/>}
       {!page ? <div className="sk-loading" aria-busy={!(error||loadError)}><SovereignBrand theme={theme} symbol/><p>{(error||loadError)?'Library unavailable.':'Opening your Library…'}</p></div>
-      : area==='find' ? <Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/>
+      : area==='find' ? page.sovereign_find==='sovereign.find.v1'
+        ? <Details summary="Sources you follow"><Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/></Details>
+        : <Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/>
       : area==='library' ? <><div inert={retainedOverlay}>{guided?<Guided theme={theme} busy={busy} onDevice={()=>void setup()} onFolder={()=>navigate('storage')} onFind={()=>navigate('find')}/>:<LibraryArea page={page} location={location} online={online} busy={busy} available={available} onStorage={()=>navigate('storage')} onPlan={(kind,selection)=>void plan(kind,selection)} onPublish={openPublish}/>}</div><RetainedLibrary blocked={Boolean(sheet)} onOverlayChange={setRetainedOverlay} onSharing={()=>navigate('sharing')}/></>
       : area==='storage' ? <Storage locations={page.locations} defaultId={defaultId} busy={busy} onDevice={()=>void setup()} onChange={refresh}/>
       : area==='activity' ? <ActivityArea page={page} busy={busy} available={available} onCancel={job=>void cancel(job)} onCheck={job=>void plan('check',job)} onReclaim={job=>void reclaim(job)} onRetry={job=>void retry(job)} onReceive={openReceive} onSharing={()=>navigate('sharing')} onInspect={job=>void inspectWork(job)}/>

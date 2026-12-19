@@ -7,7 +7,7 @@ import {LibraryLocation,type LibraryState} from './library-location';
 import {Callout,Icon,Mono,Pill,Row} from './ui';
 
 export interface SoftwareInfo {channel:string;label:string;tag?:string|null;core_version?:string;library_version?:string|null;update_command?:string|null}
-export interface SettingsPage {skulk_start?:boolean;openface_swarm?:boolean;openface_discovery?:boolean;openface_search?:boolean;openface_source?:string;openface_source_error?:boolean;library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean;sovereign_swarm?:boolean}
+export interface SettingsPage {skulk_access?:boolean;skulk_start?:boolean;openface_swarm?:boolean;openface_discovery?:boolean;openface_search?:boolean;openface_source?:string;openface_source_error?:boolean;library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean;sovereign_swarm?:boolean}
 
 interface UpdateCheckResult {
   installed:SoftwareInfo;
@@ -103,10 +103,8 @@ function UpdatesSetting({software,busy,explainError}:{software?:SoftwareInfo;bus
 
 /** Every setting in one place: storage, search sources and privacy, sharing and appearance. */
 export function SovereignSettings({page,busy,theme,registryFingerprint,backups,explainError,onToggleTheme,onSharing,onChange}:{page:SettingsPage|undefined;busy:boolean;theme:string;registryFingerprint?:string|null;backups:ReactNode;explainError:(code:string)=>string;onToggleTheme:()=>void;onSharing:()=>void;onChange:()=>Promise<void>}) {
-  const separatePeers=typeof page?.sovereign_swarm==='boolean';
   async function set(action:string,enabled:boolean){
     await api(action,{enabled});
-    if(enabled&&action===(separatePeers?'desktop-sovereign-swarm':'desktop-pirate-face-swarm'))rediscoverHeld();
     await onChange();
   }
   return <section aria-label="Settings">
@@ -127,15 +125,7 @@ export function SovereignSettings({page,busy,theme,registryFingerprint,backups,e
         <p>Find community torrents of Hugging Face models, including models Hugging Face has removed. Your search words go to pirateface.co.</p>
       </Choice>
       {page?.openface_discovery===true&&<OpenFaceSourceSetting source={page.openface_source??'https://openface.co'} enabled={Boolean(page.openface_search)} invalid={Boolean(page.openface_source_error)} busy={busy} onChange={onChange} explainError={explainError}/>}
-      {typeof page?.openface_swarm==='boolean'&&<Choice title="OpenFace peer downloads" on={page.openface_swarm} busy={busy} explainError={explainError} onChange={next=>set('desktop-openface-swarm',next)}>
-        <p>Let Sovereign download matching files from OpenFace peers. Public peers can see this computer’s address. This doesn’t turn on sharing.</p>
-      </Choice>}
-      {separatePeers&&<Choice title="Sovereign peer downloads" on={Boolean(page?.sovereign_swarm)} busy={busy} explainError={explainError} onChange={next=>set('desktop-sovereign-swarm',next)}>
-        <p>Find copies listed by computers on Sovereign and download matching files from them. Looking for listings and downloading files both show this computer’s address to public BitTorrent peers. This never turns on sharing.</p>
-      </Choice>}
-      <Choice title={separatePeers?'Pirate Face downloads':'Swarm downloads'} on={Boolean(page?.pirate_face_swarm)} busy={busy} explainError={explainError} onChange={next=>set('desktop-pirate-face-swarm',next)}>
-        <p>Keep models from the Pirate Face swarm. Peers in a public swarm can see this computer’s address. Sovereign only downloads from them. Nothing keeps running after a save.</p>
-      </Choice>
+      <PeerChoices page={page} busy={busy} explainError={explainError} onChange={onChange}/>
     </div>
     <p className="sk-hint sk-pad">Saving or restoring a model never runs it or grants permission to execute repository code, and receiving never starts sharing.</p>
     {registryFingerprint&&<Row k="Foxlight registry root fingerprint"><Mono value={registryFingerprint} label="registry root fingerprint"/></Row>}
@@ -150,6 +140,9 @@ export function SovereignSettings({page,busy,theme,registryFingerprint,backups,e
     <h2 className="sk-section-title" id="settings-sharing">Sharing</h2>
     <div className="sk-cards">
       <article className="sk-card"><p><strong>Help keep models available</strong>, its licences, upload limits, public address and cloud storage live together under Sharing.</p><div className="sk-actions"><button className="sk-btn sk-outline" onClick={onSharing}><Icon name="share"/>Open sharing settings</button></div></article>
+      {page?.skulk_access&&<article className="sk-card sk-setting"><h3>Skulk Library access</h3>
+        <p>Disconnect to stop Skulk reading your Library. Models already running will keep running.</p>
+        <DisconnectLibrary onChange={onChange} busy={busy}/></article>}
       <StartAtSignInSetting busy={busy} explainError={explainError}/>
     </div>
 
@@ -159,4 +152,37 @@ export function SovereignSettings({page,busy,theme,registryFingerprint,backups,e
     <h2 className="sk-section-title" id="settings-appearance">Appearance</h2>
     <article className="sk-card sk-setting" aria-label="Theme"><div className="sk-model-head"><div className="sk-model-title"><h3>Theme</h3></div><Pill tone="muted">{theme==='night'?'Dark':'Light'}</Pill></div><div className="sk-actions"><button className="sk-btn sk-outline" onClick={onToggleTheme}><Icon name={theme==='night'?'sun':'moon'}/>{theme==='night'?'Use the light theme':'Use the dark theme'}</button></div></article>
   </section>;
+}
+
+
+/** A peer permission can always be withdrawn on the surface that requested it. */
+export function PeerChoices({page,busy,explainError,onChange}:{page:SettingsPage|undefined;busy:boolean;explainError:(code:string)=>string;onChange:()=>Promise<void>}){
+  const separatePeers=typeof page?.sovereign_swarm==='boolean';
+  async function set(action:string,enabled:boolean){
+    await api(action,{enabled});
+    if(enabled&&action===(separatePeers?'desktop-sovereign-swarm':'desktop-pirate-face-swarm'))rediscoverHeld();
+    await onChange();
+  }
+  return <>
+      {typeof page?.openface_swarm==='boolean'&&<Choice title="OpenFace peer downloads" on={page.openface_swarm} busy={busy} explainError={explainError} onChange={next=>set('desktop-openface-swarm',next)}>
+        <p>Let Sovereign download matching files from OpenFace peers. Public peers can see this computer’s address. This doesn’t turn on sharing.</p>
+      </Choice>}
+      {separatePeers&&<Choice title="Sovereign peer downloads" on={Boolean(page?.sovereign_swarm)} busy={busy} explainError={explainError} onChange={next=>set('desktop-sovereign-swarm',next)}>
+        <p>Find copies listed by computers on Sovereign and download matching files from them. Looking for listings and downloading files both show this computer’s address to public BitTorrent peers. This never turns on sharing.</p>
+      </Choice>}
+      <Choice title={separatePeers?'Pirate Face downloads':'Swarm downloads'} on={Boolean(page?.pirate_face_swarm)} busy={busy} explainError={explainError} onChange={next=>set('desktop-pirate-face-swarm',next)}>
+        <p>Keep models from the Pirate Face swarm. Peers in a public swarm can see this computer’s address. Sovereign only downloads from them. Nothing keeps running after a save.</p>
+      </Choice>
+  </>;
+}
+
+function DisconnectLibrary({onChange,busy}:{onChange:()=>Promise<void>;busy:boolean}){
+  const [failed,setFailed]=useState(false),[saving,setSaving]=useState(false);
+  async function disconnect(){
+    setSaving(true);setFailed(false);
+    try{await api('desktop-skulk-access',{enabled:false});await onChange();}
+    catch{setFailed(true);}finally{setSaving(false);}
+  }
+  return <>{failed&&<Callout tone="bad" role="alert">Couldn’t confirm the change. Try again.</Callout>}
+    <button className="sk-btn sk-outline" disabled={busy||saving} onClick={()=>void disconnect()}>Disconnect Skulk</button></>;
 }

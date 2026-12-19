@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 import time
-from typing import TYPE_CHECKING, BinaryIO, cast
+from typing import TYPE_CHECKING, BinaryIO, Final, cast
 
 import httpx
 from pydantic import JsonValue
@@ -17,6 +17,14 @@ if TYPE_CHECKING:
     from skulk_capability_sdk.operations import OperationCall, OperationStatus
 
 from .contracts import CopyInput, HostReport, LibraryCall, Settings
+
+# Both the UI and the managed host request must allow time for mirror
+# discovery, torrent metadata and hashing small files during plan review.
+FIND_TIMEOUTS: Final[dict[str, float]] = {
+    "held-refresh": 90,
+    "pirate-face-review": 60,
+    "plan": 120,
+}
 
 # A Skulk node name and a reachable store address, as shown to the operator.
 _NODE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
@@ -71,12 +79,15 @@ class CoreClient:
     ) -> dict[str, JsonValue]:
         """Read a bounded safe control response; never transfer artifact bytes."""
         # A complete offer list or a page of file paths can exceed 64 KiB.
-        openface = path == "mirror/openface"
+        extended = path in {"mirror/openface", "find"}
+        timeout = 45.0 if extended else self.http.timeout
+        if path == "find" and body and isinstance(action := body.get("action"), str):
+            timeout = FIND_TIMEOUTS.get(action, 45.0)
         try:
             async with self.http.stream(
                 method,
                 "/preservation/" + path,
-                timeout=45 if openface else self.http.timeout,
+                timeout=timeout,
                 json=body,
                 content=content,
                 headers={"Content-Type": "application/octet-stream"}
@@ -86,7 +97,7 @@ class CoreClient:
                 data = bytearray()
                 async for chunk in response.aiter_bytes():
                     data.extend(chunk)
-                    if len(data) > (512 * 1024 if openface else 65536):
+                    if len(data) > (512 * 1024 if extended else 65536):
                         raise CoreRefused("host_response_too_large")
                 if response.status_code == 404 and (
                     path in {"mirror", "mirror/jobs"}

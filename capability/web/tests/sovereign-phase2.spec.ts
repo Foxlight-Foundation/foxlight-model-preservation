@@ -300,3 +300,39 @@ test('a timeout needs a deliberate retry and a newly connected Skulk only inspec
   await expect(dialog.getByRole('button',{name:'Use in Skulk',exact:true})).toBeEnabled();
   expect(calls).toEqual(['start','start','inspect']);
 });
+
+test('a running installation needs its own Library approval and Settings can revoke it',async({page})=>{
+  await mountLibrary(page);
+  const offer={installation:'a'.repeat(64),cluster_id:'b'.repeat(64),label:'Home studio'};
+  let access=false;
+  const actions:string[]=[];
+  await page.route('**/api/library*',r=>r.fulfill({json:{...baseLibrary,skulk_access:access,skulk_start:true}}));
+  await page.route('**/api/desktop-runtimes-detect',r=>r.fulfill({json:{
+    skulk:access?{state:'connected',label:offer.label,cluster_id:offer.cluster_id}:{state:'running'},
+    connection_offer:offer,startup:{allowed:true,available:true},runtimes:[],
+  }}));
+  await page.route('**/api/desktop-skulk-access',r=>{
+    const body=r.request().postDataJSON();
+    expect(body).toEqual(body.enabled?{enabled:true,connection:offer}:{enabled:false});
+    access=body.enabled;
+    return r.fulfill({json:{enabled:access}});
+  });
+  await page.route('**/api/desktop-skulk',r=>{
+    actions.push(r.request().postDataJSON().action);
+    return r.fulfill({json:{state:'available',operation_id:'c'.repeat(64)}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'Use this model'}).click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('Home studio');
+  expect(actions).toEqual([]);
+  await dialog.getByRole('button',{name:'Connect to Skulk'}).click();
+  await expect(dialog.getByRole('button',{name:'Use in Skulk',exact:true})).toBeEnabled();
+  expect(actions).toEqual(['inspect']);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:'Disconnect Skulk'}).click();
+  await expect(page.getByRole('button',{name:'Disconnect Skulk'})).toHaveCount(0);
+  expect(access).toBe(false);
+  expect(actions).toEqual(['inspect']);
+});
