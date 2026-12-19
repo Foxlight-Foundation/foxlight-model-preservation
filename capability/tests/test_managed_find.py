@@ -90,3 +90,35 @@ def test_connect_needs_live_offer_and_revokes_per_library(tmp_path, monkeypatch)
     assert link.connected()
     link.permission({"enabled": False})
     assert not link.connected()
+
+
+async def test_find_host_waits_for_each_long_running_control():
+    from foxlight_preservation_library.server import CONTROL_TIMEOUTS
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(
+                200, json={"jobs": [], "sovereign_find": "sovereign.find.v1"}
+            )
+        assert request.url.path == "/preservation/find"
+        action = json.loads(request.content)["action"]
+        expected = {
+            "held-refresh": 90,
+            "pirate-face-review": 60,
+            "plan": 120,
+            "search": 45,
+        }[action]
+        assert request.extensions["timeout"]["read"] == expected
+        assert expected >= CONTROL_TIMEOUTS.get("desktop-" + action, 12)
+        return httpx.Response(200, json={})
+
+    client = CoreClient(
+        Settings(), "test-owner", transport=httpx.MockTransport(respond)
+    )
+    server = LibraryServer(object(), client, asyncio.get_running_loop())
+    try:
+        await server.dispatch("library?offset=0", {})
+        for action in ("held-refresh", "pirate-face-review", "plan", "search"):
+            await server.dispatch("desktop-" + action, {})
+    finally:
+        await client.close()

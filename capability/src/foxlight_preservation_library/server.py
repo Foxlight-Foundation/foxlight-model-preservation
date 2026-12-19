@@ -23,7 +23,7 @@ from pydantic import JsonValue
 if TYPE_CHECKING:
     from skulk_capability_sdk.contracts import Startup
 
-from .client import CoreClient, CoreRefused
+from .client import FIND_TIMEOUTS, CoreClient, CoreRefused
 from .compatibility import check_core
 from .contracts import (
     DefaultStorageInput,
@@ -123,8 +123,7 @@ CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     # Hugging Face search and review make bounded Hub requests; a Hub save plan
     # also fetches the commit's small files to hash them before any download.
     "desktop-hub-search": 30,
-    # Discovering community mirrors reads bounded documents (about 60 s).
-    "desktop-held-refresh": 90,
+    **{"desktop-" + name: seconds for name, seconds in FIND_TIMEOUTS.items()},
     "desktop-held-search": 30,
     "desktop-hub-review": 30,
     # Pirate Face search and review make bounded requests to pirateface.co;
@@ -136,12 +135,10 @@ CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     "desktop-community-openface-files": 35,
     "desktop-community-openface-review": 35,
     "desktop-pirate-face-search": 30,
-    "desktop-pirate-face-review": 60,
     "desktop-pirate-face-rescue": 30,
     # Checking a token with Hugging Face, then keychain writes (30 s each).
     "desktop-hub-token-set": 120,
     "desktop-hub-token-remove": 60,
-    "desktop-plan": 120,
     # Reviewing every public copy's signed terms can take several Core reads.
     "mirror-openface": 60,
     "mirror-share-review": 60,
