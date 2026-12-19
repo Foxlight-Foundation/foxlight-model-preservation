@@ -27,11 +27,21 @@ class DesktopClient(CoreClient):
     """Adapt local public-core ownership to the same ticket-scoped view server."""
 
     def __init__(
-        self, home: Path, *, skulk_transport: Callable[[bytes], bytes] | None = None
+        self,
+        home: Path,
+        *,
+        skulk_transport: Callable[[bytes], bytes] | None = None,
+        link_root: Path | None = None,
     ) -> None:
         # Optional import: managed Library remains usable with Core alone.
         from foxlight_model_preservation.local_host.owner import LocalOwner
 
+        self._connection = None
+        if link_root is not None:
+            from .skulk_connection import SkulkConnection
+
+            self._connection = SkulkConnection(home, link_root)
+            skulk_transport = self._connection.exchange
         self.owner = (
             LocalOwner(home)
             if skulk_transport is None
@@ -55,9 +65,12 @@ class DesktopClient(CoreClient):
         from foxlight_model_preservation.models import PreservationError
 
         try:
-            return HostReport(
-                report=await asyncio.to_thread(self.owner.read, call.offset)
-            )
+            page = await asyncio.to_thread(self.owner.read, call.offset)
+            if self._connection:
+                page["skulk_access"] = await asyncio.to_thread(
+                    self._connection.connected
+                )
+            return HostReport(report=page)
         except PreservationError as error:
             self._refuse(error)
 
@@ -103,6 +116,17 @@ class DesktopClient(CoreClient):
                 except (OSError, subprocess.SubprocessError) as error:
                     raise CoreRefused("reveal_unavailable") from error
                 return {"opened": True}
+            if method == "POST" and self._connection is not None:
+                if path == "desktop-skulk-access":
+                    return await asyncio.to_thread(
+                        self._connection.permission, body or {}
+                    )
+                if path == "desktop-runtimes-detect" and not body:
+                    result = await asyncio.to_thread(
+                        self.owner.control, "runtimes-detect", {}
+                    )
+                    result["connection_offer"] = self._connection.offer()
+                    return result
             if method == "POST" and path.startswith("desktop-"):
                 return await asyncio.to_thread(self.owner.control, path[8:], body or {})
             upload = re.fullmatch(
@@ -487,7 +511,7 @@ async def run(
     home: Path, *, open_browser: bool, stop_on_input_close: bool = False
 ) -> None:
     """Run the independent owner and its local screen until the app is closed."""
-    client = DesktopClient(home)
+    client = DesktopClient(home, link_root=Path.home() / ".sovereign-skulk-library-v1")
     server = LibraryServer(None, client, asyncio.get_running_loop())
     stopped = asyncio.Event()
     loop = asyncio.get_running_loop()

@@ -64,6 +64,7 @@ STATIC_ASSETS: Final[dict[str, str | None]] = {
 LARGE_CONTROL_ACTIONS: Final[frozenset[str]] = frozenset(
     {
         "mirror-openface",
+        "desktop-find-page",
         "desktop-plan",
         "desktop-adopt-discover",
         "desktop-adopt-review",
@@ -217,6 +218,7 @@ class LibraryServer:
         self.static = files("foxlight_preservation_library").joinpath("static")
         self.sharing = ShareSwitch(client)
         self._openface_available = False
+        self._find_available = False
 
     def _bind_hosts(self) -> tuple[str, ...]:
         if self.startup is None:
@@ -276,6 +278,47 @@ class LibraryServer:
     ) -> dict[str, JsonValue]:
         """Allow exact UI controls; only explicit folder review accepts a host path."""
         if action.startswith("desktop-"):
+            if self._find_available:
+                control = action.removeprefix("desktop-")
+                if control not in {
+                    "find-page",
+                    "search",
+                    "refresh",
+                    "copy-search",
+                    "resolve-input",
+                    "hub-consent",
+                    "hub-search",
+                    "hub-review",
+                    "pirate-face-consent",
+                    "pirate-face-search",
+                    "pirate-face-review",
+                    "pirate-face-swarm",
+                    "pirate-face-rescue",
+                    "sovereign-swarm",
+                    "held-search",
+                    "held-refresh",
+                    "openface-search",
+                    "openface-review",
+                    "openface-link",
+                    "openface-source",
+                    "openface-swarm",
+                    "openface-cancel",
+                    "plan",
+                    "start",
+                    "cancel",
+                    "job-read",
+                }:
+                    raise CoreRefused("operator_screen_required")
+                return await self.client.request(
+                    "POST",
+                    "find",
+                    {
+                        "schema_version": "sovereign.find.v1",
+                        "owner_id": self.client.discovery_owner_id,
+                        "action": control,
+                        "input": body,
+                    },
+                )
             if self.startup is not None:
                 raise CoreRefused("operator_screen_required")
             return await self.client.request("POST", action, body)
@@ -600,7 +643,9 @@ class LibraryServer:
             ):
                 raise CoreRefused("invalid_page")
             offset = int(parsed.query.removeprefix("offset=") or "0")
-            return (await self.client.library(LibraryCall(offset=offset))).report
+            report = (await self.client.library(LibraryCall(offset=offset))).report
+            self._find_available = report.get("sovereign_find") == "sovereign.find.v1"
+            return report
         raise CoreRefused("unknown_control")
 
 
@@ -820,6 +865,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     not in {
                         "api/peer-read",
                         "api/core-features",
+                        "api/desktop-find-page",
                         "api/desktop-search",
                         "api/desktop-hub-consent",
                         "api/desktop-hub-search",
@@ -861,6 +907,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-impact-read",
                         "api/desktop-runtimes-detect",
                         "api/desktop-runtime-handoff",
+                        "api/desktop-skulk-access",
                         "api/desktop-skulk",
                         "api/desktop-skulk-permission",
                         "api/desktop-skulk-start",
