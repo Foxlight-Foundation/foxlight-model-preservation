@@ -38,7 +38,9 @@ install, find, preserve, send a kit and recover on another computer.
   Ubuntu 24.04 is the tested baseline. Check the [desktop requirements](docs/linux-distribution.md#requirements-and-tested-systems), including AppArmor 4 and WebKitGTK 4.1, on other APT systems.
   Then open **Sovereign** from your applications menu.
 
-Choose **Browse public models** to find something useful, or **Open a recovery kit**
+In a new Library, choose **Use all sources** for broad discovery or
+**Choose sources** to pick them individually. Earlier versions show
+**Browse public models**. Use **Open a recovery kit**
 to recover a copy you already have. **Library** keeps your saved copies searchable.
 **Settings → Storage → Backup folders** remembers backup drives; **Sharing**
 offers a one-hour public copy with a one-file recipient handoff, and the standing

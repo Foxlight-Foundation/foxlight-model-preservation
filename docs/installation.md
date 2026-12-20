@@ -151,7 +151,8 @@ an Intel Mac. The signed Mac app is also Apple silicon only. The signed
 [Windows app](windows-distribution.md) needs 64-bit Windows 11 on x64.
 
 This opens the independent Library without installing Skulk or the managed SDK.
-First launch offers **Browse public models**, **Open a recovery kit** and
+New Libraries offer **Use all sources** or **Choose sources**. Earlier versions
+use **Browse public models**. All versions offer **Open a recovery kit** and
 **Open a sharing file**, with reusable **Getting started** help. Each
 model transfer or capture-key acceptance still requires its own review. See
 [everyday use and privacy](sovereign-desktop.md). Closing the browser leaves the
