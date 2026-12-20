@@ -322,11 +322,11 @@ jobs:
           }
           (work / "pyrightconfig.json").write_text(json.dumps(config))
           PYTHON
-          "$core_py" -I - "managed/skulk-$HOST_PROFILE.json" <<'PYTHON'
-          import json, os, sys, tomllib
+          "$core_py" -I - "managed/skulk-$HOST_PROFILE.json" "$work/core/pyproject.toml" <<'PYTHON'
+          import json, sys, tomllib
           from pathlib import Path
           target = json.loads(Path(sys.argv[1]).read_text())
-          metadata = tomllib.loads((Path(os.environ["WORK"]) / "core/pyproject.toml").read_text())
+          metadata = tomllib.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
           assert metadata["project"]["version"] == target["version"]
           PYTHON
           "$core_pyright" --project "$work/pyrightconfig.json" --pythonpath "$core_py"
@@ -355,7 +355,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sovereign-managed-installed-${{ matrix.platform }}
+          name: sovereign-managed-installed-${{ matrix.platform }}-${{ matrix.host }}
           path: ${{ runner.temp }}/sovereign-installed/journey/qualification.json
           if-no-files-found: error
           retention-days: 7
