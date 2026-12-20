@@ -142,6 +142,45 @@ def _plan(owner, repo):
     )
 
 
+def test_completed_copy_stays_active_until_activity_can_be_removed(
+    tmp_path, monkeypatch
+):
+    catalog, repo, data = accepted_catalog(tmp_path, companion=False)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def download(repo, rev, file, target, worker, **kwargs):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+    monkeypatch.setattr(host, "download_file", download)
+    with closing(host.LocalOwner(tmp_path / "home", catalog=catalog)) as owner:
+        discard = owner._discard_work
+
+        def pause(job_ids):
+            entered.set()
+            assert release.wait(10)
+            discard(job_ids)
+
+        monkeypatch.setattr(owner, "_discard_work", pause)
+        plan = _plan(owner, repo)
+        receipt = submit(owner, plan)
+        job_id = receipt["job_id"]
+        try:
+            assert entered.wait(10)
+            assert owner.read()["jobs"][0]["state"] == "running"
+            assert owner.control("job-read", {"job_id": job_id})["state"] == "running"
+            assert submit(owner, plan, receipt["operation_id"])["state"] == "running"
+            owner.control("activity-remove", {"job_ids": [job_id]})
+            assert owner.read()["jobs"]
+        finally:
+            release.set()
+        assert finish(owner, receipt)["state"] == "succeeded"
+        owner.control("activity-remove", {"job_ids": [job_id]})
+        assert not owner.read()["jobs"]
+        assert len(owner.read()["copies"]) == 1
+
+
 @pytest.mark.parametrize("corrupt", [False, True])
 def test_restart_checks_and_reclaims_completed_files_only_on_new_review(
     tmp_path, monkeypatch, corrupt

@@ -114,13 +114,17 @@ function CoreApp() {
   const navigation = useRef(0);
   const refresh = useCallback(async () => {
     const sequence = ++lastRead.current;
-    try {const result = await api<Page>(`library?offset=${offset}`); if(sequence === lastRead.current) {setPage(result);setLoadError('');}}
+    try {const result = await api<Page>(`library?offset=${offset}`); if(sequence === lastRead.current) {
+      // A managed request can be forwarded to a different computer.
+      const locations=result.locations.map(item=>item.location_id==='device'&&item.label==='This device'
+        ? {...item,label:'Model Store host'} : item);
+      setPage({...result,locations});setLoadError('');}}
     catch(err) {if(sequence === lastRead.current) setLoadError(err instanceof Error ? err.message : 'host_unavailable');}
   },[offset]);
   useEffect(() => {void refresh(); const timer=setInterval(() => void refresh(),2000); return () => {clearInterval(timer); lastRead.current++;};},[refresh]);
   function navigate(next:Area) {navigation.current++;setCleanup(null);setRestoreOpen(false);setPublicImport(false);setPublishCopy(null);setReceiveOpen(false);setResumeJob(undefined);setReview(null);setArea(next);sessionStorage.removeItem('preservation-review-v1');}
   async function effect(action:()=>Promise<void>,isCurrent:()=>boolean=()=>true) {setBusy(true);setError('');try {await action();}catch(err){if(isCurrent())setError(err instanceof Error ? err.message : 'host_unavailable');}finally{setBusy(false);}}
-  async function setup() {await effect(async()=>{await api('setup',{});await refresh();setNotice('This device is ready. Choose a model to preserve.');});}
+  async function setup() {await effect(async()=>{await api('setup',{});await refresh();setNotice('Your model store is ready. Choose a model to preserve.');});}
   async function plan(kind:'preserve'|'check'|'kit_export'|'recover', selection:Model|Copy|Job) {
     const selected=navigation.current;
     await effect(async()=> {
@@ -194,7 +198,7 @@ function Guided({theme,busy,onDevice,onFolder,onFind}:{theme:'night'|'noon';busy
   return <section className="sk-guided" aria-labelledby="guided-title">
     <div className="sk-guided-hero"><span className="sk-guided-mark"><SovereignBrand theme={theme} symbol/></span><p className="sk-label">Get started · step 1 of 2</p><h1 id="guided-title">Keep your models within reach.</h1><p className="sk-lede">Preserve a verified copy of any installed model, together with the files it needs to work. First, choose where copies live.</p></div>
     <div className="sk-choices">
-      <button className="sk-choice" disabled={busy} aria-labelledby="choice-device" aria-describedby="choice-device-note" onClick={onDevice}><span className="sk-choice-icon"><Icon name="device" size={22}/></span><span className="sk-choice-title" id="choice-device">Use this device</span><span className="sk-choice-note" id="choice-device-note">Skulk creates private storage and a protected signing key on this model-store host.</span><span className="sk-choice-go">{busy?'Preparing…':'Set up in one step'}<Icon name="arrow" size={14}/></span></button>
+      <button className="sk-choice" disabled={busy} aria-labelledby="choice-device" aria-describedby="choice-device-note" onClick={onDevice}><span className="sk-choice-icon"><Icon name="device" size={22}/></span><span className="sk-choice-title" id="choice-device">Use the model store host</span><span className="sk-choice-note" id="choice-device-note">Skulk creates private storage and a protected signing key on the computer that hosts your model store.</span><span className="sk-choice-go">{busy?'Preparing…':'Set up in one step'}<Icon name="arrow" size={14}/></span></button>
       <button className="sk-choice" aria-labelledby="choice-folder" aria-describedby="choice-folder-note" onClick={onFolder}><span className="sk-choice-icon"><Icon name="folder" size={22}/></span><span className="sk-choice-title" id="choice-folder">Use a folder or NAS</span><span className="sk-choice-note" id="choice-folder-note">Pick a dedicated folder on a connected drive. You review it before anything is created.</span><span className="sk-choice-go">Choose a folder<Icon name="storage" size={14}/></span></button>
     </div>
     <p className="sk-guided-note"><Icon name="lock" size={14}/>Setup never hosts or shares anything.</p>

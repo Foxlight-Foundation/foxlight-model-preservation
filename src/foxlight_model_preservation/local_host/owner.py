@@ -876,7 +876,7 @@ class LocalOwner:
             jobs = metadata_page(
                 [
                     {
-                        **item.model_dump(mode="json"),
+                        **self._visible_job(item).model_dump(mode="json"),
                         "can_resume": self._can_resume(item),
                         "stage": self._progress[item.job_id].stage
                         if item.job_id in self._progress
@@ -1267,6 +1267,14 @@ class LocalOwner:
             size = plan.get("size_bytes") if isinstance(plan, dict) else None
             self._totals[job.job_id] = size if type(size) is int and size > 0 else None
         return self._totals[job.job_id]
+
+    def _visible_job(self, job: Job) -> Job:
+        """Report success only once the caller can clear the Activity entry."""
+        # _record_copy commits the copy and its success receipt together for
+        # crash recovery. The worker still owns its files until _finish.
+        if job.state == "succeeded" and job.job_id in self._controls:
+            return job.model_copy(update={"state": "running"})
+        return job
 
     def _remove_activity(self, body: dict[str, JsonValue]) -> dict[str, JsonValue]:
         """Remove finished entries from Activity, with what only they use.
@@ -2342,7 +2350,7 @@ class LocalOwner:
             if action == "job-read" and set(body) == {"job_id"}:
                 job = self._job(str(body["job_id"]))
                 return {
-                    **job.model_dump(mode="json"),
+                    **self._visible_job(job).model_dump(mode="json"),
                     "stage": self._progress[job.job_id].stage
                     if job.job_id in self._progress
                     else job.state,
@@ -2895,7 +2903,7 @@ class LocalOwner:
         if existing.kind != kind or existing.request_sha256 != request_sha256:
             raise PreservationError("request_changed")
         return {
-            **existing.model_dump(mode="json"),
+            **self._visible_job(existing).model_dump(mode="json"),
             "stage": self._progress[existing.job_id].stage
             if existing.job_id in self._progress
             else existing.state,
@@ -2966,7 +2974,7 @@ class LocalOwner:
         if previous:
             if previous.operation_id != operation_id or previous.plan_id != plan_id:
                 raise PreservationError("request_changed")
-            return previous.model_dump(mode="json")
+            return self._visible_job(previous).model_dump(mode="json")
         if cast(int, plan["expires_at"]) <= time.time():
             raise PreservationError("plan_missing_or_expired")
         if len(self._controls) >= 4:

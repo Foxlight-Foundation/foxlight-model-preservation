@@ -5,6 +5,7 @@ import io
 import os
 import stat
 import subprocess
+import sys
 import tarfile
 import time
 from contextlib import contextmanager
@@ -239,6 +240,9 @@ def test_installed_tampering_refuses_before_execution(artifact, damage):
 def test_private_storage_and_offline_archive_links_refuse(artifact):
     archive, root, _ = artifact
     root.mkdir(mode=0o755)
+    if sys.platform != "win32":
+        # A restrictive umask would otherwise make the test directory private.
+        root.chmod(0o755)
     with pytest.raises(PreservationError, match="private"):
         install_runtime(root, archive=archive)
     make_private(root)
