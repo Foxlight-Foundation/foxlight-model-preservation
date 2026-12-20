@@ -70,7 +70,12 @@ from foxlight_model_preservation.mirror_state import (
 from foxlight_model_preservation.models import PreservationError
 from foxlight_model_preservation.operations import OperationControl
 from foxlight_model_preservation.signing import encode_record
-from foxlight_model_preservation.storage import manifest_path, pack, verify_store
+from foxlight_model_preservation.storage import (
+    WriterBusy,
+    manifest_path,
+    pack,
+    verify_store,
+)
 from foxlight_model_preservation.transfer import TransferPolicy
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -864,8 +869,8 @@ def test_acknowledgement_is_the_operators_per_copy_exception(tmp_path, capture):
     assert _served(ledger, capture.identity)
 
 
-def _block_with_lock_held(path, identity, committed, release):
-    """Pause an independent operator after publishing the block, before unlock."""
+def _action_with_lock_held(path, identity, committed, release, action="block"):
+    """Pause an independent operator after publishing a change, before unlock."""
     from unittest.mock import patch
 
     from foxlight_model_preservation import mirror_state
@@ -878,7 +883,65 @@ def _block_with_lock_held(path, identity, committed, release):
         assert release.wait(SERVE_WAIT)
 
     with patch.object(mirror_state, "atomic_bytes", publish):
-        model_action(MirrorLedger(path), identity, "block")
+        model_action(MirrorLedger(path), identity, action)
+
+
+def test_block_waits_for_concurrent_ledger_write(tmp_path, capture, monkeypatch):
+    ledger = local_mirror(tmp_path)
+    retain_local(ledger, capture.store, capture.identity, local_grant(capture))
+    model_action(ledger, capture.identity, "unpin")
+    context = multiprocessing.get_context("spawn")
+    committed, release = context.Event(), context.Event()
+    writer = context.Process(
+        target=_action_with_lock_held,
+        args=(ledger.path, capture.identity, committed, release, "pin"),
+    )
+    update = ledger.update
+
+    def overlap(action):
+        try:
+            return update(action)
+        except WriterBusy:
+            release.set()
+            writer.join(SERVE_WAIT)
+            assert writer.exitcode == 0
+            raise
+
+    monkeypatch.setattr(ledger, "update", overlap)
+    writer.start()
+    try:
+        assert committed.wait(SERVE_WAIT)
+        model_action(ledger, capture.identity, "block")
+        assert release.is_set()
+    finally:
+        release.set()
+        writer.join(SERVE_WAIT)
+    held = MirrorLedger(ledger.path).read().models[capture.identity]
+    assert held.pinned and held.blocked
+
+
+@pytest.mark.parametrize(
+    "action,busy", [("block", True), ("block", False), ("unblock", True)]
+)
+def test_block_retry_is_bounded_and_only_for_contention(
+    tmp_path, monkeypatch, action, busy
+):
+    ledger = local_mirror(tmp_path)
+    calls = []
+    failure = WriterBusy("busy") if busy else PreservationError("different failure")
+
+    def refuse(change):
+        calls.append(change)
+        raise failure
+
+    monkeypatch.setattr(ledger, "update", refuse)
+    with pytest.raises(PreservationError) as caught:
+        model_action(ledger, "a" * 64, action)
+    assert caught.value is failure
+    if busy and action == "block":
+        assert 1 < len(calls) <= 51
+    else:
+        assert len(calls) == 1
 
 
 def test_operator_block_during_verification_keeps_other_models_available(
@@ -899,7 +962,7 @@ def test_operator_block_during_verification_keeps_other_models_available(
     context = multiprocessing.get_context("spawn")
     committed, release = context.Event(), context.Event()
     operator = context.Process(
-        target=_block_with_lock_held,
+        target=_action_with_lock_held,
         args=(ledger.path, capture.identity, committed, release),
     )
     record = mirror_module._record_verified
