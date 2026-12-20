@@ -17,6 +17,13 @@ Installed tests on Mac and Linux covered file operations. The Windows
 capability checks covered installation, settings and restart. For standalone
 Windows installation, see [the signed MSI guide](windows-distribution.md).
 
+For managed preservation, use a Mac or Linux computer as the store owner.
+The Windows capability can open on a different computer in that cluster
+when the host supports forwarding. Windows cannot own the managed
+preservation journal. For a Windows-only setup, use the
+[standalone app](windows-distribution.md). Changing the store setting
+does not move a Library. Keep your previous store and backups available.
+
 Skulk's plugin service must be ready on the computer where you install
 Sovereign. On hosts with preservation forwarding, you can open it on another
 computer in the same cluster as your model store. Skulk forwards requests to
@@ -40,16 +47,40 @@ or a running model.
 3. Open the **Sovereign** application surface. Keep the default local Skulk API
    address unless this host uses a different local API port. The configuration
    accepts only a loopback HTTP address.
-4. Follow the guided first setup. Review the proposed local or mounted archive
-   location and available storage before choosing **Use this device**.
-5. Select an installed model or an existing saved copy. Review the complete
-   selection and destination, then explicitly choose the preservation or recovery
-   action. Follow the work under **Activity**.
+4. Check where new copies will go. With Sovereign 1.1 on Skulk 2.6, choose
+   **Use the model store host** to keep them on the computer that runs
+   the store. That can be this computer or another one in your cluster.
+   Check the available space there. Changing the destination leaves earlier
+   copies where they are.
+5. Open **Find** to get a model, or select an installed model to preserve.
+   Review the selection and destination before you confirm. You can follow
+   the work in **Activity**.
 
 Installing and enabling Sovereign does not start a model download, preserve
 anything, publish model files or start sharing. Those are separate reviewed
 choices. A capture signature identifies its capture; it does not establish
 upstream model authorship or permission to redistribute it.
+
+## Find a model and use it in Skulk
+
+These steps are for the 1.1 capability with Skulk 2.6. If your Store still
+offers 0.38.1, some of these choices will be absent.
+
+1. Choose your search sources in **Find**. Search by name or paste an
+   [OpenFace link](openface.md) with OpenFace search enabled. Search and
+   peer downloads have separate controls.
+2. Choose **Keep a copy**. Use **Versions and files** to change the selection.
+   Check the size and terms, then choose **Start download** when ready.
+   If you already have that exact selection, choose **Open in Library**.
+3. When Activity shows the save is complete, open Skulk’s **Model Store**.
+   Select the saved version and start it. For an eligible private copy,
+   review the owner approval before starting. Skulk still checks that the
+   cluster has room and a compatible engine.
+
+When the store is remote, downloads use that computer’s connection and disk.
+If a save stops, check the drive on the model store host. If the host belongs
+to a different cluster, open Sovereign in the cluster that owns the store.
+Do not point the local API setting at a different computer.
 
 ## Keep a recovery kit
 
@@ -75,6 +106,12 @@ trusted model keys, network access and hosted sessions are separate decisions.
 The [capability guide](../capability/README.md) describes each supported transport
 and its limits. Saving a recovery kit does not start a listener or grant public
 access to your archive.
+
+To check what you are sharing, open **Sharing**. Use **Stop sharing** for
+one offer or **Stop all on OpenFace** to withdraw every OpenFace offer.
+If the store is unreachable, reconnect and check the sharing status again.
+Keep the model store host available until it confirms the change. Your
+saved copies stay in the Library.
 
 ## If setup is not ready
 

@@ -51,6 +51,27 @@ def choices(owner):
     return owner.control("community-read", {})["openface_sharing"]["choices"]
 
 
+def wait_for_mirror(owner, *, sharing=False):
+    """Preserve the observed phases if the real controller misses its deadline."""
+    phases = []
+
+    def live():
+        state = owner.control("community-read", {})
+        offers = state["openface_sharing"]["choices"]
+        phase = offers[0]["status"] if offers else None
+        sample = phase, state["running"], state["last_error"]
+        if not phases or phases[-1] != sample:
+            phases.append(sample)
+        return phase == "sharing" if sharing else state["running"]
+
+    try:
+        wait_for(live)
+    except AssertionError as exc:
+        ledger = owner.community.existing_ledger().read()
+        offers = [(item.verified, item.error) for item in ledger.openface.values()]
+        raise AssertionError(f"OpenFace startup {phases=}, {offers=}") from exc
+
+
 def call(owner, action, body=None):
     return owner.control("community-openface-" + action, body or {})
 
@@ -87,7 +108,7 @@ def sharing(tmp_path, capture):
                 "publish_nostr": False,
             },
         )
-        wait_for(lambda: owner.control("community-read", {})["running"])
+        wait_for_mirror(owner)
         models = call(owner, "models")["models"]
         assert {m["repository"] for m in models} == {"test/weights", "test/tokenizer"}
         yield owner, {"selection_id": cache(owner), "manifest": models[0]["manifest"]}
@@ -107,7 +128,7 @@ def test_real_mirror_review_run_and_independent_stop(sharing):
     with pytest.raises(PreservationError, match="consent_required"):
         call(owner, "approve", {**decision, "public_peers": 1})
     result = call(owner, "approve", decision)
-    wait_for(lambda: choices(owner)[0]["status"] == "sharing")
+    wait_for_mirror(owner, sharing=True)
     after = ledger.read()
     assert after.native_policy.openface and not after.native_policy.pirate_face
     assert after.egress_daily == before.egress_daily
@@ -162,7 +183,7 @@ def test_stop_all_and_renewal_do_not_replay_approval(sharing):
     owner.control("community-configure", {"enabled": False})
     assert not choices(owner)
     owner.control("community-configure", {"enabled": True, "consent": True})
-    wait_for(lambda: owner.control("community-read", {})["running"])
+    wait_for_mirror(owner)
     assert not choices(owner)
 
 
@@ -188,17 +209,17 @@ def test_stop_all_invalidates_open_reviews_and_source_is_pinned(sharing):
 def test_openface_restart_rechecks_live_offer_then_stop_survives_restart(sharing):
     owner, request = sharing
     result = call(owner, "approve", approval(owner, request))
-    wait_for(lambda: choices(owner)[0]["status"] == "sharing")
+    wait_for_mirror(owner, sharing=True)
     owner.close()
     reopened = LocalOwner(owner.home)
     try:
-        wait_for(lambda: choices(reopened)[0]["status"] == "sharing")
+        wait_for_mirror(reopened, sharing=True)
         call(reopened, "stop", result)
     finally:
         reopened.close()
     reopened = LocalOwner(owner.home)
     try:
-        wait_for(lambda: reopened.control("community-read", {})["running"])
+        wait_for_mirror(reopened)
         assert not choices(reopened)
     finally:
         reopened.close()

@@ -149,6 +149,24 @@ jobs:
           uv build --project capability --out-dir C:/sw/library
           uv build --wheel --out-dir C:/sw/core
           python scripts/release_install.py --project capability --dist C:/sw/library --revision "$GITHUB_SHA" --desktop-core-wheel C:/sw/core/*.whl
+          # The checkout lane uses the next private installer identity. Leave
+          # the pinned lane and the public release record unchanged.
+          python - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          path = pathlib.Path('desktop/windows/inputs.json')
+          lock = json.loads(path.read_bytes())
+          archive, = pathlib.Path('C:/sw/library').glob('*-install.zip')
+          with zipfile.ZipFile(archive) as z:
+              software = json.loads(z.read('INSTALL.json'))
+          assert software['source_revision'] == os.environ['GITHUB_SHA']
+          assert software['version'] == '1.1.0'
+          lock.update(version=software['version'], build_number='7', library={
+              'url': archive.as_uri(),
+              'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
+              'source_revision': software['source_revision'],
+          })
+          path.write_text(json.dumps(lock, indent=2) + '\n')
+          PY
       - name: Verify the published Library before preparing its wheelhouse
         if: matrix.library == 'pinned'
         run: |
@@ -192,13 +210,16 @@ jobs:
           version=$(python -c "import json; l = json.load(open('desktop/windows/inputs.json')); a, b, _ = l['version'].split('.'); print(f'{a}.{b}.{int(l[\"build_number\"]) + 1}')")
           "$USERPROFILE/.dotnet/tools/wix.exe" build desktop/windows/Sovereign.wxs -arch x64 -d "Version=$version" -bindpath App=C:/sb/Sovereign -bindpath desktop/windows -out C:/sb/upgrade-test.msi
       - name: Upgrade the previous public MSI to this exact candidate
-        if: matrix.library == 'pinned'
+        env:
+          LIBRARY: ${{ matrix.library }}
         run: |
           set -euo pipefail
           python - <<'PY'
           import json, pathlib, urllib.request
           from scripts.build_macos import check_input
-          record = json.loads(pathlib.Path('desktop/windows/releases/0.1.0-build4.json').read_bytes())
+          import os
+          prior = '1.0.0-build6' if os.environ['LIBRARY'] == 'checkout' else '0.1.0-build4'
+          record = json.loads(pathlib.Path(f'desktop/windows/releases/{prior}.json').read_bytes())
           (name, digest), = record['artifacts'].items()
           url = f"https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/{record['tag']}/{name}"
           previous = pathlib.Path('C:/sw/previous.msi')
@@ -208,7 +229,22 @@ jobs:
           python scripts/qualify_windows.py --msi C:/sw/previous.msi --upgrade-msi C:/sb/Sovereign-*-windows-x64.msi --expected-receipt C:/sb/Sovereign/build-receipt.json --logs C:/sb/logs/previous
       - name: Install per user, run, upgrade and uninstall
         run: python scripts/qualify_windows.py --msi C:/sb/Sovereign-*-windows-x64.msi --upgrade-msi C:/sb/upgrade-test.msi --logs C:/sb/logs
+      - name: Record private checkout candidate without uploading the installer
+        if: matrix.library == 'checkout'
+        run: |
+          set -euo pipefail
+          sha256sum C:/sb/Sovereign-*-windows-x64.msi
+          wc -c C:/sb/Sovereign-*-windows-x64.msi
+          python - <<'PY'
+          import json, pathlib
+          receipt = json.loads(pathlib.Path('C:/sb/Sovereign/build-receipt.json').read_bytes())
+          assert receipt['distribution'] == 'checkout-preview'
+          assert receipt['inputs']['version'] == receipt['software']['version'] == '1.1.0'
+          assert receipt['inputs']['library']['sha256'] == receipt['library_archive_sha256']
+          print({key: receipt[key] for key in ('source_revision', 'shell_sha256', 'library_archive_sha256')})
+          PY
       - uses: actions/upload-artifact@v4
+        if: matrix.library == 'pinned'
         with:
           name: sovereign-windows-unsigned-${{ matrix.library }}
           path: |

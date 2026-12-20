@@ -67,7 +67,9 @@ test('Escape closes a review sheet like Back: no effect starts and the review is
 test('the quiet copy menu is keyboard operable and returns focus',async({page})=>{
   await library(page);
   await page.goto('/');
-  const trigger=page.getByRole('button',{name:'More actions for the copy on This device'});
+  await expect(page.getByText('New copies go to Model Store host')).toBeVisible();
+  await expect(page.getByText('New copies go to This device')).toHaveCount(0);
+  const trigger=page.getByRole('button',{name:'More actions for the copy on Model Store host'});
   await trigger.focus();
   await page.keyboard.press('Enter');
   const menu=page.getByRole('menu');

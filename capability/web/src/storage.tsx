@@ -20,7 +20,7 @@ export function Storage({locations,defaultId,busy,onDevice,onChange}:{locations:
   return <>
     <section className="sk-storage" aria-labelledby="storage-title" inert={adding}>
       <div className="sk-page-head"><div><h1 id="storage-title">Storage &amp; keys</h1><p>Storage belongs to this Core host and survives Library upgrades. Your signing key stays in protected Core storage.</p></div>
-        <div className="sk-page-actions"><button className="sk-btn sk-outline" disabled={busy||pending} onClick={()=>{reset();setAdding(true);setNotice('');}}><Icon name="plus"/>Add folder or NAS</button>{!locations.some(location=>location.location_id==='device')&&<button className="sk-btn sk-quiet" disabled={busy||pending} onClick={onDevice}><Icon name="device"/>Use this device</button>}</div></div>
+        <div className="sk-page-actions"><button className="sk-btn sk-outline" disabled={busy||pending} onClick={()=>{reset();setAdding(true);setNotice('');}}><Icon name="plus"/>Add folder or NAS</button>{!locations.some(location=>location.location_id==='device')&&<button className="sk-btn sk-quiet" disabled={busy||pending} onClick={onDevice}><Icon name="device"/>Use the model store host</button>}</div></div>
       {!adding&&alert}
       {notice&&<Callout tone="ok" role="status">{notice}</Callout>}
       {locations.length===0&&<Empty icon="storage" title="No storage yet">Set up storage before preserving an installed model. Restoring a recovery kit needs no storage setup.</Empty>}

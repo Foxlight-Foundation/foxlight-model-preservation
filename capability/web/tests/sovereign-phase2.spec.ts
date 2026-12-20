@@ -142,6 +142,29 @@ test('Share sheet supports IPFS CAR v1 export and opt-in Also mirror to Hugging 
 });
 
 for(const theme of ['noon','night']){
+  test(`Skulk offers recovery without repeating a failed start in ${theme}`,async({page})=>{
+    await mountLibrary(page);
+    const cluster_id='3'.repeat(64);
+    await page.route('**/api/desktop-runtimes-detect',r=>r.fulfill({json:{
+      skulk:{state:'connected',cluster_id,label:'Studio'},runtimes:[],
+    }}));
+    const calls:string[]=[];
+    await page.route('**/api/desktop-skulk',r=>{
+      const {action}=r.request().postDataJSON();
+      calls.push(action);
+      return r.fulfill({json:{state:action==='inspect'?'approval_required':'failed',operation_id:'4'.repeat(64)}});
+    });
+    await page.goto('/');
+    if(theme==='night')await page.getByRole('button',{name:'Change theme'}).click();
+    await page.getByRole('button',{name:'Use this model'}).click();
+    const dialog=page.getByRole('dialog');
+    await dialog.getByRole('button',{name:'Approve and start'}).click();
+    await expect(dialog.getByRole('status')).toContainText('disk space and memory');
+    await dialog.getByRole('button',{name:'Check again'}).click();
+    await expect(dialog.getByRole('button',{name:'Approve and start'})).toBeEnabled();
+    expect(calls).toEqual(['inspect','approve','inspect']);
+  });
+
   for(const owner of [false,true]) test(`Skulk checks the selected ${owner?'owner':'registry'} copy before an explicit placement in ${theme}`,async({page})=>{
     const errors:string[]=[];
     page.on('pageerror',error=>errors.push(error.message));

@@ -53,3 +53,21 @@ test('retry asks the original node again without repeating a write',async({page}
   await expect(page.getByRole('heading',{name:'No model store is set up yet'})).toBeVisible();
   expect(attempts).toBe(2);
 });
+
+test('a Windows store owner explains how to recover without looping back to itself',async({page})=>{
+  const methods:string[]=[];
+  await page.route('**/api/library?offset=*',route=>{
+    methods.push(route.request().method());
+    return route.fulfill(methods.length===1?{status:503,json:{error:'preservation_requires_posix_store'}}:refused);
+  });
+  await page.route('**/api/model-store-host',route=>route.fulfill({json:{enabled:false,store_host:null,dashboard_url:null}}));
+  await page.goto('/');
+  const alert=page.getByRole('alert');
+  await expect(alert).toContainText('This model store is on Windows');
+  await expect(alert).toContainText('Mac or Linux computer in this cluster');
+  await expect(alert).toContainText('standalone Sovereign');
+  await expect(alert.getByRole('link')).toHaveCount(0);
+  await alert.getByRole('button',{name:'Try again'}).click();
+  await expect(page.getByRole('heading',{name:'No model store is set up yet'})).toBeVisible();
+  expect(methods).toEqual(['GET','GET']);
+});

@@ -24,7 +24,7 @@ import (
 	"github.com/openface-ai/openface/pkg/torrentpack"
 )
 
-const revision = "22b196a6db34180dac74947a3e9de7b61dcc2a1f"
+const revision = "9f08b54b074d5fda180979219d8cdb173f6b5544"
 
 type request struct {
 	ID      string         `json:"id"`

@@ -454,3 +454,28 @@ def test_bundle_pins_compiler_once_across_profiles(tmp_path, monkeypatch):
         release_install._bundle_compiler(
             spec.replace(digest, "0" * 64), tmp_path, set()
         )
+
+
+@pytest.mark.parametrize("stage", ["invalid", "existing", "created"])
+def test_cli_reports_only_a_partial_install_it_created(
+    tmp_path, monkeypatch, capsys, stage
+):
+    root = assets(tmp_path / "assets")
+    target = tmp_path / "destination"
+    monkeypatch.setattr(install_release, "__file__", str(root / "install.py"))
+    monkeypatch.setattr(sys, "argv", ["install.py", "--directory", str(target)])
+    monkeypatch.setattr(install_release.shutil, "which", lambda _: "uv")
+
+    def fail(*args, **kwargs):
+        assert stage == "created"
+        raise OSError("stopped during environment creation")
+
+    monkeypatch.setattr(install_release.subprocess, "run", fail)
+    if stage == "invalid":
+        (root / "requirements.lock").unlink()
+    if stage == "existing":
+        target.mkdir()
+    assert install_release.main() == 1
+    report = json.loads(capsys.readouterr().err)
+    assert report["partial_install_retained"] is (stage == "created")
+    assert target.is_dir() is (stage != "invalid")

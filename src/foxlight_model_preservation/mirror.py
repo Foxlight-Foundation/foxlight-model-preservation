@@ -249,6 +249,15 @@ def model_action(ledger: MirrorLedger, manifest_id: str, action: str) -> MirrorS
     if action not in changes:
         raise PreservationError("unsupported mirror model action")
     update = cast(dict[str, object], changes[action])
+    if action == "block":
+        # An independent controller may be publishing a verification or
+        # reserving upload credit. Only retry this restrictive, idempotent
+        # action on pre-write contention. Each attempt reads the latest state.
+        for _ in range(50):
+            try:
+                return record_model(ledger, manifest_id, update)
+            except WriterBusy:
+                time.sleep(0.02)
     return record_model(ledger, manifest_id, update)
 
 

@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections.abc import Callable
 from email.parser import HeaderParser
 from pathlib import Path
 
@@ -227,6 +228,7 @@ def install(
     selected: str = "requirements.lock",
     offline: bool = False,
     wheelhouse: Path | None = None,
+    on_created: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     """Install reviewed wheels; offline mode forbids indexes/cache fallback."""
     record = validate_assets(root, selected)
@@ -256,6 +258,8 @@ def install(
         subprocess.run([uv, *args], cwd=root, env=environment, check=True)  # noqa: S603 - authenticated explicit uv executable, no shell
 
     destination.mkdir(mode=0o700)
+    if on_created is not None:
+        on_created()
     run(
         [
             "venv",
@@ -331,17 +335,24 @@ def main() -> int:
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--wheelhouse", type=Path)
     args = parser.parse_args()
+    created = False
+
+    def mark_created() -> None:
+        nonlocal created
+        created = True
+
     try:
         result = install(
             Path(__file__).resolve().parent,
             args.directory.absolute(),
             selected=args.requirements,
+            on_created=mark_created,
             offline=args.offline,
             wheelhouse=args.wheelhouse.absolute() if args.wheelhouse else None,
         )
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(
-            json.dumps({"error": str(error), "partial_install_retained": True}),
+            json.dumps({"error": str(error), "partial_install_retained": created}),
             file=sys.stderr,
         )
         return 1

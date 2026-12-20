@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -27,6 +28,9 @@ from .transfer import SourcesExhausted
 
 # A swarm that delivers nothing for this long is given up for this file.
 STALL_SECONDS = 180
+# Allow a disconnected source that lost a piece a short chance to recover
+# when another reviewed route can supply this exact file.
+CORRUPT_IDLE_SECONDS = 6
 # Receive only. No peer is ever unchoked, and the fast extension's
 # "allowed fast" pieces (which a choked peer may still request) are off, so
 # nothing is uploaded to the swarm.
@@ -155,6 +159,7 @@ class SwarmReceiver:
         control: OperationControl,
         *,
         deadline: float,
+        has_backup: Callable[[], bool] | None = None,
     ) -> None:
         """Download one file straight into ``destination`` and check its hash.
 
@@ -190,6 +195,8 @@ class SwarmReceiver:
             if time.monotonic() > renamed_by:
                 raise SourcesExhausted("swarm_unavailable")
             time.sleep(0.05)
+        # The native failure counter spans all files in this session.
+        prior_failures = handle.status().total_failed_bytes if has_backup else 0
         self._wanted.add(index)
         handle.file_priority(index, 4)
         handle.resume()
@@ -207,6 +214,19 @@ class SwarmReceiver:
                 raise PreservationError("swarm_deadline_exceeded")
             if now - progress_at > self.stall_seconds:
                 raise SourcesExhausted("swarm_unavailable")
+            if has_backup is not None and now - progress_at >= CORRUPT_IDLE_SECONDS:
+                status = handle.status()
+                if status.total_failed_bytes > prior_failures and not status.num_peers:
+                    # Looking up the next route can take time. Don't abandon
+                    # this one if a peer returned or the download advanced.
+                    ready = has_backup()
+                    has_backup = None
+                    if (
+                        ready
+                        and not handle.status().num_peers
+                        and handle.file_progress()[index] == done
+                    ):
+                        raise SourcesExhausted("swarm_unavailable")
             time.sleep(0.25)
         handle.flush_cache()
         for attempt in range(FLUSH_RETRIES):

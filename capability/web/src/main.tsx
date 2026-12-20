@@ -57,6 +57,14 @@ function App() {
   function retry(){setFailure('');setStore(null);setAttempt(n=>n+1);}
   if(host==='sovereign')return <Sovereign/>;
   if(host==='core')return <CoreApp/>;
+  if(failure==='preservation_requires_posix_store')return <main className="sk-main">
+    <div className="sk-empty" role="alert">
+      <h2>This model store is on Windows</h2>
+      <p>You can use Sovereign here when a Mac or Linux computer in this cluster hosts the model store.</p>
+      <p>Choose that computer in Skulk Settings, or use the standalone Sovereign app on Windows.</p>
+      <button className="sk-btn sk-solid" onClick={retry}>Try again</button>
+    </div>
+  </main>;
   if(storeError(failure))return <main className="sk-main"><StoreElsewhere store={store} retry={retry}/></main>;
   return <main className="sk-main"><p role={failure?'alert':'status'}>{failure?errorText(failure):'Opening your Library…'}</p></main>;
 }
@@ -106,13 +114,17 @@ function CoreApp() {
   const navigation = useRef(0);
   const refresh = useCallback(async () => {
     const sequence = ++lastRead.current;
-    try {const result = await api<Page>(`library?offset=${offset}`); if(sequence === lastRead.current) {setPage(result);setLoadError('');}}
+    try {const result = await api<Page>(`library?offset=${offset}`); if(sequence === lastRead.current) {
+      // A managed request can be forwarded to a different computer.
+      const locations=result.locations.map(item=>item.location_id==='device'&&item.label==='This device'
+        ? {...item,label:'Model Store host'} : item);
+      setPage({...result,locations});setLoadError('');}}
     catch(err) {if(sequence === lastRead.current) setLoadError(err instanceof Error ? err.message : 'host_unavailable');}
   },[offset]);
   useEffect(() => {void refresh(); const timer=setInterval(() => void refresh(),2000); return () => {clearInterval(timer); lastRead.current++;};},[refresh]);
   function navigate(next:Area) {navigation.current++;setCleanup(null);setRestoreOpen(false);setPublicImport(false);setPublishCopy(null);setReceiveOpen(false);setResumeJob(undefined);setReview(null);setArea(next);sessionStorage.removeItem('preservation-review-v1');}
   async function effect(action:()=>Promise<void>,isCurrent:()=>boolean=()=>true) {setBusy(true);setError('');try {await action();}catch(err){if(isCurrent())setError(err instanceof Error ? err.message : 'host_unavailable');}finally{setBusy(false);}}
-  async function setup() {await effect(async()=>{await api('setup',{});await refresh();setNotice('This device is ready. Choose a model to preserve.');});}
+  async function setup() {await effect(async()=>{await api('setup',{});await refresh();setNotice('Your model store is ready. Choose a model to preserve.');});}
   async function plan(kind:'preserve'|'check'|'kit_export'|'recover', selection:Model|Copy|Job) {
     const selected=navigation.current;
     await effect(async()=> {
@@ -164,8 +176,9 @@ function CoreApp() {
     </div></header>
     <main id="library-main" className="sk-main" inert={Boolean(sheet)}>
       <PageBanner/>
+      {page&&area==='activity'&&<div className="sk-page-head"><div><h1 id="activity-title">Activity</h1><p>You can close this page. Skulk keeps working.</p></div></div>}
       {page?.sovereign_find==='sovereign.find.v1'&&(area==='find'||area==='library'||area==='activity')&&
-        <Sovereign managed={{area,navigate}}/>}
+        <Sovereign managed={{area,navigate,emptyActivity:page.jobs.length===0?<EmptyActivity/>:null}}/>}
       {!page ? <div className="sk-loading" aria-busy={!(error||loadError)}><SovereignBrand theme={theme} symbol/><p>{(error||loadError)?'Library unavailable.':'Opening your Library…'}</p></div>
       : area==='find' ? page.sovereign_find==='sovereign.find.v1'
         ? <Details summary="Sources you follow"><Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/></Details>
@@ -186,7 +199,7 @@ function Guided({theme,busy,onDevice,onFolder,onFind}:{theme:'night'|'noon';busy
   return <section className="sk-guided" aria-labelledby="guided-title">
     <div className="sk-guided-hero"><span className="sk-guided-mark"><SovereignBrand theme={theme} symbol/></span><p className="sk-label">Get started · step 1 of 2</p><h1 id="guided-title">Keep your models within reach.</h1><p className="sk-lede">Preserve a verified copy of any installed model, together with the files it needs to work. First, choose where copies live.</p></div>
     <div className="sk-choices">
-      <button className="sk-choice" disabled={busy} aria-labelledby="choice-device" aria-describedby="choice-device-note" onClick={onDevice}><span className="sk-choice-icon"><Icon name="device" size={22}/></span><span className="sk-choice-title" id="choice-device">Use this device</span><span className="sk-choice-note" id="choice-device-note">Skulk creates private storage and a protected signing key on this model-store host.</span><span className="sk-choice-go">{busy?'Preparing…':'Set up in one step'}<Icon name="arrow" size={14}/></span></button>
+      <button className="sk-choice" disabled={busy} aria-labelledby="choice-device" aria-describedby="choice-device-note" onClick={onDevice}><span className="sk-choice-icon"><Icon name="device" size={22}/></span><span className="sk-choice-title" id="choice-device">Use the model store host</span><span className="sk-choice-note" id="choice-device-note">Skulk creates private storage and a protected signing key on the computer that hosts your model store.</span><span className="sk-choice-go">{busy?'Preparing…':'Set up in one step'}<Icon name="arrow" size={14}/></span></button>
       <button className="sk-choice" aria-labelledby="choice-folder" aria-describedby="choice-folder-note" onClick={onFolder}><span className="sk-choice-icon"><Icon name="folder" size={22}/></span><span className="sk-choice-title" id="choice-folder">Use a folder or NAS</span><span className="sk-choice-note" id="choice-folder-note">Pick a dedicated folder on a connected drive. You review it before anything is created.</span><span className="sk-choice-go">Choose a folder<Icon name="storage" size={14}/></span></button>
     </div>
     <p className="sk-guided-note"><Icon name="lock" size={14}/>Setup never hosts or shares anything.</p>
@@ -235,12 +248,15 @@ function CopyRow({copy,label,enabled,checkLabel,onCheck,onKit,onPublish}:{copy:C
 }
 
 /** Activity: Core-owned jobs, live work first. */
+function EmptyActivity(){
+  return <Empty icon="activity" title="Nothing running">Jobs you start appear here, and keep going even if you close this page.</Empty>;
+}
+
 function ActivityArea({page,busy,available,onCancel,onCheck,onReclaim,onRetry,onReceive,onSharing,onInspect}:{page:Page;busy:boolean;available:(locationId:string|undefined)=>boolean;onCancel:(job:Job)=>void;onCheck:(job:Job)=>void;onReclaim:(job:Job)=>void;onRetry:(job:Job)=>void;onReceive:(job:Job)=>void;onSharing:()=>void;onInspect:(job:Job)=>void}) {
   const card=(job:Job)=>job.kind==='http_share'||job.kind==='torrent_share'||job.kind==='peer_share'?<SharingSession key={job.job_id} job={job} busy={busy} onStop={()=>onCancel(job)}/>:<JobCard key={job.job_id} job={job} page={page} busy={busy} available={available} onCancel={onCancel} onCheck={onCheck} onReclaim={onReclaim} onRetry={onRetry} onReceive={onReceive} onSharing={onSharing}/>;
   const live=page.jobs.filter(active),rest=page.jobs.filter(job=>!active(job));
   return <section aria-labelledby="activity-title">
-    <div className="sk-page-head"><div><h1 id="activity-title">Activity</h1><p>Jobs run in Skulk Core. Closing this page doesn’t stop them.</p></div></div>
-    {page.jobs.length===0&&<Empty icon="activity" title="Nothing running">Jobs you start appear here, and keep going even if you close this page.</Empty>}
+    {page.sovereign_find!=='sovereign.find.v1'&&page.jobs.length===0&&<EmptyActivity/>}
     {live.length>0&&<><Label as="h2">In progress · {live.length}</Label><div className="sk-cards">{live.map(card)}</div></>}
     {rest.length>0&&<><Label as="h2">Earlier</Label><div className="sk-cards">{rest.map(card)}</div></>}
     <TemporaryJobs page={page} busy={busy} onReview={onInspect}/>

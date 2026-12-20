@@ -465,7 +465,7 @@ def test_corrupted_go_piece_is_rejected_then_a_clean_route_supplies_the_same_cop
                 tmp_path / "bad",
                 settings=SETTINGS,
                 peers=(("127.0.0.1", relay.port),),
-                stall_seconds=1,
+                # Use the shipped timeout. Another route is already approved.
             )
             good = SwarmReceiver(
                 packed.swarm,
@@ -989,7 +989,8 @@ def test_repeated_go_eof_with_pending_fetch_releases_listener_and_worker(
     receiving.fetch(packed, LARGE, tmp_path / "never-arrived", seconds=60)
     # Observe the upstream worker's open temporary file before ending its owner.
     # Sending JSON alone is not evidence that the goroutine entered the fetch.
-    wait_for(lambda: tuple(tmp_path.glob("never-arrived.*.p2p.tmp")))
+    staging = ".openface-p2p-*.tmp"
+    wait_for(lambda: tuple(tmp_path.glob(staging)))
     port = receiving.port
     started = time.monotonic()
     receiving.close()
@@ -998,6 +999,7 @@ def test_repeated_go_eof_with_pending_fetch_releases_listener_and_worker(
     assert time.monotonic() - started < 5
     wait_for(lambda: port_closed(port), seconds=3)
     assert not (tmp_path / "never-arrived").exists()
+    assert not tuple(tmp_path.glob(staging))
 
 
 def test_http_recovery_of_go_packed_file_is_independent_of_peer_success(
