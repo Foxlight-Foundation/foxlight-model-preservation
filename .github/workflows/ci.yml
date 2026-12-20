@@ -67,7 +67,7 @@ jobs:
       - name: Install the built wheel outside the checkout
         run: |
           python -m venv /tmp/preservation-wheel
-          /tmp/preservation-wheel/bin/pip install dist/*.whl
+          /tmp/preservation-wheel/bin/pip install dist/foxlight_model_preservation-*.whl
           cp examples/conformance/card-v1.json /tmp/preservation-card-vector.json
           cp examples/conformance/pmf-v0.1.json /tmp/preservation-pmf-vector.json
           cd /tmp

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import sys
 import zipfile
@@ -402,3 +403,54 @@ def test_older_installation_records_cannot_silently_select_desktop(tmp_path):
     root = assets(tmp_path / "release")
     with pytest.raises(ValueError, match="profile"):
         install_release.validate_assets(root, "requirements-desktop.lock")
+
+
+def test_bundle_pins_compiler_once_across_profiles(tmp_path, monkeypatch):
+    """Never follow a general URL or silently replace the reviewed compiler."""
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as archive:
+        archive.writestr(
+            "foxlight_card_compiler-1.0.0.dist-info/METADATA",
+            "Name: foxlight-card-compiler\nVersion: 1.0.0\n",
+        )
+    data = payload.getvalue()
+    digest = hashlib.sha256(data).hexdigest()
+    name = "foxlight_card_compiler-1.0.0-py3-none-any.whl"
+    url = "https://wheels.foxlight.ai/wheels/" + name
+    spec = (
+        "foxlight-card-compiler @ "
+        + url
+        + " "
+        + chr(92)
+        + "\n    --hash=sha256:"
+        + digest
+    )
+    calls = []
+
+    def fetch(request, timeout):
+        calls.append(request.full_url)
+        return io.BytesIO(data)
+
+    monkeypatch.setattr(release_install.urllib.request, "urlopen", fetch)
+    assets = set()
+    for _ in range(3):
+        result = release_install._bundle_compiler(spec, tmp_path, assets)
+        assert result == "foxlight-card-compiler==1.0.0 --hash=sha256:" + digest
+        release_install.check_requirements(result)
+    assert assets == {name}
+    assert (tmp_path / name).read_bytes() == data
+    with pytest.raises(ValueError, match="inconsistent compiler hashes"):
+        release_install._bundle_compiler(
+            spec.replace(digest, "a" * 64), tmp_path, assets
+        )
+    with pytest.raises(ValueError, match="runtime lock"):
+        release_install.check_requirements(
+            release_install._bundle_compiler(
+                spec.replace("wheels.foxlight.ai", "example.org"), tmp_path, assets
+            )
+        )
+    assert calls == [url]
+    with pytest.raises(ValueError, match="hash mismatch"):
+        release_install._bundle_compiler(
+            spec.replace(digest, "0" * 64), tmp_path, set()
+        )

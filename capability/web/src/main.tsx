@@ -39,20 +39,48 @@ export function jobStatus(job:Job):[Tone,string] {
 /** Choose the actual host before mounting any Core-specific controls. */
 function App() {
   const [host,setHost]=useState<'sovereign'|'core'|null>(null),[failure,setFailure]=useState(''),[store,setStore]=useState<StoreHost|null>(null);
-  useEffect(()=>{let live=true;void api<Page&{host_kind?:string}>('library?offset=0').then(value=>{if(live)setHost(value.host_kind==='sovereign'?'sovereign':'core');}).catch(error=>{if(!live)return;const code=error instanceof Error?error.message:'host_unavailable';setFailure(code);if(code==='configure_model_store_on_this_host')void api<StoreHost>('model-store-host').then(value=>{if(live)setStore(value);}).catch(()=>{});});return()=>{live=false;};},[]);
+  const [attempt,setAttempt]=useState(0);
+  useEffect(()=>{
+    let live=true;
+    void api<Page&{host_kind?:string}>('library?offset=0').then(value=>{
+      if(live)setHost(value.host_kind==='sovereign'?'sovereign':'core');
+    }).catch(error=>{
+      if(!live)return;
+      const code=error instanceof Error?error.message:'host_unavailable';
+      setFailure(code);
+      if(storeError(code))void api<StoreHost>('model-store-host').then(value=>{
+        if(live)setStore(value);
+      }).catch(()=>{});
+    });
+    return()=>{live=false;};
+  },[attempt]);
+  function retry(){setFailure('');setStore(null);setAttempt(n=>n+1);}
   if(host==='sovereign')return <Sovereign/>;
   if(host==='core')return <CoreApp/>;
-  if(failure==='configure_model_store_on_this_host'&&store&&(!store.enabled||store.store_host))return <main className="sk-main"><StoreElsewhere store={store}/></main>;
+  if(storeError(failure))return <main className="sk-main"><StoreElsewhere store={store} retry={retry}/></main>;
   return <main className="sk-main"><p role={failure?'alert':'status'}>{failure?errorText(failure):'Opening your Library…'}</p></main>;
+}
+
+function storeError(code:string){
+  return code==='configure_model_store_on_this_host'||code==='model_store_host_unreachable';
 }
 
 /** Which node keeps this cluster's model store, read from Skulk's settings. */
 interface StoreHost {enabled:boolean; store_host:string|null; dashboard_url:string|null}
 
-/** Model Preservation runs only where the store lives; say where that is. */
-function StoreElsewhere({store}:{store:StoreHost}) {
-  if(!store.enabled||!store.store_host)return <div className="sk-empty" role="alert"><h2>No model store is set up yet</h2><p>Model Preservation keeps its copies in this cluster's model store. Turn on Model Store in Skulk Settings and choose the node that keeps it, then open Model Preservation on that node.</p></div>;
-  return <div className="sk-empty" role="alert"><h2>Model Preservation runs on {store.store_host}</h2><p>{store.store_host} keeps this cluster's model store. Your private archives and the key that signs your copies stay on that machine, so Model Preservation opens there rather than on this node.</p>{store.dashboard_url?<a className="sk-btn sk-solid" href={store.dashboard_url} target="_blank" rel="noopener noreferrer">Open Skulk on {store.store_host}</a>:<p>Open Skulk on {store.store_host} and launch Model Preservation from there.</p>}</div>;
+/** Forwarding needs a reachable owner in this cluster, even on a shared drive. */
+function StoreElsewhere({store,retry}:{store:StoreHost|null;retry:()=>void}) {
+  const name=store?.store_host;
+  return <div className="sk-empty" role="alert">
+    {store?.enabled===false?<><h2>No model store is set up yet</h2>
+      <p>Turn on Model Store in Skulk Settings and choose a computer in this cluster.</p></>:<>
+      <h2>{name?<>Can’t reach the model store on {name}</>:<>Can’t reach the model store</>}</h2>
+      <p>Make sure Skulk is running on {name||'the computer with your model store'} and both computers are in the same cluster.</p>
+      <p>If your store is in another cluster, open Sovereign there or choose a store in this cluster in Skulk Settings.</p>
+    </>}
+    <button className="sk-btn sk-solid" onClick={retry}>Try again</button>
+    {store?.enabled&&name&&store.dashboard_url&&<a className="sk-btn" href={store.dashboard_url} target="_blank" rel="noopener noreferrer">Open Skulk on {name}</a>}
+  </div>;
 }
 
 /** Real Library/Guided interface; all effects begin with explicit reviewed controls. */

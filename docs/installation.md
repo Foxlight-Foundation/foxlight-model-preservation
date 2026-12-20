@@ -190,7 +190,7 @@ While the dependency sources are available, retain the platform-compatible
 wheels with a trusted Python/pip tool. From the extracted authenticated archive:
 
 ```sh
-python3 -m pip download --only-binary=:all: --require-hashes \
+python3 -m pip download --no-deps --only-binary=:all: --require-hashes \
   --find-links . --dest wheelhouse -r requirements.lock
 ```
 

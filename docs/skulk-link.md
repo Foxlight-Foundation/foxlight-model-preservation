@@ -137,7 +137,10 @@ Only the matching action with the reviewed operation ID can request a start.
 Use `place` for a registry match and `approve` for an owner copy. Older clients
 that do not recognize the approval state cannot start that copy.
 The host checks the local signing profile and saved receipt. It accepts a
-single complete GGUF or MLX text bundle without repository code. It binds the
+complete GGUF or MLX text bundle without repository code. Hosts that support
+companions can also stage an exact pinned MTP sidecar, assistant or draft
+included in the same signed copy. A missing companion requires recovery.
+The host binds the
 exact custom card to this review and refuses a conflicting alias. Approval
 adds the model to the cluster and makes no registry publication claim.
 Disconnecting blocks new requests. Existing imports and running models remain.

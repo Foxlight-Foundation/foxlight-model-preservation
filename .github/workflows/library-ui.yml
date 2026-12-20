@@ -52,7 +52,7 @@ jobs:
         run: |
           python dist-library/install.py --directory /tmp/sovereign-public --requirements requirements-desktop.lock
           /tmp/sovereign-public/bin/python -I scripts/qualify_installed_desktop.py
-          python -m pip download --require-hashes --only-binary=:all: --find-links dist-library --dest /tmp/desktop-wheelhouse -r dist-library/requirements-desktop.lock
+          python -m pip download --no-deps --require-hashes --only-binary=:all: --find-links dist-library --dest /tmp/desktop-wheelhouse -r dist-library/requirements-desktop.lock
           python dist-library/install.py --directory /tmp/sovereign-offline --requirements requirements-desktop.lock --offline --wheelhouse /tmp/desktop-wheelhouse
           /tmp/sovereign-offline/bin/python -I scripts/qualify_installed_desktop.py
           uv pip install --python /tmp/sovereign-public/bin/python pytest pytest-asyncio
@@ -93,7 +93,7 @@ jobs:
           PY
           # macosx_14_0: the oldest libtorrent Apple silicon wheel; a macOS 15 host
           # would otherwise pick its macosx_15_0 build.
-          python -m pip download --only-binary=:all: --require-hashes --platform macosx_14_0_arm64 --python-version 3.13 --implementation cp --abi cp313 --find-links /tmp/sovereign-software --dest /tmp/sovereign-wheelhouse -r /tmp/sovereign-software/requirements-desktop.lock
+          python -m pip download --no-deps --only-binary=:all: --require-hashes --platform macosx_14_0_arm64 --python-version 3.13 --implementation cp --abi cp313 --find-links /tmp/sovereign-software --dest /tmp/sovereign-wheelhouse -r /tmp/sovereign-software/requirements-desktop.lock
       - name: Build the complete offline candidate
         run: |
           python scripts/build_macos.py --library-archive /tmp/library.archive --python-archive /tmp/python.archive --wheelhouse /tmp/sovereign-wheelhouse --directory /tmp/sovereign-native
@@ -175,7 +175,7 @@ jobs:
               urllib.request.urlretrieve(lock[name]['url'], target)
               assert hashlib.sha256(target.read_bytes()).hexdigest() == lock[name]['sha256'], name
           PY
-          python -m pip download --only-binary=:all: --require-hashes --platform win_amd64 --python-version 3.13 --implementation cp --abi cp313 --find-links C:/sw/library --dest C:/sw/wheelhouse -r C:/sw/library/requirements-desktop.lock
+          python -m pip download --no-deps --only-binary=:all: --require-hashes --platform win_amd64 --python-version 3.13 --implementation cp --abi cp313 --find-links C:/sw/library --dest C:/sw/wheelhouse -r C:/sw/library/requirements-desktop.lock
       - name: Build the app and its MSI
         env:
           LIBRARY: ${{ matrix.library }}

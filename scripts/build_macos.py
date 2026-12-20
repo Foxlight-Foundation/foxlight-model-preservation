@@ -243,6 +243,7 @@ def main() -> None:
             str(runtime / "bin/python3"),
             "--target",
             str(site),
+            "--no-deps",
             "--require-hashes",
             "--no-index",
             "--find-links",

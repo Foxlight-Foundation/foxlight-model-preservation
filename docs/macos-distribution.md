@@ -162,7 +162,7 @@ After verifying and extracting the Library archive into `software`, prepare the
 wheelhouse on the target architecture:
 
 ```sh
-python -m pip download --only-binary=:all: --require-hashes \
+python -m pip download --no-deps --only-binary=:all: --require-hashes \
   --platform macosx_14_0_arm64 --python-version 3.13 \
   --implementation cp --abi cp313 \
   --find-links software --dest wheelhouse \
