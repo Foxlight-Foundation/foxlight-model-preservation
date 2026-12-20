@@ -987,13 +987,13 @@ test('late search results preserve a file choice already in progress',async({pag
   expect(state.plans).toBe(0);
 });
 
-async function managedFind(page:Page, saved=false){
+async function managedFind(page:Page, saved=false, available=true){
   const state=await fixture(page,{links:true,enabled:true,downloads:false});
   const copy={...savedArchive,saved_selection:{openface:first}};
   const jobs=saved?[{job_id:second,kind:'receive',state:'succeeded',name:repo,copy_id:copy.copy_id}]:[];
   const copies=saved?[copy]:[];
   await page.route('**/api/library*',r=>r.fulfill({json:{sovereign_find:'sovereign.find.v1',locations:[],models:[],jobs:[],copies:[],next_offset:null}}));
-  await page.route('**/api/desktop-find-page',r=>r.fulfill({json:{copies,jobs,openface_links:true,openface_discovery:true,openface_search:true,openface_swarm:state.downloads,hub_search:state.hub,pirate_face_search:state.pirate,sovereign_swarm:false,pirate_face_swarm:false,next_offset:null}}));
+  await page.route('**/api/desktop-find-page',r=>r.fulfill({json:{copies,jobs,library:{available},openface_links:true,openface_discovery:true,openface_search:true,openface_swarm:state.downloads,hub_search:state.hub,pirate_face_search:state.pirate,sovereign_swarm:false,pirate_face_swarm:false,next_offset:null}}));
   await page.route('**/api/desktop-copy-search',r=>r.fulfill({json:{results:copies,total:copies.length,stored_total:copies.length,next_offset:null}}));
   await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:null,results:[],total:0,next_offset:null}}));
   await page.route('**/api/discovery-read',r=>r.fulfill({json:{sources:[],jobs:[],next_offset:null}}));
@@ -1031,11 +1031,23 @@ test('managed Find and Activity both open the exact saved copy after a reload',a
   await expect(card.getByRole('button',{name:/Search for other versions/})).toBeVisible();
   await card.getByRole('button',{name:'Open in Library'}).click();
   await expect(page.getByRole('article',{name:copy.name})).toBeFocused();
+  await expect(page.getByRole('button',{name:'Change in Settings'})).toHaveCount(0);
+  await expect(page.getByText('Model copies are kept on',{exact:false})).toHaveCount(0);
+  await expect(page.getByText('Skulk keeps these copies on your model store host.')).toBeVisible();
+  await expect(page.getByText('Compatible copies appear in Skulk’s Model Store.')).toBeVisible();
+  await expect(page.getByText('search stays on this device',{exact:false})).toHaveCount(0);
   await page.reload();
   await page.getByRole('button',{name:'Activity',exact:true}).click();
   await page.getByRole('button',{name:'Open in Library'}).click();
   await expect(page.getByRole('article',{name:copy.name})).toBeFocused();
   expect(state.plans).toBe(0);
+});
+
+test('managed Library explains a disconnected store without offering standalone settings',async({page})=>{
+  await managedFind(page,true,false);
+  await page.getByRole('button',{name:'Library',exact:true}).click();
+  await expect(page.getByRole('alert').filter({hasText:'Check the drive on your model store host.'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Change in Settings'})).toHaveCount(0);
 });
 
 test('managed search keeps paths private and respects filename, source and saved-only choices',async({page})=>{
