@@ -98,7 +98,9 @@ class _Target(Record):
 class _Reply(Record):
     version: Literal["sovereign.skulk.v1"]
     operation_id: Digest
-    state: Literal["unavailable", "available", "starting", "ready", "failed"]
+    state: Literal[
+        "unavailable", "available", "approval_required", "starting", "ready", "failed"
+    ]
     target: _Target | None = None
     instance_id: Digest | None = None
 
@@ -111,7 +113,7 @@ class _Inspect(Record):
 
 
 class _Follow(Record):
-    action: Literal["place", "observe"]
+    action: Literal["place", "approve", "observe"]
     operation_id: Digest
 
 
@@ -190,7 +192,8 @@ class SkulkLink:
             or reply.target is None
             or reply.target.selection != item
             or reply.target.cluster_id != session.cluster_id
-            or reply.state not in ("available", "starting", "ready")
+            or reply.state
+            not in ("available", "approval_required", "starting", "ready")
         ):
             raise PreservationError("no_exact_match")
         return _Plan(session=session, reply=reply, expires=time.monotonic() + 600)
@@ -203,8 +206,10 @@ class SkulkLink:
         if target is None or self._hello() != plan.session:
             raise _Disconnected
         op = request.operation_id
-        if request.action == "place":
-            if previous.state != "available":
+        if request.action in ("place", "approve"):
+            if previous.state != (
+                "approval_required" if request.action == "approve" else "available"
+            ):
                 return plan
             if lookup(target.selection.copy_id, True) != target.selection:
                 raise PreservationError("selection_changed")
@@ -217,7 +222,7 @@ class SkulkLink:
             self._plans = {
                 key: other
                 for key, other in self._plans.items()
-                if other.reply.state != "available"
+                if other.reply.state not in ("available", "approval_required")
                 or other.reply.target is None
                 or other.reply.target.selection != target.selection
             }
@@ -255,7 +260,10 @@ class SkulkLink:
             reply = plan.reply
             if reply.state == "ready" and reply.instance_id is None:
                 return {"state": "unavailable"}
-            if reply.state == "available" and reply.instance_id is not None:
+            if (
+                reply.state in ("available", "approval_required")
+                and reply.instance_id is not None
+            ):
                 return {"state": "unavailable"}
             op = reply.operation_id
             if len(self._plans) >= 64 and op not in self._plans:

@@ -10,7 +10,7 @@ type ConnectionOffer={installation:string;cluster_id:string;label:string};
 type Session={state:'running'}|{state:'connected';cluster_id:string;label:string};
 type Startup={available:boolean;allowed:boolean};
 type StartState='ask'|'waiting'|'ready'|'failed'|'timeout'|'unavailable'|'denied'|'busy'|'permissionError';
-type Placement={state:'available'|'starting'|'ready'|'failed'|'unavailable'|'expired'|'disconnected'|'busy';operation_id?:string};
+type Placement={state:'available'|'approval_required'|'starting'|'ready'|'failed'|'unavailable'|'expired'|'disconnected'|'busy';operation_id?:string};
 interface HandoffResult {runtime:string;manifest_id:string;name:string;destination:string;file_count:number;total_bytes:number;cloned_files:number;copied_files:number;zero_copy:boolean;primary_file:string|null;helper_files:string[];command:string|null;instructions:string}
 interface CarExportResult {manifest_id:string;name:string;output_path:string;root_cid:string;ipfs_uri:string;car_bytes:number;block_count:number;file_count:number}
 interface HfMirrorReview {manifest_id:string;name:string;target_repository:string;private:boolean;licence:string|null;licence_open_default:boolean;file_count:number;total_bytes:number;warnings:string[];provenance_preview:string}
@@ -124,10 +124,10 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
   },[placement]);
 
   async function place(){
-    if(working||placement?.state!=='available'||!placement.operation_id)return;
+    if(working||(placement?.state!=='available'&&placement?.state!=='approval_required')||!placement.operation_id)return;
     setWorking(true);
     try{
-      setPlacement(await api<Placement>('desktop-skulk',{action:'place',operation_id:placement.operation_id}));
+      setPlacement(await api<Placement>('desktop-skulk',{action:placement.state==='approval_required'?'approve':'place',operation_id:placement.operation_id}));
     }catch{
       setPlacement({state:'unavailable'});
     }finally{setWorking(false);}
@@ -168,13 +168,14 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
   }
 
   if(!manual&&session?.state==='connected'){
-    const available=placement?.state==='available'&&!!placement.operation_id;
+    const owner=placement?.state==='approval_required';
+    const available=(owner||placement?.state==='available')&&!!placement.operation_id;
     const ready=placement?.state==='ready';
     const starting=placement?.state==='starting';
     return <Sheet kicker="Use in Skulk" title={copy.name} back="Close runtime handoff" onClose={onClose}
       footer={<>
         <button className="sk-btn sk-outline" disabled={working} onClick={()=>setManual(true)}>Other apps</button>
-        {available?<button className="sk-btn sk-solid" disabled={busy||working} onClick={()=>void place()}>{working?'Checking files…':'Use in Skulk'}</button>
+        {available?<button className="sk-btn sk-solid" disabled={busy||working} onClick={()=>void place()}>{working?'Checking files…':owner?'Approve and start':'Use in Skulk'}</button>
           :checking||starting||ready?<button className="sk-btn sk-solid" onClick={onClose}>{ready?'Done':'Close'}</button>
           :<button className="sk-btn sk-solid" onClick={()=>{setChecking(true);setPlacement(undefined);setAttempt(a=>a+1);}}>Check again</button>}
       </>}>
@@ -182,7 +183,7 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
       <Row k="Skulk cluster"><span className="sk-wrap">{session.label}</span></Row>
       <div role="status">
         {checking?<p>Checking this copy with Skulk…</p>
-          :available?<p>{working?'Verifying your saved files…':'Start this copy on your cluster. It stays in your Library. Skulk reuses matching files and may need space for a local copy.'}</p>
+          :available?<p>{working?'Verifying your saved files…':owner?'Your Library signed this copy. Approving adds it to Skulk as a custom model for this cluster.':'Start this copy on your cluster. It stays in your Library. Skulk reuses matching files and may need space for a local copy.'}</p>
           :ready?<Callout tone="ok">Ready in Skulk.</Callout>
           :starting?<p>Starting in Skulk… You can close this window.</p>
           :<Callout tone="warn">{placement?.state==='disconnected'?'Skulk’s connection changed. Check the cluster before starting.'

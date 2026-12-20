@@ -142,7 +142,7 @@ test('Share sheet supports IPFS CAR v1 export and opt-in Also mirror to Hugging 
 });
 
 for(const theme of ['noon','night']){
-  test(`Skulk checks the selected copy before an explicit placement in ${theme}`,async({page})=>{
+  for(const owner of [false,true]) test(`Skulk checks the selected ${owner?'owner':'registry'} copy before an explicit placement in ${theme}`,async({page})=>{
     const errors:string[]=[];
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
@@ -157,10 +157,10 @@ for(const theme of ['noon','night']){
       calls.push(body.action);
       if(body.action==='inspect'){
         expect(body).toEqual({action:'inspect',cluster_id,copy_id:copyId,manifest_id:manifestId});
-        return r.fulfill({json:{state:'available',operation_id}});
+        return r.fulfill({json:{state:owner?'approval_required':'available',operation_id}});
       }
       expect(body).toEqual({action:body.action,operation_id});
-      return r.fulfill({json:{state:body.action==='place'?'starting':'ready',operation_id}});
+      return r.fulfill({json:{state:body.action===(owner?'approve':'place')?'starting':'ready',operation_id}});
     });
     await page.goto('/');
     await expect(page).toHaveTitle(/Sovereign/);
@@ -168,7 +168,8 @@ for(const theme of ['noon','night']){
     await page.getByRole('button',{name:'Use this model'}).click();
     const dialog=page.getByRole('dialog');
     await expect(dialog).toContainText('Studio');
-    const use=dialog.getByRole('button',{name:'Use in Skulk',exact:true});
+    const use=dialog.getByRole('button',{name:owner?'Approve and start':'Use in Skulk',exact:true});
+    if(owner)await expect(dialog).toContainText('Your Library signed this copy');
     await expect(use).toBeEnabled();
     await expect(use).toHaveCSS('background-color',theme==='night'?'rgb(255, 162, 74)':'rgb(240, 138, 36)');
     expect(calls).toEqual(['inspect']);
@@ -181,7 +182,7 @@ for(const theme of ['noon','night']){
     await expect(dialog.getByRole('status')).toContainText('Ready in Skulk');
     await expect(use).toHaveCount(0);
     await dialog.getByRole('button',{name:'Done'}).click();
-    expect(calls).toEqual(['inspect','place','observe']);
+    expect(calls).toEqual(['inspect',owner?'approve':'place','observe']);
     await expect(page.locator('vite-error-overlay')).toHaveCount(0);
     expect(errors).toEqual([]);
   });

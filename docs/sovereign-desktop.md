@@ -882,11 +882,13 @@ an executable or recognizable app bundle. A leftover models folder alone
 doesn’t count. On macOS, **Running** means the desktop app was observed.
 Neither state means Sovereign can start a model.
 
-The [local Skulk placement contract](skulk-link.md) also supports a trusted
-embedding application that already has an authorized connection. Only a
-confirmed exact match offers **Use in Skulk**. **Other apps** keeps the
-folder choices available. The standalone launcher has no built-in connection
-to Skulk.
+Choose **Use this model** and check the copy and cluster. If prompted,
+[connect your Library](skulk-link.md). A registry match offers **Use in Skulk**.
+For an eligible copy signed by your Library, **Approve and start** adds that
+copy to the cluster as a custom model and asks Skulk to start it. This can
+require space for a local copy. Wait for **Ready in Skulk** before using it.
+If Skulk cannot confirm the copy, choose **Other apps** to prepare a folder.
+Disconnecting prevents new requests and leaves imported models in Skulk.
 
 - Sovereign detects installed local inference platforms on this machine and
   presents **Skulk** first, followed by **Ollama**, **llama.cpp**, **LM
