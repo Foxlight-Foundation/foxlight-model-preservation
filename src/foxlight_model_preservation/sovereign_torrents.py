@@ -33,6 +33,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
@@ -1240,8 +1241,31 @@ class SwarmSources:
             if time.monotonic() >= deadline:
                 raise PreservationError("swarm_deadline_exceeded")
 
+        def has_backup(start: int) -> bool:
+            # Look up metadata only after a failed piece and a stall. Do not
+            # start another transfer, spend its allowance or skip consent.
+            checkpoint()
+            if budget is not None and size > budget.remaining:
+                return False
+            for other in self._receivers[start:]:
+                if not isinstance(other, SwarmRoute) or not other.eligible(
+                    path, size, sha256, origin
+                ):
+                    continue
+                candidate = other.resolve(deadline)
+                checkpoint()
+                if (
+                    candidate is not None
+                    and other.allowed()
+                    and candidate.has(path, size, sha256)
+                ):
+                    return True
+            return False
+
+        from .swarm import SwarmReceiver
+
         failure: SourcesExhausted | None = None
-        for item in self._receivers:
+        for position, item in enumerate(self._receivers):
             checkpoint()
             if isinstance(item, SwarmRoute):
                 if not item.eligible(path, size, sha256, origin):
@@ -1267,7 +1291,23 @@ class SwarmSources:
             if budget is not None:
                 budget.consume(size)
             try:
-                receiver.fetch(path, sha256, destination, control, deadline=deadline)
+                if (
+                    isinstance(item, SwarmRoute)
+                    and isinstance(receiver, SwarmReceiver)
+                    and position + 1 < len(self._receivers)
+                ):
+                    receiver.fetch(
+                        path,
+                        sha256,
+                        destination,
+                        control,
+                        deadline=deadline,
+                        has_backup=partial(has_backup, position + 1),
+                    )
+                else:
+                    receiver.fetch(
+                        path, sha256, destination, control, deadline=deadline
+                    )
             except SourcesExhausted as error:
                 failure = error
                 # A stalled repository handle may still be writing. Shut it

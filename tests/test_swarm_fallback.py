@@ -192,3 +192,142 @@ def test_empty_repository_file_needs_the_empty_digest_and_no_session(
     )
     assert destination.read_bytes() == b""
     assert not started
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "corrupt",
+        "healthy",
+        "connected",
+        "progress",
+        "revoked",
+        "different_revision",
+        "wrong_size",
+        "no_credit",
+        "reconnected",
+        "withdrawn",
+        "new_progress",
+        "cancelled",
+    ],
+)
+def test_corrupt_idle_route_only_yields_to_an_exact_permitted_backup(
+    tmp_path, monkeypatch, case
+):
+    from types import SimpleNamespace
+
+    from foxlight_model_preservation import swarm
+    from foxlight_model_preservation.ledger import TransferBudget
+    from foxlight_model_preservation.sovereign_torrents import SwarmRoute
+
+    elapsed = 0.0
+    control = OperationControl()
+    target = tmp_path / "out"
+    lookups = []
+    alternate = Source(size=len(DATA) + (case == "wrong_size"))
+    origin = ("example/model", "b" * 40)
+
+    def advance(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+        if elapsed > 10:
+            control.cancel()
+
+    class Handle:
+        def status(self):
+            return SimpleNamespace(
+                total_failed_bytes=4096
+                + (0 if case == "healthy" or not elapsed else 32),
+                num_peers=int(
+                    case == "connected" or (case == "reconnected" and bool(lookups))
+                ),
+            )
+
+        def file_progress(self):
+            return [
+                int(elapsed)
+                if case == "progress"
+                else int(case == "new_progress" and bool(lookups))
+            ]
+
+        def torrent_file(self):
+            return self
+
+        def files(self):
+            return self
+
+        def file_path(self, index):
+            return str(target)
+
+        def rename_file(self, *args):
+            pass
+
+        def file_priority(self, *args):
+            pass
+
+        def resume(self):
+            pass
+
+    def resolve(deadline):
+        lookups.append(elapsed)
+        if case == "cancelled":
+            control.cancel()
+        return alternate
+
+    monkeypatch.setattr(
+        swarm, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=advance)
+    )
+    torrent = SwarmTorrent(
+        "a" * 40, b"", "model", (TorrentFile(FILE.path, len(DATA), 0),), "b" * 40
+    )
+    first = SwarmReceiver(torrent, tmp_path / "repository")
+    first._handle = Handle()
+    backup = SwarmRoute(
+        "openface",
+        lambda: case != "revoked" and not (case == "withdrawn" and lookups),
+        origin=("example/model", "c" * 40) if case == "different_revision" else origin,
+        lookup=resolve,
+    )
+    sources = SwarmSources(
+        [SwarmRoute("openface", lambda: True, origin=origin, receiver=first), backup]
+    )
+    budget = TransferBudget(len(DATA) * (1 if case == "no_credit" else 2))
+
+    def attempt():
+        sources.fetch(
+            FILE.path,
+            SHA,
+            target,
+            control,
+            size=len(DATA),
+            deadline=time.monotonic() + 30,
+            origin=origin,
+            budget=budget,
+        )
+
+    try:
+        if case == "corrupt":
+            attempt()
+            assert 6 <= elapsed < 10
+            assert first._handle is None
+            assert target.read_bytes() == DATA
+            assert len(alternate.requests) == 1
+            assert budget.remaining == 0
+        else:
+            with pytest.raises(OperationCancelled):
+                attempt()
+            assert not alternate.requests
+            assert not target.exists()
+        assert len(lookups) == int(
+            case
+            in (
+                "wrong_size",
+                "reconnected",
+                "withdrawn",
+                "new_progress",
+                "cancelled",
+                "corrupt",
+            )
+        )
+    finally:
+        sources.close()

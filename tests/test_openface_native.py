@@ -465,7 +465,7 @@ def test_corrupted_go_piece_is_rejected_then_a_clean_route_supplies_the_same_cop
                 tmp_path / "bad",
                 settings=SETTINGS,
                 peers=(("127.0.0.1", relay.port),),
-                stall_seconds=1,
+                # Use the shipped timeout. Another route is already approved.
             )
             good = SwarmReceiver(
                 packed.swarm,
