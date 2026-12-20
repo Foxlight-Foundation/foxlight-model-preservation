@@ -877,7 +877,7 @@ Sovereign**.
 ### Use this model (explicit runtime handoff)
 
 On any saved copy in **Library**, **Use this model** opens the runtime handoff
-sheet. The standalone launcher uses folder preparation. **Installed** needs
+sheet. You can also prepare a folder for another app. **Installed** needs
 an executable or recognizable app bundle. A leftover models folder alone
 doesn’t count. On macOS, **Running** means the desktop app was observed.
 Neither state means Sovereign can start a model.
@@ -887,6 +887,13 @@ Choose **Use this model** and check the copy and cluster. If prompted,
 For an eligible copy signed by your Library, **Approve and start** adds that
 copy to the cluster as a custom model and asks Skulk to start it. This can
 require space for a local copy. Wait for **Ready in Skulk** before using it.
+
+If startup fails, reconnect the Library drive and check the destination
+computer. Skulk 2.6 keeps 10 GiB free on the staging drive in addition to
+any files it needs to copy. Make room there and check available memory.
+Choose **Check again** to review the copy. This check does not start the
+model or approve it again.
+
 If Skulk cannot confirm the copy, choose **Other apps** to prepare a folder.
 Disconnecting prevents new requests and leaves imported models in Skulk.
 

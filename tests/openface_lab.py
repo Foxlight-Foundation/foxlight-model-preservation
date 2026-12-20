@@ -19,7 +19,7 @@ from pathlib import Path
 from foxlight_model_preservation.openface import inspect_openface
 from foxlight_model_preservation.pirateface_find import SwarmTorrent, parse_torrent
 
-REVISION = "22b196a6db34180dac74947a3e9de7b61dcc2a1f"
+REVISION = "9f08b54b074d5fda180979219d8cdb173f6b5544"
 MODEL_REVISION = "a" * 40
 REPOSITORY = "example/synthetic"
 LARGE = "weights/shard-b.safetensors"

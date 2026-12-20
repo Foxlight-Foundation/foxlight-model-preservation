@@ -5,13 +5,13 @@ The capability owns its interface and translates reviewed requests; Core retains
 storage, keys, durable jobs and byte workers. Closing or restarting Library does
 not cancel a Core job. Preserving never starts model inference or sharing.
 
-The 0.38.1 release uses the public SDK **1.0.4**, public author
+The 1.1.0 candidate uses the public SDK **1.0.4**, public author
 tools **0.2.5**, owner **0.18.3**, and native kernel **0.7.2**. These are
 immutable published packages. See [the installation guide](../../docs/sovereign-in-skulk.md).
 The managed runtime targets CPython 3.13 on macOS ARM64, glibc Linux x86_64/ARM64
 (glibc 2.34 or newer), and Windows x86_64, with Skulk `>=2.0.3,<3`.
 
-The standalone core is 0.41.1 and Library is 0.38.1. Its base and desktop
+The standalone Core and Library candidates are both 1.1.0. Its base and desktop
 wheel dependencies do not include the SDK, owner, kernel or publisher. SDK and
 publisher acquisition are opt-in groups using exact public asset URLs and
 hash-locked dependencies. The separate `managed/uv.lock` is the managed runtime
@@ -25,8 +25,7 @@ The source adapter in [managed_openface.py](../src/foxlight_preservation_library
 reuses the Sharing screen when the first managed mirror page explicitly returns
 `openface_sharing: "sovereign.openface-sharing.v1"`. Without this marker the
 controls stay hidden and no OpenFace requests are made. The adapter tests use
-a synthetic host. The published capability and existing mirror API do not
-provide this operation.
+a synthetic host. The 0.38.1 Store capability lacks this operation.
 
 The adapter uses the existing operator ticket and local Core client. Each
 `POST /preservation/mirror/openface` carries `schema_version` (the marker),
@@ -104,10 +103,11 @@ The **Sovereign managed SDK1 candidate** workflow:
    selector is disabled and all owned services close afterward. Only a bounded
    receipt is uploaded, without service roots, keys or bearer URLs.
 
-The Core source is pinned in `skulk-baseline.json` to accepted `dev` commit
-`04513728f1e180dcb5a5a0c273ff90d6d7093a34` (2.0.3, bindings 0.2.13).
-Matched host packages and final release
-qualification remain separate gates.
+Each platform checks both the [2.0.3 baseline](skulk-baseline.json) and
+the [2.6.0 candidate](skulk-candidate.json). On Windows this exercise
+covers installation, restart and a host without a local preservation
+service. Only macOS and Linux run the preservation job in steps 4 and 5.
+Matched host packages and final release qualification remain separate gates.
 
 A candidate test uses disposable trust. Only a separately signed and
 published Store release can be installed from the production feed.
@@ -115,8 +115,7 @@ published Store release can be installed from the production feed.
 ## Production distribution
 
 The managed application uses public SDK 1.0.4, tools 0.2.5, kernel 0.7.2 and
-owner 0.18.3. Its current installed comparison is the accepted Skulk `dev`
-commit `04513728f1e180dcb5a5a0c273ff90d6d7093a34` (2.0.3, bindings 0.2.13).
+owner 0.18.3. The installed checks use the two pinned hosts above.
 The signed Store lists host compatibility. Publishing the capability does
 not release Skulk or change standalone Sovereign dependencies.
 

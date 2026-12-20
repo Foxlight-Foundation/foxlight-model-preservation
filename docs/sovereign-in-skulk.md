@@ -17,6 +17,13 @@ Installed tests on Mac and Linux covered file operations. The Windows
 capability checks covered installation, settings and restart. For standalone
 Windows installation, see [the signed MSI guide](windows-distribution.md).
 
+For managed preservation, use a Mac or Linux computer as the store owner.
+The Windows capability can open on a different computer in that cluster
+when the host supports forwarding. Windows cannot own the managed
+preservation journal. For a Windows-only setup, use the
+[standalone app](windows-distribution.md). Changing the store setting
+does not move a Library. Keep your previous store and backups available.
+
 Skulk's plugin service must be ready on the computer where you install
 Sovereign. On hosts with preservation forwarding, you can open it on another
 computer in the same cluster as your model store. Skulk forwards requests to

@@ -61,7 +61,12 @@ func NewConformanceEngine(dataDir string, seed bool, uploadRate int64) (*Engine,
 		client.Close()
 		return nil, fmt.Errorf("conformance client started DHT")
 	}
-	return &Engine{client: client, dataDir: dataDir}, nil
+	// Keep the v0.5 engine from adding its public tracker roster. The client
+	// also disables all tracker requests, web seeds and peer discovery above.
+	return &Engine{
+		client: client, dataDir: dataDir, disableWebSeeds: true,
+		replaceTrackers: []string{""},
+	}, nil
 }
 
 // ConformanceAddress exposes the isolated listener without adding a production API.

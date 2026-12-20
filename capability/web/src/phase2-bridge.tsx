@@ -187,7 +187,7 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
           :ready?<Callout tone="ok">Ready in Skulk.</Callout>
           :starting?<p>Starting in Skulk… You can close this window.</p>
           :<Callout tone="warn">{placement?.state==='disconnected'?'Skulk’s connection changed. Check the cluster before starting.'
-            :placement?.state==='failed'?'Skulk couldn’t start this model.'
+            :placement?.state==='failed'?'Skulk couldn’t start this model. Check that your Library drive is connected and Skulk has enough disk space and memory. Then choose Check again.'
             :placement?.state==='expired'?'Check this copy again to refresh its status.'
             :placement?.state==='busy'?'Skulk is checking another request. Try again in a moment.'
             :'Skulk couldn’t confirm this exact copy. You can still prepare a folder.'}</Callout>}

@@ -1,7 +1,7 @@
 # Isolated OpenFace conformance driver
 
 This optional development harness builds the real OpenFace packer and peer
-engine at `22b196a6db34180dac74947a3e9de7b61dcc2a1f`, using Go 1.27.5
+engine at v0.5.0 commit `9f08b54b074d5fda180979219d8cdb173f6b5544`, using Go 1.27.5
 and the upstream locked modules (including anacrolix/torrent 1.66.0).
 It is not shipped in the Sovereign wheel, Library or app. Building downloads
 public development sources; running tests transfers generated synthetic bytes

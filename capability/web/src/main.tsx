@@ -57,6 +57,14 @@ function App() {
   function retry(){setFailure('');setStore(null);setAttempt(n=>n+1);}
   if(host==='sovereign')return <Sovereign/>;
   if(host==='core')return <CoreApp/>;
+  if(failure==='preservation_requires_posix_store')return <main className="sk-main">
+    <div className="sk-empty" role="alert">
+      <h2>This model store is on Windows</h2>
+      <p>You can use Sovereign here when a Mac or Linux computer in this cluster hosts the model store.</p>
+      <p>Choose that computer in Skulk Settings, or use the standalone Sovereign app on Windows.</p>
+      <button className="sk-btn sk-solid" onClick={retry}>Try again</button>
+    </div>
+  </main>;
   if(storeError(failure))return <main className="sk-main"><StoreElsewhere store={store} retry={retry}/></main>;
   return <main className="sk-main"><p role={failure?'alert':'status'}>{failure?errorText(failure):'Opening your Library…'}</p></main>;
 }
