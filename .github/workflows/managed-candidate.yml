@@ -222,7 +222,7 @@ jobs:
           retention-days: 7
 
   installed:
-    name: Installed Core and Library (${{ matrix.platform }})
+    name: Installed Core and Library (${{ matrix.platform }}, ${{ matrix.host }})
     needs: [plan, feed]
     strategy:
       fail-fast: false
@@ -230,12 +230,28 @@ jobs:
         include:
           - runner: macos-15
             platform: macos-arm64
+            host: baseline
           - runner: ubuntu-24.04
             platform: linux-glibc-x86_64
+            host: baseline
           - runner: ubuntu-24.04-arm
             platform: linux-glibc-aarch64
+            host: baseline
           - runner: windows-2025
             platform: windows-x86_64
+            host: baseline
+          - runner: macos-15
+            platform: macos-arm64
+            host: candidate
+          - runner: ubuntu-24.04
+            platform: linux-glibc-x86_64
+            host: candidate
+          - runner: ubuntu-24.04-arm
+            platform: linux-glibc-aarch64
+            host: candidate
+          - runner: windows-2025
+            platform: windows-x86_64
+            host: candidate
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     defaults:
@@ -260,6 +276,8 @@ jobs:
           name: sovereign-managed-feed-${{ github.run_id }}
           path: ${{ runner.temp }}/sovereign-managed-feed
       - name: Install the frozen Core and separate public owner dependencies
+        env:
+          HOST_PROFILE: ${{ matrix.host }}
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/sovereign-installed"
@@ -273,13 +291,14 @@ jobs:
             find "$RUNNER_TEMP/sovereign-managed-feed" -type f -exec chmod 600 {} +
           fi
           echo "WORK=$work" >> "$GITHUB_ENV"
-          repository=$(jq -r .repository managed/skulk-baseline.json)
-          commit=$(jq -r .commit managed/skulk-baseline.json)
+          repository=$(jq -r .repository "managed/skulk-$HOST_PROFILE.json")
+          commit=$(jq -r .commit "managed/skulk-$HOST_PROFILE.json")
           [ "$repository" = Foxlight-Foundation/Skulk ]
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
           git init -q "$work/core"
           git -C "$work/core" fetch -q --depth=1 "https://github.com/$repository.git" "$commit"
           git -C "$work/core" checkout -q FETCH_HEAD
+          test "$(git -C "$work/core" rev-parse HEAD)" = "$commit"
           uv sync --project "$work/core" --frozen --managed-python
           UV_PROJECT_ENVIRONMENT="$work/public-runtime" uv sync --project managed --frozen --managed-python --group qualification
           core_py="$work/core/.venv/bin/python"
@@ -302,6 +321,13 @@ jobs:
               "extraPaths": [str(work / "core/src"), str(pub_site)],
           }
           (work / "pyrightconfig.json").write_text(json.dumps(config))
+          PYTHON
+          "$core_py" -I - "managed/skulk-$HOST_PROFILE.json" <<'PYTHON'
+          import json, os, sys, tomllib
+          from pathlib import Path
+          target = json.loads(Path(sys.argv[1]).read_text())
+          metadata = tomllib.loads((Path(os.environ["WORK"]) / "core/pyproject.toml").read_text())
+          assert metadata["project"]["version"] == target["version"]
           PYTHON
           "$core_pyright" --project "$work/pyrightconfig.json" --pythonpath "$core_py"
       - name: Exercise actual installed child and real durable Core job

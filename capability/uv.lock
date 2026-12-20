@@ -235,7 +235,7 @@ requires-dist = [
 
 [[package]]
 name = "foxlight-model-preservation"
-version = "0.41.1"
+version = "1.1.0"
 source = { editable = "../" }
 dependencies = [
     { name = "cryptography" },
@@ -275,7 +275,7 @@ dev = [
 
 [[package]]
 name = "foxlight-preservation-library"
-version = "0.38.1"
+version = "1.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
