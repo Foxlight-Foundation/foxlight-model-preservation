@@ -1,6 +1,11 @@
 name: Independent Linux desktop
 on:
   workflow_call:
+    inputs:
+      test_checkout:
+        description: Exercise an untagged upgrade without staging any release artifacts
+        type: boolean
+        default: false
   push:
     paths: ['desktop/linux/**', 'desktop/macos/cli/native-cli.py', 'scripts/build_linux.py', 'scripts/build_macos.py', 'scripts/qualify_linux.py', 'scripts/release_linux.py', 'tests/test_linux_publication.py', 'tests/test_linux_desktop.py', '.github/workflows/linux-desktop.yml']
   pull_request:
@@ -22,6 +27,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -30,7 +37,36 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-gi python3-pyatspi at-spi2-core gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb dbus-x11 zstd desktop-file-utils
-      - name: Fetch only pinned public inputs and hash-locked wheels
+      - name: Build the Library install archive from this checkout
+        if: inputs.test_checkout
+        run: |
+          set -euo pipefail
+          uv build --project capability --out-dir /tmp/library
+          uv build --wheel --out-dir /tmp/core
+          python scripts/release_install.py --project capability --dist /tmp/library --revision "$GITHUB_SHA" --desktop-core-wheel /tmp/core/*.whl
+          # The checkout lane uses the next private installer identity. Leave
+          # the pinned lane and the public release record unchanged.
+          python - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          path = pathlib.Path('desktop/linux/inputs.json')
+          lock = json.loads(path.read_bytes())
+          archive, = pathlib.Path('/tmp/library').glob('*-install.zip')
+          with zipfile.ZipFile(archive) as z:
+              software = json.loads(z.read('INSTALL.json'))
+          assert software['source_revision'] == os.environ['GITHUB_SHA']
+          assert software['version'] == '1.1.0'
+          assert int(lock['revision']) < 26
+          lock.update(version=software['version'], revision='26', library={
+              'url': archive.as_uri(),
+              'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
+              'source_revision': software['source_revision'],
+          })
+          path.write_text(json.dumps(lock, indent=2) + '\n')
+          PY
+          # The builder records a clean local recipe commit separately from
+          # the source revision in INSTALL.json. Never push this commit.
+          git -c user.name=QA -c user.email=qa@example.invalid commit -m 'Local upgrade recipe' -- desktop/linux/inputs.json
+      - name: Fetch pinned inputs and hash-locked wheels
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
         run: |
@@ -57,6 +93,24 @@ jobs:
           desktop-file-validate /tmp/sovereign-linux-a/package/usr/share/applications/ai.foxlight.Sovereign.desktop
           test "$(find /tmp/sovereign-linux-a/package/DEBIAN -type f -printf '%f\n' | sort | tr '\n' ' ')" = 'conffiles control postinst postrm '
           test -z "$(find /tmp/sovereign-linux-a/package -iname '*systemd*' -o -iname '*cron*')"
+      - name: Start the upgrade with the published 1.0.0 package
+        if: inputs.test_checkout
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          case "$ARCHITECTURE" in
+            amd64) digest=7009dba57e35bd0acbdada4286da0da2ea9a16429488f4c83cdcf709fa5f47d2 ;;
+            arm64) digest=f79baaa3a5b70cd7fe83eefcf26e04d3f4c9c14d1571d05307581e282f624c97 ;;
+            *) exit 1 ;;
+          esac
+          curl -fsSL --proto '=https' --max-time 120 "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/sovereign-linux-v1.0.0-23/foxlight-sovereign_1.0.0-23_${ARCHITECTURE}.deb" -o /tmp/previous.deb
+          echo "$digest  /tmp/previous.deb" | sha256sum -c -
+          sudo apt-get install -y /tmp/previous.deb
+          test "$(dpkg-query -W -f='${Version}' foxlight-sovereign)" = 1.0.0-23
+          cd /tmp
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 -I -B "$GITHUB_WORKSPACE/scripts/qualify_linux.py" --directory /tmp/previous-session
+          find previous-session/native-library -type f -exec sha256sum {} + > previous-checksums
+          test -s previous-checksums
       - name: Install the actual package and exercise its native session
         run: |
           cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns > /tmp/sovereign-userns-before
@@ -64,6 +118,15 @@ jobs:
           sudo apt-get install -y /tmp/sovereign-linux-a/*.deb
           cd /tmp
           dbus-run-session -- xvfb-run -a /usr/bin/python3 -I -B "$GITHUB_WORKSPACE/scripts/qualify_linux.py" --directory /tmp/sovereign-linux-qualification
+      - name: Verify the installed upgrade and previous Library
+        if: inputs.test_checkout
+        run: |
+          test "$(dpkg-query -W -f='${Version}' foxlight-sovereign)" = 1.1.0-26
+          cd /tmp
+          sha256sum --quiet -c previous-checksums
+          sha256sum sovereign-linux-a/*.deb
+          wc -c sovereign-linux-a/*.deb
+          cat sovereign-linux-qualification/qualification.json
       - name: Uninstall retains exact user-owned files
         run: |
           python - <<'PY'
@@ -86,7 +149,7 @@ jobs:
           record.write_text(json.dumps(evidence, indent=2) + '\n')
           PY
       - name: Stage one flat candidate inventory for release intake
-        if: always()
+        if: always() && !inputs.test_checkout
         run: |
           python3 - <<'PYTHON'
           import pathlib, shutil
@@ -100,12 +163,13 @@ jobs:
                   shutil.copyfile(path, destination / path.name)
           PYTHON
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !inputs.test_checkout
         with:
           name: sovereign-linux-${{ matrix.architecture }}-candidate
           path: /tmp/sovereign-linux-artifact/*
 
   intake:
+    if: ${{ !inputs.test_checkout }}
     name: Qualified package-pair publication intake
     needs: candidate
     runs-on: ubuntu-24.04
