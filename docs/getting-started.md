@@ -51,8 +51,9 @@ Existing saved models reopen in **Library**.
    and **Produces**: understanding a picture differs from generating one. Check
    the supplied description and limitations. A signed listing does not test the
    model's quality or whether it runs on your computer.
-3. Choose a file version supported by your intended model application. Different
-   formats and precisions are alternatives, not parts you must all download.
+3. Check the suggested version. For a different format, size or quantization,
+   open **Versions and files**. If you already have the exact selection,
+   **Open in Library** takes you to that copy. Other versions stay available.
    Find shows only listings Sovereign can save completely. Turn on **Also show
    listings Sovereign can't save yet** to see the others; a supplier can still
    be offline.
@@ -60,7 +61,8 @@ Existing saved models reopen in **Library**.
    required companions, download size and free working space. Download size is
    storage, not runtime memory. If a licence has conditions, such as
    non-commercial use, tick its acceptance under **Terms to accept**.
-5. Choose **Keep a copy** at the bottom of the review to start. **Activity**
+5. Confirm the selection in the review. For a network download, choose
+   **Start download** when it appears. **Activity**
    shows the work and outcome. Files and signatures are checked before a
    complete copy appears in Library. A failed check cannot be bypassed. Saving
    starts no sharing or model code.
@@ -90,33 +92,40 @@ asks again.
 
 ### Search sources
 
-Find searches the saved Foxlight listings on your device. Beside the search box,
-**Also search** has two switches:
+Find searches the saved Foxlight listings on your device.
+Under **Also search**, choose which sites may receive your search.
 
-- **Hugging Face** is on by default, so any public model there can be kept, not
-  only the saved listings. Your search words go to huggingface.co. Nothing is
-  sent until you type a search.
+- **Hugging Face** is on by default. Your search words go to huggingface.co.
+  You can find public models beyond the saved listings.
 - **Pirate Face** is off by default. Pirate Face lists community torrents of
   Hugging Face models, including models Hugging Face has removed. With it on,
   your search words go to pirateface.co.
+- On versions with **OpenFace**, turn it on to search its catalog or check
+  an [OpenFace model link](openface.md). It starts off. A link can point to
+  the current version, so check the version and files before saving. If the
+  link specifies an exact revision, Find checks that revision.
 
-Under **Settings → Search sources and privacy** the source preview has two
-separate choices for public BitTorrent peers. Both start off on a new install.
+Under **Settings → Search sources and privacy** you can choose which
+peer networks may supply files. Peer downloads start off on a new install.
 
 - **Sovereign peer downloads** lets Find read peer listings and lets saves
   download matching files from Sovereign peers.
 - **Pirate Face downloads** lets saves use Pirate Face torrents. Searching
   Pirate Face and requesting a rescue remain separate choices.
+- **OpenFace peer downloads** lets you receive matching files from OpenFace peers.
+  You can search OpenFace with peer downloads off.
 
 Peers can see your computer's address. Receiving never uploads model data or
 turns on sharing. Earlier hosts show **Swarm downloads**. When upgrading, your
 existing choice stays with Pirate Face. To use Sovereign peer listings and
 downloads, turn on the new Sovereign switch separately.
 
-You can also paste references straight into **Find**. Sovereign classifies the
-input offline: Hugging Face URLs or `owner/model` names, Pirate Face URLs, exact
-manifest IDs, and local folder or file paths open the matching file picker,
-community-mirror lookup, Library entry, or local adoption screen directly.
+Paste a model link into **Find** to check it. An OpenFace link goes only to
+the selected OpenFace catalog. A filename such as `model.gguf` searches the
+sites you enabled. If you paste a local path such as `/models/model.gguf`,
+Find keeps it private unless you explicitly choose **Search online** for
+that text. To add files from your computer, use **Library**.
+
 BitTorrent magnet links, IPFS CIDs, cloud bucket URIs, and raw mirror URLs are
 shown as recognized-reference cards (displaying their parsed infohash or CID and
 pointing you to the matching verified flow, since Sovereign requires exact
@@ -206,21 +215,47 @@ Original files and older backups remain under your control.
 
 ## Use a saved model in a local runner
 
-Sovereign keeps models as verified files and never installs or starts inference
-on its own. When you are ready to run a model, open **Library** and choose
-**Use this model** on a saved copy:
+Saving a copy does not run it. When you are ready, open **Library**,
+find the version you want and choose **Use this model**.
 
-1. Sovereign detects installed local runtimes and lists **Skulk** first,
-   followed by **Ollama**, **llama.cpp**, **LM Studio**, **MLX**, or **Any
-   inference platform (plain folder)**.
-2. Choose a target platform and an optional new destination folder (leave it
-   blank to create a fresh folder inside Sovereign's handoffs directory;
-   existing folders are never overwritten).
-3. Sovereign verifies every byte and materializes an isolated handoff folder
-   with `.sovereign-handoff.json`, helper files (such as a `Modelfile` for
-   Ollama), and copyable run commands. On APFS (macOS) and Btrfs/XFS (Linux) on
-   the same filesystem, files are cloned with copy-on-write so no extra disk
-   blocks are used while your Library stays completely isolated.
+### Start it in Skulk
+
+With Sovereign 1.1 and a compatible Skulk 2.6 installation, you can use an
+eligible text model directly.
+
+1. If Skulk is closed, you can open it yourself or choose **Allow and start**
+   when prompted. Sovereign remembers that choice. You can turn off
+   **Start Skulk when I use a model** in **Settings → Skulk** later.
+2. Check the cluster name before you choose **Connect to Skulk**. This lets
+   Skulk show eligible Library copies in Model Store. You still decide
+   which model to start.
+3. Check the exact copy. Choose **Use in Skulk** for a matching registry
+   model. For an eligible copy signed by your Library, **Approve and start**
+   adds it to Skulk as a custom model and starts it. Wait for **Ready in Skulk**.
+
+Keep the Library drive connected. If a start fails, check the space on the
+destination computer and the memory available to Skulk, then choose
+**Check again**. A check alone does not start a model. You can
+disconnect your Library in **Settings → Skulk** to stop new requests. Models
+already imported into Skulk stay there.
+
+### Use another app or prepare a folder
+
+Choose **Other apps** or **Other apps & folders** if prompted. Pick a
+runtime or a plain folder. Choose a new folder or leave the destination
+blank. Sovereign verifies the files and prepares a separate folder with
+instructions for that runtime. It never overwrites an existing folder.
+Allow space for a full copy if your drive cannot share the file data.
+This works without connecting to Skulk.
+
+### If you saved a model in Sovereign 1.0
+
+Before upgrading, save a recovery kit on another drive and keep a backup of
+your original Library. In 1.1, open **Library** and check the version you
+saved. Some older copies lack enough information for Skulk to run them
+directly. You can still prepare a folder without downloading the model again.
+If you return to 1.0, use the pre-upgrade backup. Keep the newer Library
+separate so that you can recover copies you added after upgrading.
 
 ## Your Library and Settings
 
