@@ -411,6 +411,8 @@ test('one Keep a copy chooses Hugging Face and pins only the matching archive',a
     }
   }
   await keep.click();
+  await expect(page.getByText('private on this device',{exact:false})).toBeVisible();
+  await expect(page.getByText('private on your model store host',{exact:false})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Start download'})).toBeEnabled();
   expect(state.requests).toEqual([{kind:'receive',origin:'hub',repository:repo,revision,files:['Q4.gguf'],openface_ids:[first],openface_source:state.source}]);
   expect(state.starts).toBe(0);
@@ -1017,6 +1019,9 @@ test('managed Find accepts a pinned link before registry setup and preserves cat
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await keep.click();
   await expect(page.getByRole('button',{name:'Start download'})).toBeDisabled();
+  await expect(page.getByText('The site hosting the files can see the model store host’s internet address',{exact:false})).toBeVisible();
+  await expect(page.getByText('private on your model store host',{exact:false})).toBeVisible();
+  await expect(page.getByText('private on this device',{exact:false})).toHaveCount(0);
   expect(state.requests).toEqual([{kind:'receive',origin:'openface',selection_id:second,expected_source:state.source}]);
   await page.keyboard.press('Escape');
   await page.getByText('Sources you follow',{exact:true}).click();
@@ -1041,6 +1046,19 @@ test('managed Find and Activity both open the exact saved copy after a reload',a
   await page.getByRole('button',{name:'Open in Library'}).click();
   await expect(page.getByRole('article',{name:copy.name})).toBeFocused();
   expect(state.plans).toBe(0);
+});
+
+test('managed Activity shows an empty state only when both job lists are empty',async({page})=>{
+  await managedFind(page);
+  await page.getByRole('button',{name:'Activity',exact:true}).click();
+  await expect(page.getByText('Nothing running',{exact:true})).toBeVisible();
+  const job={job_id:second,name:repo,kind:'receive',state:'running',progress:{done:0,total:100}};
+  await page.route('**/api/desktop-find-page',r=>r.fulfill({json:{jobs:[job],copies:[],library:{available:true}}}));
+  await page.reload();
+  await page.getByRole('button',{name:'Activity',exact:true}).click();
+  await expect(page.getByRole('heading',{name:repo,exact:true})).toBeVisible();
+  await expect(page.getByText('Nothing running',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('heading',{level:1,name:'Activity'})).toHaveCount(1);
 });
 
 test('managed Library explains a disconnected store without offering standalone settings',async({page})=>{

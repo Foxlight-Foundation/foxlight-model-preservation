@@ -176,8 +176,9 @@ function CoreApp() {
     </div></header>
     <main id="library-main" className="sk-main" inert={Boolean(sheet)}>
       <PageBanner/>
+      {page&&area==='activity'&&<div className="sk-page-head"><div><h1 id="activity-title">Activity</h1><p>You can close this page. Skulk keeps working.</p></div></div>}
       {page?.sovereign_find==='sovereign.find.v1'&&(area==='find'||area==='library'||area==='activity')&&
-        <Sovereign managed={{area,navigate}}/>}
+        <Sovereign managed={{area,navigate,emptyActivity:page.jobs.length===0?<EmptyActivity/>:null}}/>}
       {!page ? <div className="sk-loading" aria-busy={!(error||loadError)}><SovereignBrand theme={theme} symbol/><p>{(error||loadError)?'Library unavailable.':'Opening your Library…'}</p></div>
       : area==='find' ? page.sovereign_find==='sovereign.find.v1'
         ? <Details summary="Sources you follow"><Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/></Details>
@@ -247,12 +248,15 @@ function CopyRow({copy,label,enabled,checkLabel,onCheck,onKit,onPublish}:{copy:C
 }
 
 /** Activity: Core-owned jobs, live work first. */
+function EmptyActivity(){
+  return <Empty icon="activity" title="Nothing running">Jobs you start appear here, and keep going even if you close this page.</Empty>;
+}
+
 function ActivityArea({page,busy,available,onCancel,onCheck,onReclaim,onRetry,onReceive,onSharing,onInspect}:{page:Page;busy:boolean;available:(locationId:string|undefined)=>boolean;onCancel:(job:Job)=>void;onCheck:(job:Job)=>void;onReclaim:(job:Job)=>void;onRetry:(job:Job)=>void;onReceive:(job:Job)=>void;onSharing:()=>void;onInspect:(job:Job)=>void}) {
   const card=(job:Job)=>job.kind==='http_share'||job.kind==='torrent_share'||job.kind==='peer_share'?<SharingSession key={job.job_id} job={job} busy={busy} onStop={()=>onCancel(job)}/>:<JobCard key={job.job_id} job={job} page={page} busy={busy} available={available} onCancel={onCancel} onCheck={onCheck} onReclaim={onReclaim} onRetry={onRetry} onReceive={onReceive} onSharing={onSharing}/>;
   const live=page.jobs.filter(active),rest=page.jobs.filter(job=>!active(job));
   return <section aria-labelledby="activity-title">
-    <div className="sk-page-head"><div><h1 id="activity-title">Activity</h1><p>Jobs run in Skulk Core. Closing this page doesn’t stop them.</p></div></div>
-    {page.jobs.length===0&&<Empty icon="activity" title="Nothing running">Jobs you start appear here, and keep going even if you close this page.</Empty>}
+    {page.sovereign_find!=='sovereign.find.v1'&&page.jobs.length===0&&<EmptyActivity/>}
     {live.length>0&&<><Label as="h2">In progress · {live.length}</Label><div className="sk-cards">{live.map(card)}</div></>}
     {rest.length>0&&<><Label as="h2">Earlier</Label><div className="sk-cards">{rest.map(card)}</div></>}
     <TemporaryJobs page={page} busy={busy} onReview={onInspect}/>
