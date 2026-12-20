@@ -106,7 +106,7 @@ from ..storage import (
     writer_lock,
 )
 from ..transfer import SourcesExhausted, TransferPolicy, fetch_object
-from . import adaptive, openface_receive, skulk_link, skulk_start
+from . import adaptive, openface_receive, skulk_link, skulk_start, source_choice
 from .adopt import (
     confirm_local_hf_origin,
     discover_local_models,
@@ -429,6 +429,7 @@ class LocalOwner:
                         atomic_bytes(self._root, "journal-before-v2.json", raw)
             except FileNotFoundError:
                 self._journal = Journal()
+                source_choice.initialize(self._root)
             self._journal = self._journal.model_copy(
                 update={
                     "jobs": tuple(
@@ -922,10 +923,13 @@ class LocalOwner:
             return {
                 "host_kind": "sovereign",
                 "software": installed_software(),
+                "source_choice_pending": source_choice.pending(self._root),
+                "pirate_face_tracker": self.pirate_face_enabled("tracker"),
                 "hub_search": self.hub_search_enabled(),
                 "skulk_start": self._enabled(skulk_start.PERMISSION),
                 **self.openface.read(),
                 "openface_swarm": self._enabled("openface-swarm.json"),
+                "openface_tracker": self._enabled("openface-tracker.json"),
                 "library": library,
                 "pirate_face_search": self.pirate_face_enabled(),
                 "pirate_face_swarm": self.pirate_face_enabled("swarm"),
@@ -2222,11 +2226,48 @@ class LocalOwner:
         library_result = self._library_control(action, body)
         if library_result is not None:
             return library_result
-        if action in {"pirate-face-swarm", "sovereign-swarm", "openface-swarm"}:
+        if action == "browse-sources":
+            if set(body) != {"choice"}:
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                source_choice.choose(self._root, body["choice"])
+            return {"source_choice_pending": False}
+        if action in {
+            "pirate-face-tracker",
+            "pirate-face-swarm",
+            "sovereign-swarm",
+            "openface-swarm",
+            "openface-tracker",
+        }:
             if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
                 raise PreservationError("invalid_control")
             with self._lock:
                 self._check()
+                if (
+                    action == "openface-tracker"
+                    and body["enabled"]
+                    and not (
+                        self._enabled("openface-swarm.json")
+                        and openface_receive.official_search(self.openface)
+                    )
+                ):
+                    raise PreservationError("invalid_control")
+                if (
+                    action == "pirate-face-tracker"
+                    and body["enabled"]
+                    and not self.pirate_face_enabled("swarm")
+                ):
+                    raise PreservationError("invalid_control")
+                if (
+                    action in {"openface-swarm", "pirate-face-swarm"}
+                    and not body["enabled"]
+                ):
+                    atomic_bytes(
+                        self._root,
+                        action.removesuffix("-swarm") + "-tracker.json",
+                        identity_json({"enabled": False}),
+                    )
                 atomic_bytes(
                     self._root,
                     f"{action}.json",
@@ -4186,8 +4227,16 @@ class LocalOwner:
             work,
             sovereign=self.sovereign_swarm_enabled,
             pirate_face=lambda: self.pirate_face_enabled("swarm"),
+            pirate_tracker=lambda: (
+                self.pirate_face_enabled("swarm")
+                and self.pirate_face_enabled("tracker")
+            ),
             openface=openface_receive.routes(
-                self.openface, plan, work, lambda: self._enabled("openface-swarm.json")
+                self.openface,
+                plan,
+                work,
+                lambda: self._enabled("openface-swarm.json"),
+                tracker=lambda: self._enabled("openface-tracker.json"),
             ),
         )
         try:
@@ -4327,6 +4376,8 @@ class LocalOwner:
     def _enabled(self, name: str) -> bool:
         try:
             value = strict_json(read_metadata(self._root, name))
+        except FileNotFoundError:
+            return source_choice.included(self._root, name)
         except (OSError, PreservationError):
             return False
         return isinstance(value, dict) and value.get("enabled") is True

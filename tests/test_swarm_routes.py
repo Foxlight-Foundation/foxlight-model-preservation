@@ -118,7 +118,7 @@ def offers(tmp_path, monkeypatch):
         )
 
     class Peer:
-        def __init__(self, listing, work):
+        def __init__(self, listing, work, *, pirate_tracker=None, pirate_web_seed=None):
             self.identity = (
                 listing[SHA][0] if isinstance(listing, dict) else listing.infohash
             )

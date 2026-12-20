@@ -7,12 +7,12 @@ const observed='2026-12-12T23:00:00Z';
 const row=(selection_id=first,rev=revision)=>({selection_id,repository:repo,revision:rev,subset:selection_id===first?'':'weights-p001-of-002',part_index:selection_id===first?0:1,part_total:selection_id===first?0:2,size_bytes:2048,reported_full_copies:0,reported_partial_copies:null,observed_at:observed});
 
 async function fixture(page:Page,{supported=true,links=false,enabled=false,otherSources=true,downloads=undefined as boolean|undefined,variants=false}={}){
-  const state={links:[] as Record<string,unknown>[],enabled,hub:otherSources,pirate:otherSources,downloads,requests:[] as Record<string,unknown>[],started:[] as Record<string,unknown>[],source:'https://openface.co',searches:[] as Record<string,unknown>[],reviews:[] as Record<string,unknown>[],cancelled:[] as string[],plans:0,starts:0,refreshes:0,clears:0};
+  const state={tracker:false,links:[] as Record<string,unknown>[],enabled,hub:otherSources,pirate:otherSources,downloads,requests:[] as Record<string,unknown>[],started:[] as Record<string,unknown>[],source:'https://openface.co',searches:[] as Record<string,unknown>[],reviews:[] as Record<string,unknown>[],cancelled:[] as string[],plans:0,starts:0,refreshes:0,clears:0};
   await page.route('**/api/**',async route=>{
     const action=new URL(route.request().url()).pathname.split('/api/')[1],body=route.request().postData()?route.request().postDataJSON():{};
     let json:unknown={};
     switch(action){
-      case 'library':json={host_kind:'sovereign',openface_swarm:state.downloads,copies:[],jobs:[],next_offset:null,hub_search:state.hub,pirate_face_search:state.pirate,pirate_face_swarm:false,sovereign_swarm:false,...(supported?{openface_links:links,openface_discovery:true,openface_search:state.enabled,openface_source:state.source}:{})};break;
+      case 'library':json={host_kind:'sovereign',openface_tracker:state.tracker,openface_swarm:state.downloads,copies:[],jobs:[],next_offset:null,hub_search:state.hub,pirate_face_search:state.pirate,pirate_face_swarm:false,sovereign_swarm:false,...(supported?{openface_links:links,openface_discovery:true,openface_search:state.enabled,openface_source:state.source}:{})};break;
       case 'desktop-search':json={catalog_id:'c'.repeat(64),results:[],total:0,next_offset:null};break;
       case 'desktop-source-read':json={sources:[]};break;
       case 'desktop-source-search':case 'desktop-copy-search':json={results:[],total:0,stored_total:0,next_offset:null};break;
@@ -33,7 +33,8 @@ async function fixture(page:Page,{supported=true,links=false,enabled=false,other
       }
       case 'desktop-openface-cancel':state.cancelled.push(body.request_id);json={cancel_requested:true};break;
       case 'desktop-openface-cache-clear':state.clears++;json={cleared:true};break;
-      case 'desktop-openface-swarm':state.downloads=body.enabled;json={openface_swarm:state.downloads};break;
+      case 'desktop-openface-tracker':state.tracker=body.enabled;json={openface_tracker:state.tracker};break;
+      case 'desktop-openface-swarm':state.downloads=body.enabled;if(!body.enabled)state.tracker=false;json={openface_swarm:state.downloads};break;
       case 'desktop-hub-review':json={repository:repo,revision,variants:variants?['Q4.gguf','Q8.gguf']:[],files:[{path:'Q4.gguf',size_bytes:1024},{path:'Q8.gguf',size_bytes:2048}],default_files:[body.variant||'Q4.gguf']};break;
       case 'desktop-plan':
         state.plans++;state.requests.push(body);
@@ -989,20 +990,22 @@ test('late search results preserve a file choice already in progress',async({pag
   expect(state.plans).toBe(0);
 });
 
-async function managedFind(page:Page, saved=false, available=true){
+async function managedFind(page:Page, saved=false, available=true, pending=false){
+  const choices:string[]=[];
   const state=await fixture(page,{links:true,enabled:true,downloads:false});
+  await page.route('**/api/desktop-browse-sources',r=>{choices.push(r.request().postDataJSON().choice);pending=false;return r.fulfill({json:{}});});
   const copy={...savedArchive,saved_selection:{openface:first}};
   const jobs=saved?[{job_id:second,kind:'receive',state:'succeeded',name:repo,copy_id:copy.copy_id}]:[];
   const copies=saved?[copy]:[];
   await page.route('**/api/library*',r=>r.fulfill({json:{sovereign_find:'sovereign.find.v1',locations:[],models:[],jobs:[],copies:[],next_offset:null}}));
-  await page.route('**/api/desktop-find-page',r=>r.fulfill({json:{copies,jobs,library:{available},openface_links:true,openface_discovery:true,openface_search:true,openface_swarm:state.downloads,hub_search:state.hub,pirate_face_search:state.pirate,sovereign_swarm:false,pirate_face_swarm:false,next_offset:null}}));
+  await page.route('**/api/desktop-find-page',r=>r.fulfill({json:{copies,jobs,source_choice_pending:pending,library:{available},openface_links:true,openface_discovery:true,openface_search:true,openface_source:state.source,openface_tracker:state.tracker,openface_swarm:state.downloads,hub_search:state.hub,pirate_face_search:state.pirate,sovereign_swarm:false,pirate_face_swarm:false,next_offset:null}}));
   await page.route('**/api/desktop-copy-search',r=>r.fulfill({json:{results:copies,total:copies.length,stored_total:copies.length,next_offset:null}}));
   await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:null,results:[],total:0,next_offset:null}}));
   await page.route('**/api/discovery-read',r=>r.fulfill({json:{sources:[],jobs:[],next_offset:null}}));
   await page.route('**/api/discovery-search',r=>r.fulfill({json:{results:[],next_offset:null}}));
   await page.goto('/');
   await page.getByRole('button',{name:'Find',exact:true}).click();
-  return {state,copy};
+  return {state,copy,choices};
 }
 
 test('managed Find accepts a pinned link before registry setup and preserves catalog controls',async({page})=>{
@@ -1116,4 +1119,42 @@ test('managed Find never sends an OpenFace URL to other sources or substitutes a
   expect(seen.filter(body=>body.includes('openface.co')||body.includes(repo))).toEqual([]);
   await expect(page.getByRole('button',{name:'Keep a copy'})).toHaveCount(0);
   expect(state.plans).toBe(0);
+});
+
+for(const managed of [false,true]){
+  test(`OpenFace tracker is a separate download choice in ${managed?'managed Find':'Settings'}`,async({page})=>{
+    const state=managed?(await managedFind(page)).state:await fixture(page,{enabled:true,downloads:false});
+    if(managed)await page.getByText('Peer downloads',{exact:true}).click();
+    else{
+      await page.goto('/');
+      await page.getByRole('button',{name:'Settings',exact:true}).first().click();
+    }
+    const peers=page.getByRole('switch',{name:'OpenFace peer downloads'});
+    const tracker=page.getByRole('switch',{name:'Ask OpenFace for more peers'});
+    await expect(tracker).toHaveCount(0);
+    await peers.click();
+    await expect(tracker).not.toBeChecked();
+    await expect(page.getByText(/OpenFace’s tracker can help/)).toBeVisible();
+    await tracker.click();
+    await expect(tracker).toBeChecked();
+    await tracker.click();
+    await expect(tracker).not.toBeChecked();
+    await expect(peers).toBeChecked();
+    await tracker.click();
+    await expect(tracker).toBeChecked();
+    await peers.click();
+    await expect(tracker).toHaveCount(0);
+    expect(state.tracker).toBe(false);
+    expect(state.starts).toBe(0);
+  });
+}
+
+test('managed first browse names the shared host before choosing sources',async({page})=>{
+  const {choices}=await managedFind(page,false,true,true);
+  await expect(page.getByText(/everyone using this store/)).toBeVisible();
+  await expect(page.getByText(/OpenFace and Pirate Face trackers/)).toBeVisible();
+  expect(choices).toEqual([]);
+  await page.getByRole('button',{name:'Use all sources'}).click();
+  await expect(page.getByRole('searchbox',{name:'Search models'})).toBeVisible();
+  expect(choices).toEqual(['all']);
 });

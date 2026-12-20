@@ -305,3 +305,96 @@ def test_alternate_torrent_replaces_wrong_bytes_at_the_same_path(tmp_path, monke
         sources.close()
         peer.pause()
     assert destination.read_bytes() == expected
+
+
+def test_openface_tracker_only_accepts_public_peers():
+    from foxlight_model_preservation.swarm import _public_peers
+
+    rules = _public_peers(torrent_engine())
+    for ip in (
+        "127.0.0.1",
+        "169.254.1.1",
+        "10.0.0.1",
+        "192.168.1.1",
+        "100.64.0.1",
+        "::1",
+        "fc00::1",
+        "fe80::1",
+        "::ffff:127.0.0.1",
+    ):
+        assert rules.access(ip) == 1
+    assert rules.access("8.8.8.8") == rules.access("2606:4700:4700::1111") == 0
+
+
+@pytest.mark.parametrize("provider", ["openface", "pirate"])
+def test_tracker_lookup_is_temporary_even_during_a_stall(
+    tmp_path, monkeypatch, provider
+):
+    import socket
+
+    from foxlight_model_preservation import swarm as native
+
+    _, contents, swarm = repository(tmp_path)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tracker:
+        tracker.bind(("127.0.0.1", 0))
+        tracker.setblocking(False)
+        address = f"udp://127.0.0.1:{tracker.getsockname()[1]}/announce"
+        monkeypatch.setattr(native, f"_{provider.upper()}_TRACKER", address)
+        monkeypatch.setattr(native, "_public_peers", lambda e: e.ip_filter())
+        seen = []
+
+        def allowed():
+            try:
+                data, _ = tracker.recvfrom(1024)
+            except BlockingIOError:
+                return True
+            seen.append(data)
+            return False
+
+        receiver = SwarmReceiver(
+            swarm,
+            tmp_path / "stage",
+            settings=SETTINGS,
+            **{provider + "_tracker": allowed},
+            stall_seconds=3,
+        )
+        try:
+            with pytest.raises(native.SourcesExhausted, match="swarm_unavailable"):
+                receiver.fetch(
+                    "config.json",
+                    hashlib.sha256(contents["config.json"]).hexdigest(),
+                    tmp_path / "received",
+                    OperationControl(),
+                    deadline=time.monotonic() + 10,
+                )
+            assert seen
+            assert not receiver._handle.trackers()
+            assert receiver._handle.status().total_payload_upload == 0
+        finally:
+            receiver.close()
+
+
+def test_untrusted_transport_hints_never_reach_the_session(tmp_path):
+    from dataclasses import replace
+
+    _, _, swarm = repository(tmp_path)
+    engine = torrent_engine()
+    top = engine.bdecode(swarm.data)
+    top[b"announce"] = b"udp://127.0.0.1:9999/announce"
+    top[b"announce-list"] = [[top[b"announce"]]]
+    top[b"url-list"] = [b"http://127.0.0.1:9999/"]
+    top[b"httpseeds"] = [b"http://127.0.0.1:9999/"]
+    receiver = SwarmReceiver(
+        replace(swarm, data=bytes(engine.bencode(top))),
+        tmp_path / "stage",
+        settings=SETTINGS,
+        pirate_web_seed="https://pirateface.co/api/ws/test/weights/" + ("b" * 40) + "/",
+    )
+    try:
+        receiver._start()
+        handle = receiver._handle
+        assert not handle.trackers()
+        assert not handle.url_seeds()
+        assert not handle.http_seeds()
+    finally:
+        receiver.close()

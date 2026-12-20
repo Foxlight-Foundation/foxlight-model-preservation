@@ -4,12 +4,23 @@ import {Callout,CopyButton,Details,Icon,Mono,Sheet,Step} from './ui';
 
 interface RecoveryInfo {name:string;manifest_id:string;threshold:number;keys:string[];revoked_keys:string[]}
 
-/** First-launch choices are navigation only; only Browse requests public metadata. */
-export function NewcomerChoices({busy,onBrowse,onRecover,onReceive}:{busy:boolean;onBrowse:()=>void;onRecover:()=>void;onReceive:()=>void}) {
+/** Disclosure before enabling external searches and public receive routes. */
+export function SourceIntro({busy,managed=false,choose}:{busy:boolean;managed?:boolean;choose:(all:boolean)=>void}){
+  return <article className="sk-card">
+    <Icon name="search" size={24}/><h3>Find more models</h3>
+    <p>Search Sovereign and send search words to Hugging Face, OpenFace and Pirate Face.</p>
+    <p>Public peers can see {managed?'the store host’s':'your'} IP address. When downloading, OpenFace and Pirate Face trackers can see that address, the model and transfer progress.</p>
+    <p className="sk-hint">Sharing stays off. {managed?'This changes Find for everyone using this store.':'Change sources anytime in Settings.'}</p>
+    <div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>choose(true)}>Use all sources</button>
+    <button className="sk-btn" disabled={busy} onClick={()=>choose(false)}>Choose sources</button></div>
+  </article>;
+}
+
+export function NewcomerChoices({busy,onBrowse,onRecover,onReceive,choose}:{choose?:(all:boolean)=>void;busy:boolean;onBrowse:()=>void;onRecover:()=>void;onReceive:()=>void}) {
   return <section className="sk-start" aria-label="Start with Sovereign">
     <div className="sk-start-intro"><h2>What would you like to do?</h2><p>Keep a complete model, including its companion files and original documents. No account or Skulk needed.</p></div>
     <div className="sk-start-options">
-      <article className="sk-card"><Icon name="search" size={24}/><h3>Find something useful</h3><p>Browse descriptions for writing, images, voice and more. Choose a model before any model files download.</p><button className="sk-btn sk-solid" disabled={busy} onClick={onBrowse}>Browse public models</button><p className="sk-hint">No account or source-file setup. This contacts Foxlight for signed listings only.</p></article>
+      {choose?<SourceIntro busy={busy} choose={choose}/>: <article className="sk-card"><Icon name="search" size={24}/><h3>Find something useful</h3><p>Browse descriptions for writing, images, voice and more. Choose a model before any model files download.</p><button className="sk-btn sk-solid" disabled={busy} onClick={onBrowse}>Browse public models</button><p className="sk-hint">No account or source-file setup. This contacts Foxlight for signed listings only.</p></article>}
       <article className="sk-card"><Icon name="restore" size={24}/><h3>Recover a saved model</h3><p>Have a .foxkit file? Open it to review the model, companions and sender’s verification key. You can recover offline.</p><button className="sk-btn sk-outline" disabled={busy} onClick={onRecover}>Open a recovery kit</button></article>
       <article className="sk-card"><Icon name="send" size={24}/><h3>Receive from someone</h3><p>Have a .foxhandoff sharing file? Review the sender and connection before downloading. Opening it starts no connection.</p><button className="sk-btn sk-outline" disabled={busy} onClick={onReceive}>Open a sharing file</button></article>
     </div>

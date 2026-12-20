@@ -334,3 +334,22 @@ test('opening a side sheet while scrolled keeps the header in place',async({page
  const header=await page.locator('.sk-header').boundingBox();
  expect(header?.y).toBe(0);
 });
+
+for(const all of [true,false])test('new Library discloses searches and peer directories before '+(all?'all sources':'individual choices'),async({page})=>{
+ let pending=true,updates=0;
+ const choices:string[]=[];
+ await page.route('**/api/library*',r=>r.fulfill({json:{...empty,source_choice_pending:pending,openface_tracker:!pending&&all,pirate_face_tracker:!pending&&all,sovereign_swarm:!pending&&all}}));
+ await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:updates?id:null,results:[],total:0,next_offset:null}}));
+ await page.route('**/api/desktop-browse-sources',r=>{choices.push(r.request().postDataJSON().choice);pending=false;return r.fulfill({json:{}});});
+ await page.route('**/api/desktop-refresh',r=>{updates++;return r.fulfill({json:{}});});
+ await page.goto('/');
+ await expect(page.getByText(/Search Sovereign and send search words/)).toBeVisible();
+ await expect(page.getByText(/OpenFace and Pirate Face trackers/)).toBeVisible();
+ await expect(page.getByText(/Sharing stays off/)).toBeVisible();
+ expect(choices).toEqual([]);expect(updates).toBe(0);
+ await page.getByRole('button',{name:all?'Use all sources':'Choose sources',exact:true}).click();
+ if(all)await expect(page.getByRole('searchbox',{name:'Search models'})).toBeVisible();
+ else await expect(page.getByRole('heading',{name:'Search sources and privacy'})).toBeVisible();
+ expect(choices).toEqual([all?'all':'custom']);expect(updates).toBe(all?1:0);
+ await expect(page.getByRole('button',{name:'Use all sources'})).toHaveCount(0);
+});
