@@ -724,3 +724,84 @@ def test_a_resumed_download_shows_its_re_check_in_the_download_ring(tmp_path):
         assert download() == ("active", 900)  # back to what is kept
     finally:
         owner.close()
+
+
+def test_keep_a_copy_retains_scout_card_under_owner_trust(
+    tmp_path: Path, fake_hub: FakeHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from foxlight_model_preservation.assurance import load_retained_card
+    from foxlight_model_preservation.local_host.sharing import Sharing
+
+    config = {
+        "architectures": ["Qwen2ForCausalLM"],
+        "model_type": "qwen2",
+        "num_hidden_layers": 4,
+        "hidden_size": 128,
+        "num_attention_heads": 4,
+        "num_key_value_heads": 2,
+        "max_position_embeddings": 4096,
+        "torch_dtype": "float16",
+        "quantization_config": {"quant_method": "mlx", "bits": 4, "group_size": 64},
+    }
+    header = json.dumps(
+        {
+            "model.layers.0.self_attn.q_proj.weight": {
+                "dtype": "U32",
+                "shape": [16, 16],
+                "data_offsets": [0, 1024],
+            }
+        }
+    ).encode()
+    fake_hub.files = {
+        "config.json": (json.dumps(config).encode(), False),
+        "model.safetensors": (
+            len(header).to_bytes(8, "little") + header + bytes(1024),
+            True,
+        ),
+    }
+    _serve_origin(monkeypatch, fake_hub)
+    owner = LocalOwner(tmp_path / "owner")
+    try:
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "receive",
+                "origin": "hub",
+                "repository": REPO,
+                "revision": REVISION,
+                "files": list(fake_hub.files),
+            },
+        )
+        assert "compiler_inventory" not in plan
+        job = _finish(
+            owner,
+            owner.control(
+                "start",
+                {
+                    "plan_id": plan["plan_id"],
+                    "operation_id": str(uuid.uuid4()),
+                    "confirmed": True,
+                },
+            ),
+        )
+        assert job["state"] == "succeeded", job
+        copy = owner._copy(job["copy_id"])
+        store = owner._copy_store(copy.copy_id)
+        owner_module.verify_archive(store, copy.manifest_id, copy.trust)
+        _, manifest, _, _ = Sharing._origin(store, copy.manifest_id, copy.trust)
+        member = manifest.members[0]
+        assert member.format == "mlx"
+        retained = load_retained_card(json.dumps(member.retained_card).encode())
+        assert retained.registry_proof is None
+        assert (
+            retained.envelope.card_id
+            == "card_pou525bjpnuh7cyiwj4leu2ibne7rh6c7bprqgeipl3uzszntanq"
+        )
+        bundle = retained.envelope.artifact.bundle
+        assert bundle and member.artifact_identity == bundle.bundle_id
+        assert {f.path for f in bundle.files} == set(fake_hub.files)
+        assert owner.control("copy-search", {})["results"][0]["saved_selection"][
+            "files"
+        ].startswith("hub:")
+    finally:
+        owner.close()

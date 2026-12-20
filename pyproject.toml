@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = [
+    "foxlight-card-compiler==1.0.0",
     "cryptography>=50,<51",
     "jsonschema>=4.26,<5",
     "pydantic>=2.12,<3",
@@ -58,3 +59,6 @@ select = ["E", "F", "I", "UP", "B", "S"]
 include = ["src"]
 typeCheckingMode = "strict"
 pythonVersion = "3.11"
+
+[tool.uv.sources]
+foxlight-card-compiler = { path = "../foxlight-model-registry/packages/card-compiler", editable = true }

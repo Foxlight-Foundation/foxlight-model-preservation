@@ -117,6 +117,7 @@ from .adopt import (
 from .backups import Backups
 from .catalog import RegistryCatalog, with_licence
 from .community import CommunityMirror
+from .compiled_card import compiler_inventory, with_owner_card
 from .impact import build_impact_summary, scarcity_info
 from .library import Library, move_tree
 from .openface import OpenFaceDiscovery
@@ -1600,6 +1601,11 @@ class LocalOwner:
     def _store_review(self, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
         from ..models import MAX_METADATA_BYTES
 
+        if (
+            "compiler_inventory" in value
+            and len(identity_json(value)) > MAX_METADATA_BYTES
+        ):
+            value.pop("compiler_inventory")
         if len(identity_json(value)) > MAX_METADATA_BYTES:
             raise PreservationError("metadata_preview_too_large")
         plan_id = digest(identity_json(value))
@@ -1611,6 +1617,7 @@ class LocalOwner:
                 if key
                 not in {
                     "recipe",
+                    "compiler_inventory",
                     "trust",
                     "selection",
                     "source_policy",
@@ -4226,6 +4233,7 @@ class LocalOwner:
         trust = self._capture_trust()
         key = load_key(self.home / "capture-key.pem", None)
         legacy = work / "original"
+        recipe = with_owner_card(recipe, sources, selected_files, plan, control)
         # The downloads are this save's scratch: they move (not copy) into the
         # signed store and then into the copy, each of which hashes every
         # object before publishing, so a save needs no second copy on disk.
@@ -4467,6 +4475,7 @@ class LocalOwner:
         return self._plan(
             {
                 "kind": "receive",
+                "compiler_inventory": compiler_inventory(pinned),
                 "origin": "pirateface",
                 "name": recipe.name,
                 "repository": pinned.repository,
@@ -5088,6 +5097,7 @@ class LocalOwner:
         return self._plan(
             {
                 "kind": "receive",
+                "compiler_inventory": compiler_inventory(pinned),
                 "origin": "openface",
                 "selection_id": key,
                 "expected_source": source,
@@ -5171,6 +5181,7 @@ class LocalOwner:
         return self._plan(
             {
                 "kind": "receive",
+                "compiler_inventory": compiler_inventory(pinned),
                 "origin": "hub",
                 "origin_only": pinned.gated,
                 **routes,
