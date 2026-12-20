@@ -427,3 +427,49 @@ def test_short_mirror_probe_miss_does_not_prevent_normal_fallback(
     assert probe[0] < normal[0] == host.TransferPolicy().timeout
     assert probe[1] is normal[1] and normal[2] == probe[2] - 1
     assert target.read_bytes() == good
+
+
+def test_tracker_is_opt_in_scoped_and_checked_at_use(owner, monkeypatch, tmp_path):
+    # Exercise permission changes without requiring the optional native
+    # codec. Native tests separately verify transport hints and tracker I/O.
+    monkeypatch.setattr(openface_receive, "transport", lambda archive, repo: archive)
+    body = review(owner)
+    assert owner.read()["openface_tracker"] is False
+    for invalid in (
+        {"enabled": True},
+        {"enabled": "yes"},
+        {"enabled": True, "url": "https://other.example"},
+    ):
+        with pytest.raises(PreservationError, match="invalid_control"):
+            owner.control("openface-tracker", invalid)
+    owner.control("openface-swarm", {"enabled": True})
+    monkeypatch.setattr(hub, "snapshot", lambda *_a, **_k: snapshot())
+    plan = owner.control("plan", body)
+
+    def lookup():
+        (route,) = openface_receive.routes(
+            owner.openface,
+            plan,
+            tmp_path,
+            lambda: owner.read()["openface_swarm"],
+            tracker=lambda: owner.read()["openface_tracker"],
+        )
+        return route.resolve(time.monotonic() + 10)
+
+    assert lookup()._tracker_allowed is None
+    owner.control("openface-tracker", {"enabled": True})
+    receiver = lookup()
+    assert receiver._tracker_allowed()
+    assert not owner.read()["pirate_face_swarm"] and not owner.read()["sovereign_swarm"]
+    owner.control("openface-source", {"source": "https://other.example"})
+    assert not receiver._tracker_allowed()
+    with pytest.raises(PreservationError, match="invalid_control"):
+        owner.control("openface-tracker", {"enabled": True})
+    owner.control("openface-source", {"source": DEFAULT_SOURCE, "enabled": True})
+    owner.control("openface-tracker", {"enabled": False})
+    assert not receiver._tracker_allowed()
+    assert owner.read()["openface_swarm"] is True
+    owner.control("openface-tracker", {"enabled": True})
+    owner.control("openface-swarm", {"enabled": False})
+    assert not owner.read()["openface_tracker"]
+    assert not receiver._tracker_allowed()

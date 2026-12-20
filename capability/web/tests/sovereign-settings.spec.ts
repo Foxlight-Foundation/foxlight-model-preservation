@@ -22,7 +22,7 @@ test('settings gather search sources, privacy, storage and appearance',async({pa
   await expect(hubSwitch).toBeChecked();
   await expect(hub.getByText('On',{exact:true})).toBeVisible();
   const swarm=page.getByRole('article',{name:'Swarm downloads'});
-  await expect(swarm.getByText('peers in a public swarm can see this computer’s address',{exact:false})).toBeVisible();
+  await expect(swarm.getByText('They can see the downloading computer’s IP address and which model you want',{exact:false})).toBeVisible();
   await page.getByRole('article',{name:'Search Pirate Face'}).getByRole('switch',{name:'Search Pirate Face'}).click();
   await expect.poll(()=>calls.at(-1)).toEqual({path:'desktop-pirate-face-consent',body:{enabled:false}});
   await expect(page.getByRole('article',{name:'Hugging Face access token'})).toBeVisible();

@@ -273,7 +273,10 @@ def qualify_gui(root: Path) -> dict[str, object]:
             # Core 0.30 renamed the file buttons; the published revision this
             # script also qualifies may still use the earlier names.
             wanted = (
-                ("Browse public models",),
+                # New profiles offer both choices. Published versions and
+                # upgraded profiles keep their previous browse action.
+                ("Use all sources", "Browse public models"),
+                ("Choose sources", "Browse public models"),
                 ("Open a recovery kit", "Choose a recovery kit"),
                 ("Open a sharing file", "Choose a sharing file"),
                 ("Getting started",),

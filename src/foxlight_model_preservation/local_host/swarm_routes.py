@@ -85,7 +85,12 @@ def _candidates(first: JsonValue, others: JsonValue) -> list[str]:
 
 
 def _repository_source(
-    entry: pirateface_find.SwarmEntry, revision: str, work: Path, deadline: float
+    entry: pirateface_find.SwarmEntry,
+    revision: str,
+    work: Path,
+    deadline: float,
+    *,
+    tracker: Callable[[], bool] | None = None,
 ) -> SwarmReceiver | None:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -117,7 +122,17 @@ def _repository_source(
         return None
     if torrent.infohash != entry.infohash or torrent.revision not in (None, revision):
         return None
-    return SwarmReceiver(torrent, work)
+    # Metadata can carry arbitrary network destinations. Preserve only a
+    # verified first-party web seed for the exact reviewed commit.
+    web_seed = None
+    if torrent.revision == revision:
+        web_seed = f"https://pirateface.co/api/ws/{entry.repository}/{revision}/"
+    return SwarmReceiver(
+        torrent,
+        work,
+        pirate_tracker=tracker if tracker and tracker() else None,
+        pirate_web_seed=web_seed,
+    )
 
 
 def reviewed_sources(
@@ -127,6 +142,7 @@ def reviewed_sources(
     *,
     sovereign: Callable[[], bool],
     pirate_face: Callable[[], bool],
+    pirate_tracker: Callable[[], bool] | None = None,
     openface: Iterable[SwarmRoute] = (),
 ) -> SwarmSources | None:
     """Build lazy receivers from the pinned plan, never from a fresh search."""
@@ -179,7 +195,11 @@ def reviewed_sources(
                     pirate_face,
                     origin=(repository, revision),
                     lookup=partial(
-                        _repository_source, entry, revision, work / f".swarm-{index}"
+                        _repository_source,
+                        entry,
+                        revision,
+                        work / f".swarm-{index}",
+                        tracker=pirate_tracker,
                     ),
                 )
             )

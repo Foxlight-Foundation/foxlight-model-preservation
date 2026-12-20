@@ -11,11 +11,20 @@ from pathlib import Path
 from pydantic import JsonValue
 
 from ..models import PreservationError
+from ..openface_find import DEFAULT_SOURCE
 from ..openface_sharing import checked_archive, transport
 from ..signing import digest
 from ..sovereign_torrents import SwarmRoute
 from ..swarm import SwarmReceiver
 from .openface import OpenFaceDiscovery
+
+
+def official_search(discovery: OpenFaceDiscovery) -> bool:
+    """Only the built-in catalog can use its public peer directory."""
+    state = discovery.read()
+    return (
+        state["openface_search"] is True and state["openface_source"] == DEFAULT_SOURCE
+    )
 
 
 def offers(
@@ -44,6 +53,8 @@ def routes(
     plan: dict[str, JsonValue],
     work: Path,
     enabled: Callable[[], bool],
+    *,
+    tracker: Callable[[], bool] | None = None,
 ) -> Iterator[SwarmRoute]:
     """Use only the reviewed catalog while both search and downloads are allowed."""
     keys, source = plan.get("openface_ids"), plan.get("openface_source")
@@ -62,6 +73,11 @@ def routes(
             enabled()
             and state["openface_search"] is True
             and state["openface_source"] == source
+        )
+
+    def tracker_allowed() -> bool:
+        return (
+            source == DEFAULT_SOURCE and tracker is not None and tracker() and allowed()
         )
 
     def resolve(key: str, deadline: float) -> SwarmReceiver | None:
@@ -90,7 +106,10 @@ def routes(
             # An optional catalog miss or a changed document is never a new selection.
             return None
         return SwarmReceiver(
-            safe, work / (".openface-" + selected.key), fingerprints=exact
+            safe,
+            work / (".openface-" + selected.key),
+            fingerprints=exact,
+            openface_tracker=tracker_allowed if tracker_allowed() else None,
         )
 
     if allowed():

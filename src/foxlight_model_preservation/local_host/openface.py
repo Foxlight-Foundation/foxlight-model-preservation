@@ -24,6 +24,7 @@ from ..operations import (
 )
 from ..signing import encode_record, strict_json
 from ..storage import atomic_bytes, directory, read_metadata
+from . import source_choice
 
 
 class _Settings(Record):
@@ -56,7 +57,10 @@ class OpenFaceDiscovery:
                     strict_json(read_metadata(root, "openface-source.json"))
                 )
         except FileNotFoundError:
-            return _Settings()
+            with directory(self.home) as root:
+                return _Settings(
+                    enabled=source_choice.included(root, "openface-source.json")
+                )
         except ValueError as exc:
             raise PreservationError("openface_source_invalid") from exc
 

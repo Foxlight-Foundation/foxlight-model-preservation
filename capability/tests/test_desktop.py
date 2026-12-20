@@ -69,6 +69,18 @@ async def test_openface_controls_preserve_ticket_consent_and_large_review_bounda
             )
             assert forbidden.status_code == 403
             peers = server.url + "api/desktop-openface-swarm"
+            tracker = server.url + "api/desktop-openface-tracker"
+            assert page["openface_tracker"] is False
+            assert (
+                await browser.post(tracker, json={"enabled": True})
+            ).status_code == 400
+            assert (
+                await browser.post(
+                    tracker,
+                    json={"enabled": True},
+                    headers={**headers, "Origin": "https://attacker.invalid"},
+                )
+            ).status_code == 403
             assert page["openface_swarm"] is False
             assert (
                 await browser.post(peers, json={"enabled": True})
@@ -79,9 +91,21 @@ async def test_openface_controls_preserve_ticket_consent_and_large_review_bounda
             page = (await browser.get(server.url + "api/library?offset=0")).json()
             assert page["openface_swarm"] is True
             assert not page["openface_search"] and not page["sovereign_swarm"]
+            assert page["openface_tracker"] is False
+            assert (
+                await browser.post(source, json={"enabled": True}, headers=headers)
+            ).is_success
+            assert (
+                await browser.post(tracker, json={"enabled": True}, headers=headers)
+            ).json() == {"openface_tracker": True}
+            assert (
+                await browser.post(source, json={"enabled": False}, headers=headers)
+            ).is_success
             assert (
                 await browser.post(peers, json={"enabled": False}, headers=headers)
             ).json() == {"openface_swarm": False}
+            page = (await browser.get(server.url + "api/library?offset=0")).json()
+            assert page["openface_tracker"] is False
             search = server.url + "api/desktop-openface-search"
             refused = await browser.post(
                 search, json={"query": "demo", "request_id": "before"}, headers=headers
@@ -812,6 +836,51 @@ async def test_skulk_operations_are_local_ticket_controls_only(tmp_path):
                 ).status_code == 403
             assert client.owner.read()["skulk_start"] is False
             assert actions == ["hello"]
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()
+
+
+async def test_browse_permission_requires_operator_and_can_be_narrowed(tmp_path):
+    client = DesktopClient(tmp_path / "owner")
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            url = server.url + "api/desktop-browse-sources"
+            state = server.url + "api/library?offset=0"
+            grant = {"choice": "all"}
+            headers = {"X-Preservation-Action": "operator"}
+            assert (await browser.get(state)).json()["source_choice_pending"]
+            assert (await browser.post(url, json=grant)).status_code == 400
+            assert (
+                await browser.post(
+                    url,
+                    json=grant,
+                    headers={**headers, "Origin": "https://attacker.invalid"},
+                )
+            ).status_code == 403
+            assert (await browser.post(url, json=grant, headers=headers)).is_success
+            page = (await browser.get(state)).json()
+            assert (
+                page["pirate_face_tracker"]
+                and page["openface_tracker"]
+                and page["sovereign_swarm"]
+            )
+            assert not page["source_choice_pending"]
+            assert (
+                await browser.post(
+                    server.url + "api/desktop-pirate-face-tracker",
+                    json={"enabled": False},
+                    headers=headers,
+                )
+            ).is_success
+            page = (await browser.get(state)).json()
+            assert (
+                not page["pirate_face_tracker"]
+                and page["pirate_face_swarm"]
+                and page["openface_tracker"]
+            )
     finally:
         await asyncio.to_thread(server.close)
         await client.close()

@@ -7,7 +7,8 @@ building this source.
 
 ## Search and review in Find
 
-In a matching standalone owner, **Also search → OpenFace** is off by default.
+In a new Library, [Use all sources](sovereign-desktop.md) includes
+**Also search → OpenFace**. You can also choose it separately.
 Enabling it permits search words and metadata requests to the selected catalog.
 The source defaults to `https://openface.co`; configure a different credential-free
 HTTPS base under **Settings → Search sources and privacy → Search OpenFace**.
@@ -82,8 +83,9 @@ from that catalog. It never contacts the catalog or starts a download.
 ## Keep a copy
 
 The standalone owner advertises this path with the boolean `openface_swarm`.
-**Settings → Search sources and privacy → OpenFace peer downloads** is off
-by default. Turn it on only if you are comfortable with public BitTorrent
+**Use all sources** includes **OpenFace peer downloads**. You can change
+this under **Settings → Search sources and privacy**. Leave it on only if
+you are comfortable with public BitTorrent
 peers seeing your internet address. This is separate from search, other peer
 networks and sharing. Search and peer downloads must both be on to use
 OpenFace peers. **Search saved listings only** stays read-only.
@@ -102,7 +104,29 @@ catalog. The owner checks the repository and exact revision before adding a
 route. It obtains the archive documents only if the route is needed, checks
 the pinned identities and requires matching path, size and SHA-256 for each
 file. Native sessions use the original torrent info and piece layers with
-outer network hints removed. No gateway WebSeed or tracker is followed.
+outer network hints removed. No gateway WebSeed or tracker from a listing is followed.
+
+### Ask OpenFace for more peers
+
+The first-browse **Use all sources** choice includes this switch. Otherwise
+it stays off until you choose it. In **Settings → Search sources and privacy**,
+turn on OpenFace search and **OpenFace peer downloads** with the standard
+catalog to see it. The managed Library shows the choice under **Peer downloads**
+on a host that supports it. Turning off OpenFace peer downloads clears the choice.
+
+A tracker is a directory of peers. If a save needs OpenFace peers, this
+choice lets Sovereign ask `tracker.openface.co` for addresses. That service
+can see the requesting computer’s IP address, the torrent identifier, a peer
+identifier, port and transfer counts. Peers can learn the address too.
+The tracker does not receive your files. Searching, reviewing and switching
+the option on do not make a tracker request. Switching it off cannot recall
+information that has already been sent.
+
+Sovereign still uses its own signed mirror and listing cards, including
+cards distributed over Nostr. OpenFace peers can be absent from those
+listings. With this option off, public OpenFace peer downloads can still
+use the BitTorrent DHT. Tracker access never enables sharing or rescue requests.
+
 The receiver closes before packing the verified copy. Saving never enables
 sharing. Availability depends on matching bytes and reachable suppliers.
 

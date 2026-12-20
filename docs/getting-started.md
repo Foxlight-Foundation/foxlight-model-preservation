@@ -40,8 +40,10 @@ Existing saved models reopen in **Library**.
 
 ## Find something useful and keep it
 
-1. Choose **Browse public models**. This contacts Foxlight for signed descriptions
-   and file information, rather than downloading model weights. Other publishers
+1. Choose **Use all sources** to include all the [search sites and peer
+   networks](#search-sources), including both trackers. **Choose sources**
+   opens individual settings. Earlier versions show **Browse public models**.
+   Browsing requests signed descriptions and file information from Foxlight. Other publishers
    can provide independent source files or sharing files. Searching the saved
    Foxlight listings happens on your device and works offline. Find also sends
    your search words to Hugging Face unless you turn that off (see
@@ -97,16 +99,17 @@ Under **Also search**, choose which sites may receive your search.
 
 - **Hugging Face** is on by default. Your search words go to huggingface.co.
   You can find public models beyond the saved listings.
-- **Pirate Face** is off by default. Pirate Face lists community torrents of
+- **Pirate Face** lists community torrents of
   Hugging Face models, including models Hugging Face has removed. With it on,
   your search words go to pirateface.co.
 - On versions with **OpenFace**, turn it on to search its catalog or check
-  an [OpenFace model link](openface.md). It starts off. A link can point to
+  an [OpenFace model link](openface.md). A link can point to
   the current version, so check the version and files before saving. If the
   link specifies an exact revision, Find checks that revision.
 
 Under **Settings → Search sources and privacy** you can choose which
-peer networks may supply files. Peer downloads start off on a new install.
+peer networks may supply files. Peer downloads stay off until you enable
+them individually or select **Use all sources**.
 
 - **Sovereign peer downloads** lets Find read peer listings and lets saves
   download matching files from Sovereign peers.
@@ -114,6 +117,11 @@ peer networks may supply files. Peer downloads start off on a new install.
   Pirate Face and requesting a rescue remain separate choices.
 - **OpenFace peer downloads** lets you receive matching files from OpenFace peers.
   You can search OpenFace with peer downloads off.
+
+**Ask OpenFace for more peers** and **Ask Pirate Face for more peers** let
+their trackers see your IP address, the model you want and transfer counts.
+You can switch each off and keep downloading from peers. Pirate Face can
+also supply files directly and see which files you request.
 
 Peers can see your computer's address. Receiving never uploads model data or
 turns on sharing. Earlier hosts show **Swarm downloads**. When upgrading, your

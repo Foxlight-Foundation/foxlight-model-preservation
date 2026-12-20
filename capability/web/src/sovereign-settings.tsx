@@ -7,7 +7,7 @@ import {LibraryLocation,type LibraryState} from './library-location';
 import {Callout,Icon,Mono,Pill,Row} from './ui';
 
 export interface SoftwareInfo {channel:string;label:string;tag?:string|null;core_version?:string;library_version?:string|null;update_command?:string|null}
-export interface SettingsPage {skulk_access?:boolean;skulk_start?:boolean;openface_swarm?:boolean;openface_discovery?:boolean;openface_search?:boolean;openface_source?:string;openface_source_error?:boolean;library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean;sovereign_swarm?:boolean}
+export interface SettingsPage {skulk_access?:boolean;skulk_start?:boolean;openface_swarm?:boolean;openface_tracker?:boolean;pirate_face_tracker?:boolean;openface_discovery?:boolean;openface_search?:boolean;openface_source?:string;openface_source_error?:boolean;library?:LibraryState;software?:SoftwareInfo;hub_search?:boolean;hub_token?:string|null;pirate_face_search?:boolean;pirate_face_swarm?:boolean;sovereign_swarm?:boolean}
 
 interface UpdateCheckResult {
   installed:SoftwareInfo;
@@ -167,12 +167,20 @@ export function PeerChoices({page,busy,explainError,onChange}:{page:SettingsPage
       {typeof page?.openface_swarm==='boolean'&&<Choice title="OpenFace peer downloads" on={page.openface_swarm} busy={busy} explainError={explainError} onChange={next=>set('desktop-openface-swarm',next)}>
         <p>Let Sovereign download matching files from OpenFace peers. Public peers can see this computer’s address. This doesn’t turn on sharing.</p>
       </Choice>}
+      {typeof page?.openface_tracker==='boolean'&&(page.openface_tracker||(page.openface_swarm&&page.openface_search&&page.openface_source==='https://openface.co'))&&
+        <Choice title="Ask OpenFace for more peers" on={page.openface_tracker} busy={busy} explainError={explainError} onChange={next=>set('desktop-openface-tracker',next)}>
+          <p>OpenFace’s tracker can help find a copy. It sees the downloading computer’s IP address, which model you want and transfer progress. This doesn’t turn on sharing.</p>
+        </Choice>}
       {separatePeers&&<Choice title="Sovereign peer downloads" on={Boolean(page?.sovereign_swarm)} busy={busy} explainError={explainError} onChange={next=>set('desktop-sovereign-swarm',next)}>
         <p>Find copies listed by computers on Sovereign and download matching files from them. Looking for listings and downloading files both show this computer’s address to public BitTorrent peers. This never turns on sharing.</p>
       </Choice>}
       <Choice title={separatePeers?'Pirate Face downloads':'Swarm downloads'} on={Boolean(page?.pirate_face_swarm)} busy={busy} explainError={explainError} onChange={next=>set('desktop-pirate-face-swarm',next)}>
-        <p>Keep models from the Pirate Face swarm. Peers in a public swarm can see this computer’s address. Sovereign only downloads from them. Nothing keeps running after a save.</p>
+        <p>Download from Pirate Face peers or its file server. They can see the downloading computer’s IP address and which model you want. This doesn’t turn on sharing.</p>
       </Choice>
+      {typeof page?.pirate_face_tracker==='boolean'&&(page.pirate_face_swarm||page.pirate_face_tracker)&&
+        <Choice title="Ask Pirate Face for more peers" on={page.pirate_face_tracker} busy={busy} explainError={explainError} onChange={next=>set('desktop-pirate-face-tracker',next)}>
+          <p>Pirate Face’s tracker can help find a copy. It sees the downloading computer’s IP address, which model you want and transfer progress. This doesn’t turn on sharing.</p>
+        </Choice>}
   </>;
 }
 

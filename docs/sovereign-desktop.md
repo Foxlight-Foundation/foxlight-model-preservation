@@ -92,8 +92,23 @@ archive ([instructions](installation.md#select-the-independent-desktop-profile))
 then launch `foxlight-sovereign` with both public packages installed,
 or open the self-contained Mac app built below. First launch opens **Find**. Once you have saved copies, reopening starts
 in **Library**.
-Choose **Browse public models** to request metadata from the optional built-in
-Foxlight registry preset. No bootstrap file or account is needed. Searching the
+A new Library offers **Use all sources** and **Choose sources** before
+the first browse. **Use all sources** includes the signed Foxlight catalog,
+Sovereign mirror and peer listings, searches on Hugging Face, OpenFace and
+Pirate Face, peer downloads on all three networks, and the optional OpenFace
+and Pirate Face trackers. These trackers help locate peers during a download.
+Each can see your IP address, the requested torrent and transfer counts.
+The third-party searches send your search words to their respective sites.
+Choosing all sources never enables sharing, uploading or rescue requests.
+
+**Choose sources** keeps the individual controls. The standalone app opens
+Settings. Return to Find and choose **Browse public models** for the catalog.
+On a managed installation the operator makes the choice for the store host
+and can adjust search switches and **Peer downloads** in Find. An existing
+Library keeps its settings and skips the new prompt. An old peer permission
+alone does not grant either of the new tracker permissions.
+
+No bootstrap file or account is needed. Searching the
 registry listings uses the accepted signed catalog on this device and continues
 to work offline. Updating listings is an explicit action, separate from model
 downloads. The first-launch screen contacts nothing.
@@ -258,7 +273,9 @@ flow nor following/searching a source starts sharing, seeding or model execution
   **Backup folders**.
 - **Search sources and privacy:** Hugging Face search (on by default), the
   Hugging Face token, Pirate Face and OpenFace search, and separate choices
-  for Sovereign, OpenFace and Pirate Face peer downloads. Peer downloads default to off.
+  for Sovereign, OpenFace and Pirate Face peer downloads. You can turn each
+  tracker off without losing peer downloads. Turning off a network’s peer
+  downloads also clears its tracker permission.
 - **Sharing:** a link to **Help keep models available** and its options, which
   stay together under Sharing.
 - **Appearance:** **Theme**, light or dark.
@@ -779,10 +796,9 @@ and trust rules are unchanged.
 
 ### Pirate Face as a source
 
-Pirate Face (pirateface.co) lists community torrents of Hugging Face models and
-hosts no files. Searching it is off by default and is a switch (**Also search:
-Pirate Face**) in Find and under **Settings → Search sources and privacy**,
-because search words go to pirateface.co. You can also paste a Hugging Face URL,
+Pirate Face (pirateface.co) lists community torrents of Hugging Face models.
+Use **Also search → Pirate Face** in Find or **Settings → Search sources
+and privacy** to control whether search words go to pirateface.co. You can also paste a Hugging Face URL,
 Pirate Face URL, or `owner/model` directly into Find to inspect that model (and
 if Hugging Face no longer has it, jump straight to checking Pirate Face).
 Sovereign uses only the interfaces Pirate Face documents or its own client uses:
@@ -797,7 +813,14 @@ kept from the swarm: only files Pirate Face recorded a Hugging Face SHA-256 for
 are offered, each file is checked against it, and the save needs the same
 acknowledgement as an unconfirmed mirror copy, which the copy records.
 
-**Pirate Face downloads** is a separate choice, off by default, under **Settings → Search sources and privacy**, also offered inline in
+**Ask Pirate Face for more peers** lets the receiver ask
+`tracker.pirateface.co` over UDP for peers. It ignores bundled tracker
+addresses. With the tracker off, public peer discovery and an exact HTTPS
+file source on `pirateface.co` can still work. The file server sees the
+requesting address and files. Turn off **Pirate Face downloads** to avoid
+both routes. Search is separate.
+
+**Pirate Face downloads** is a separate choice under **Settings → Search sources and privacy**, also offered inline in
 Find before the first swarm save (**Turn on swarm downloads & review**). Peers
 in a public swarm can see this computer's address. A swarm receive is
 download-only: the session never unchokes a peer, so nothing is uploaded, and it
