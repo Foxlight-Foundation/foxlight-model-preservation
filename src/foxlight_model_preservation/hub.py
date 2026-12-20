@@ -239,6 +239,8 @@ class HubSnapshot:
     gated: bool
     task: str | None
     library: str | None
+    tags: tuple[str, ...] = ()
+    base_model: str | None = None
 
     def file(self, path: str) -> HubFile:
         """Return one file by exact path."""
@@ -433,8 +435,16 @@ def snapshot(
         files.append(HubFile(path, size, sha256, blob_id))
     card = info.get("cardData")
     licence = None
+    base_model = None
     if isinstance(card, dict):
         card_data = cast(dict[str, object], card)
+        base = card_data.get("base_model")
+        if isinstance(base, list):
+            base = next(
+                (v for v in cast(list[object], base) if isinstance(v, str)), None
+            )
+        if isinstance(base, str) and len(base) <= 512:
+            base_model = base
         value = card_data.get("license")
         if value == "other" and isinstance(card_data.get("license_name"), str):
             value = card_data.get("license_name")
@@ -445,6 +455,16 @@ def snapshot(
         ):
             licence = value.strip().lower()
     task, library = info.get("pipeline_tag"), info.get("library_name")
+    raw_tags = info.get("tags")
+    tags = (
+        tuple(
+            tag
+            for tag in cast(list[object], raw_tags)
+            if isinstance(tag, str) and len(tag) <= 256
+        )
+        if isinstance(raw_tags, list)
+        else ()
+    )
     return HubSnapshot(
         repository=repository,
         revision=pinned,
@@ -453,6 +473,8 @@ def snapshot(
         gated=info.get("gated") not in (None, False),
         task=task if isinstance(task, str) and len(task) <= 80 else None,
         library=library if isinstance(library, str) and len(library) <= 80 else None,
+        tags=tags,
+        base_model=base_model,
     )
 
 

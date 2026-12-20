@@ -46,7 +46,7 @@ jobs:
               assert hashlib.file_digest(path.open('rb'), 'sha256').hexdigest() == item['sha256']
           extract_library(pathlib.Path('/tmp/library.archive'), pathlib.Path('/tmp/sovereign-software'))
           PY
-          python -m pip download --only-binary=:all: --require-hashes --find-links /tmp/sovereign-software --dest /tmp/sovereign-wheelhouse -r /tmp/sovereign-software/requirements-desktop.lock
+          python -m pip download --no-deps --only-binary=:all: --require-hashes --find-links /tmp/sovereign-software --dest /tmp/sovereign-wheelhouse -r /tmp/sovereign-software/requirements-desktop.lock
       - name: Build twice offline and require reproducible package bytes
         env:
           ARCHITECTURE: ${{ matrix.architecture }}

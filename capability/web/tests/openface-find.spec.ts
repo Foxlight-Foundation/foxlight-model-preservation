@@ -986,3 +986,104 @@ test('late search results preserve a file choice already in progress',async({pag
   await expect(page.getByRole('button',{name:'Keep a copy'})).toHaveCount(1);
   expect(state.plans).toBe(0);
 });
+
+async function managedFind(page:Page, saved=false){
+  const state=await fixture(page,{links:true,enabled:true,downloads:false});
+  const copy={...savedArchive,saved_selection:{openface:first}};
+  const jobs=saved?[{job_id:second,kind:'receive',state:'succeeded',name:repo,copy_id:copy.copy_id}]:[];
+  const copies=saved?[copy]:[];
+  await page.route('**/api/library*',r=>r.fulfill({json:{sovereign_find:'sovereign.find.v1',locations:[],models:[],jobs:[],copies:[],next_offset:null}}));
+  await page.route('**/api/desktop-find-page',r=>r.fulfill({json:{copies,jobs,openface_links:true,openface_discovery:true,openface_search:true,openface_swarm:state.downloads,hub_search:state.hub,pirate_face_search:state.pirate,sovereign_swarm:false,pirate_face_swarm:false,next_offset:null}}));
+  await page.route('**/api/desktop-copy-search',r=>r.fulfill({json:{results:copies,total:copies.length,stored_total:copies.length,next_offset:null}}));
+  await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:null,results:[],total:0,next_offset:null}}));
+  await page.route('**/api/discovery-read',r=>r.fulfill({json:{sources:[],jobs:[],next_offset:null}}));
+  await page.route('**/api/discovery-search',r=>r.fulfill({json:{results:[],next_offset:null}}));
+  await page.goto('/');
+  await page.getByRole('button',{name:'Find',exact:true}).click();
+  return {state,copy};
+}
+
+test('managed Find accepts a pinned link before registry setup and preserves catalog controls',async({page})=>{
+  const {state}=await managedFind(page);
+  const search=page.getByRole('searchbox',{name:'Search models'});
+  await search.fill(sharedLink+'&subset=weights-p001-of-002');
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await expect(card).toContainText('Part 1 of 2');
+  const keep=card.getByRole('button',{name:'Keep a copy',exact:true});
+  await expect(keep).toHaveCSS('background-color','rgb(240, 138, 36)');
+  await page.getByRole('button',{name:'Switch to Night theme'}).click();
+  await expect(keep).toHaveCSS('background-color','rgb(255, 162, 74)');
+  await expect(page.getByRole('main')).toHaveCount(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await keep.click();
+  await expect(page.getByRole('button',{name:'Start download'})).toBeDisabled();
+  expect(state.requests).toEqual([{kind:'receive',origin:'openface',selection_id:second,expected_source:state.source}]);
+  await page.keyboard.press('Escape');
+  await page.getByText('Sources you follow',{exact:true}).click();
+  await expect(page.getByRole('button',{name:'Add a source'})).toBeVisible();
+});
+
+test('managed Find and Activity both open the exact saved copy after a reload',async({page})=>{
+  const {state,copy}=await managedFind(page,true);
+  await page.getByRole('searchbox',{name:'Search models'}).fill(sharedLink);
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await card.getByText('Versions and files').click();
+  await expect(card.getByRole('button',{name:/Search for other versions/})).toBeVisible();
+  await card.getByRole('button',{name:'Open in Library'}).click();
+  await expect(page.getByRole('article',{name:copy.name})).toBeFocused();
+  await page.reload();
+  await page.getByRole('button',{name:'Activity',exact:true}).click();
+  await page.getByRole('button',{name:'Open in Library'}).click();
+  await expect(page.getByRole('article',{name:copy.name})).toBeFocused();
+  expect(state.plans).toBe(0);
+});
+
+test('managed search keeps paths private and respects filename, source and saved-only choices',async({page})=>{
+  const {state}=await managedFind(page);
+  const calls:string[]=[];
+  page.on('request',request=>{
+    const match=new URL(request.url()).pathname.match(/\/api\/desktop-(.*)$/);
+    if(match&&request.postData()&&request.postDataJSON().query&&!request.postDataJSON().offline){
+      calls.push(match[1]+' '+request.postDataJSON().query);
+    }
+  });
+  const search=page.getByRole('searchbox',{name:'Search models'});
+  await search.fill('/private/weights/model.gguf');
+  await expect(page.getByRole('button',{name:'Search online',exact:true})).toBeVisible();
+  await page.waitForTimeout(750);
+  expect(calls).toEqual([]);
+  await search.fill('model.gguf');
+  await expect(page.getByRole('button',{name:'Search again',exact:true})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Keep a copy',exact:true})).toHaveCount(1);
+  expect(calls.sort()).toEqual(['held-search','hub-search','openface-search','pirate-face-search','search'].map(action=>action+' model.gguf'));
+  await page.getByRole('checkbox',{name:'Search saved listings only'}).check();
+  const pirate=page.getByRole('switch',{name:'Pirate Face',exact:true});
+  await pirate.click();
+  await expect(pirate).not.toBeChecked();
+  calls.length=0;
+  await search.fill('saved.gguf');
+  await expect.poll(()=>state.searches.at(-1)).toMatchObject({offline:true,query:'saved.gguf'});
+  expect(calls.filter(call=>/^(hub|pirate-face|openface)-/.test(call))).toEqual([]);
+  await page.getByText('Peer downloads',{exact:true}).click();
+  const peers=page.getByRole('switch',{name:'OpenFace peer downloads'});
+  await peers.click();
+  await expect(peers).toBeChecked();
+  await peers.click();
+  await expect(peers).not.toBeChecked();
+});
+
+test('managed Find never sends an OpenFace URL to other sources or substitutes another revision',async({page})=>{
+  const {state}=await managedFind(page);
+  const seen:string[]=[];
+  page.on('request',request=>{
+    if(/\/api\/(?:desktop-.*search|discovery-search)/.test(request.url()))seen.push(request.postData()??'');
+  });
+  const field=page.getByRole('searchbox',{name:'Search models'});
+  const link='https://openface.co/models/example/demo?revision='+'b'.repeat(40);
+  await field.fill(link);
+  await expect(page.getByText(/different version/)).toBeVisible();
+  expect(state.links).toEqual([expect.objectContaining({revision:'b'.repeat(40),repository:repo})]);
+  expect(seen.filter(body=>body.includes('openface.co')||body.includes(repo))).toEqual([]);
+  await expect(page.getByRole('button',{name:'Keep a copy'})).toHaveCount(0);
+  expect(state.plans).toBe(0);
+});

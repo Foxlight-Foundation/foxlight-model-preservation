@@ -51,10 +51,12 @@ class Host:
             assert request["selection"] == self.registered
             assert request["cluster_id"] == self.cluster
         else:
-            assert action in ("place", "observe")
+            assert action in ("place", "approve", "observe")
             assert request["target"] == target
-            if action == "place":
-                assert self.state == "available"
+            if action in ("place", "approve"):
+                assert self.state == (
+                    "approval_required" if action == "approve" else "available"
+                )
                 self.state = "starting"
             else:
                 self.state = "ready"
@@ -94,6 +96,23 @@ def connected(tmp_path):
             manifest_id=manifest_id,
         )
         yield owner, host, inspect, store
+
+
+def test_owner_approval_cannot_be_implied_by_place_or_observe(connected):
+    owner, host, inspect, _ = connected
+    host.state = "approval_required"
+    review = owner.control("skulk", inspect)
+    assert review["state"] == "approval_required"
+    op = review["operation_id"]
+
+    def command(action):
+        return owner.control("skulk", dict(action=action, operation_id=op))["state"]
+
+    assert command("place") == command("observe") == "approval_required"
+    assert not set(host.calls).intersection({"place", "observe", "approve"})
+    assert command("approve") == command("approve") == "starting"
+    assert command("observe") == "ready"
+    assert host.calls.count("approve") == 1
 
 
 def test_explicit_launch_is_verified_and_repeat_safe(connected):

@@ -17,10 +17,19 @@ Installed tests on Mac and Linux covered file operations. The Windows
 capability checks covered installation, settings and restart. For standalone
 Windows installation, see [the signed MSI guide](windows-distribution.md).
 
-Skulk's plugin service must be ready on the computer that owns the model store.
-Sovereign controls that computer's local Core API. It does not connect to an
-arbitrary remote Core. A GPU or inference model placement is not needed to
-preserve files, but you need enough storage for the copies you request.
+Skulk's plugin service must be ready on the computer where you install
+Sovereign. On hosts with preservation forwarding, you can open it on another
+computer in the same cluster as your model store. Skulk forwards requests to
+the store owner, where the files and signing key stay. On older hosts open
+Sovereign on the store owner itself.
+
+If Sovereign can't reach the store, make sure Skulk is running on the store
+computer and both computers belong to the same cluster. A shared network
+drive alone does not connect two clusters. Open Sovereign in the cluster
+that owns the store or choose a local cluster store in Skulk Settings.
+Choose **Try again** to reload the Library. This does not repeat a write.
+You need enough storage for your copies. You can preserve files without a GPU
+or a running model.
 
 ## Install and open
 

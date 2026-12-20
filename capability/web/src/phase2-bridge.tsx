@@ -6,10 +6,11 @@ import {Callout,Consent,CopyButton,Details,Icon,Mono,Pill,Row,Sheet,Step} from '
 interface CopySummary {copy_id:string;manifest_id:string;name:string;size_bytes:number;details?:ModelDetails}
 
 interface RuntimeOption {id:string;label:string;detected:boolean;running?:boolean;default_dir:string|null;summary:string}
+type ConnectionOffer={installation:string;cluster_id:string;label:string};
 type Session={state:'running'}|{state:'connected';cluster_id:string;label:string};
 type Startup={available:boolean;allowed:boolean};
 type StartState='ask'|'waiting'|'ready'|'failed'|'timeout'|'unavailable'|'denied'|'busy'|'permissionError';
-type Placement={state:'available'|'starting'|'ready'|'failed'|'unavailable'|'expired'|'disconnected'|'busy';operation_id?:string};
+type Placement={state:'available'|'approval_required'|'starting'|'ready'|'failed'|'unavailable'|'expired'|'disconnected'|'busy';operation_id?:string};
 interface HandoffResult {runtime:string;manifest_id:string;name:string;destination:string;file_count:number;total_bytes:number;cloned_files:number;copied_files:number;zero_copy:boolean;primary_file:string|null;helper_files:string[];command:string|null;instructions:string}
 interface CarExportResult {manifest_id:string;name:string;output_path:string;root_cid:string;ipfs_uri:string;car_bytes:number;block_count:number;file_count:number}
 interface HfMirrorReview {manifest_id:string;name:string;target_repository:string;private:boolean;licence:string|null;licence_open_default:boolean;file_count:number;total_bytes:number;warnings:string[];provenance_preview:string}
@@ -48,6 +49,7 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
   const [error,setError]=useState('');
   const [result,setResult]=useState<HandoffResult|null>(null);
 
+  const [offer,setOffer]=useState<ConnectionOffer>();
   const [session,setSession]=useState<Session>();
   const [placement,setPlacement]=useState<Placement>();
   const [manual,setManual]=useState(false);
@@ -83,10 +85,11 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
     let live=true;
     async function inspect(){
       try{
-        const info=await api<{runtimes:RuntimeOption[];skulk?:Session;startup?:Startup}>('desktop-runtimes-detect',{});
+        const info=await api<{runtimes:RuntimeOption[];skulk?:Session;startup?:Startup;connection_offer?:ConnectionOffer}>('desktop-runtimes-detect',{});
         if(!live)return;
         if(info.runtimes?.length)setRuntimes(info.runtimes);
         setSession(info.skulk);
+        setOffer(info.skulk?.state==='running'?info.connection_offer:undefined);
         // Only the first check after an explicit Use this model can request startup.
         // A health refresh, retry of inspection or placement can never start Skulk.
         if(!info.skulk&&info.startup?.available&&attempt===0){
@@ -121,10 +124,10 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
   },[placement]);
 
   async function place(){
-    if(working||placement?.state!=='available'||!placement.operation_id)return;
+    if(working||(placement?.state!=='available'&&placement?.state!=='approval_required')||!placement.operation_id)return;
     setWorking(true);
     try{
-      setPlacement(await api<Placement>('desktop-skulk',{action:'place',operation_id:placement.operation_id}));
+      setPlacement(await api<Placement>('desktop-skulk',{action:placement.state==='approval_required'?'approve':'place',operation_id:placement.operation_id}));
     }catch{
       setPlacement({state:'unavailable'});
     }finally{setWorking(false);}
@@ -145,14 +148,34 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
     finally{setWorking(false);}
   }
 
+  if(!manual&&offer&&session?.state==='running'){
+    async function connect(){
+      setWorking(true);setError('');
+      try{
+        await api('desktop-skulk-access',{enabled:true,connection:offer});
+        setOffer(undefined);setChecking(true);setAttempt(value=>value+1);
+      }catch{setError('Skulk changed or stopped responding. Close this window and try again.');}
+      finally{setWorking(false);}
+    }
+    return <Sheet kicker="Use in Skulk" title="Connect your Library?" back="Close runtime handoff" onClose={onClose}
+      footer={<><button className="sk-btn sk-outline" disabled={working} onClick={()=>setManual(true)}>Other apps</button>
+      <button className="sk-btn sk-solid" disabled={working||busy} onClick={()=>void connect()}>Connect to Skulk</button></>}>
+      <Row k="Skulk cluster">{offer.label}</Row>
+      <p>Let this Skulk installation read your Library to find compatible models. You choose when to start a model. You can disconnect in Settings.</p>
+      <Details summary="Connection details"><Mono value={offer.cluster_id} label="cluster"/><Mono value={offer.installation} label="installation"/></Details>
+      {error&&<Callout tone="bad" role="alert">{error}</Callout>}
+    </Sheet>;
+  }
+
   if(!manual&&session?.state==='connected'){
-    const available=placement?.state==='available'&&!!placement.operation_id;
+    const owner=placement?.state==='approval_required';
+    const available=(owner||placement?.state==='available')&&!!placement.operation_id;
     const ready=placement?.state==='ready';
     const starting=placement?.state==='starting';
     return <Sheet kicker="Use in Skulk" title={copy.name} back="Close runtime handoff" onClose={onClose}
       footer={<>
         <button className="sk-btn sk-outline" disabled={working} onClick={()=>setManual(true)}>Other apps</button>
-        {available?<button className="sk-btn sk-solid" disabled={busy||working} onClick={()=>void place()}>{working?'Checking files…':'Use in Skulk'}</button>
+        {available?<button className="sk-btn sk-solid" disabled={busy||working} onClick={()=>void place()}>{working?'Checking files…':owner?'Approve and start':'Use in Skulk'}</button>
           :checking||starting||ready?<button className="sk-btn sk-solid" onClick={onClose}>{ready?'Done':'Close'}</button>
           :<button className="sk-btn sk-solid" onClick={()=>{setChecking(true);setPlacement(undefined);setAttempt(a=>a+1);}}>Check again</button>}
       </>}>
@@ -160,7 +183,7 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
       <Row k="Skulk cluster"><span className="sk-wrap">{session.label}</span></Row>
       <div role="status">
         {checking?<p>Checking this copy with Skulk…</p>
-          :available?<p>{working?'Verifying your saved files…':'Start this copy on your cluster. It stays in your Library.'}</p>
+          :available?<p>{working?'Verifying your saved files…':owner?'Your Library signed this copy. Approving adds it to Skulk as a custom model for this cluster.':'Start this copy on your cluster. It stays in your Library. Skulk reuses matching files and may need space for a local copy.'}</p>
           :ready?<Callout tone="ok">Ready in Skulk.</Callout>
           :starting?<p>Starting in Skulk… You can close this window.</p>
           :<Callout tone="warn">{placement?.state==='disconnected'?'Skulk’s connection changed. Check the cluster before starting.'

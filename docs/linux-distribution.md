@@ -389,7 +389,7 @@ checks every input digest before staging and records exact software and source
 identities, including whether the recipe checkout was dirty.
 
 Fetch these explicit archives and prepare a wheelhouse from the public archive's
-`requirements-desktop.lock` using `pip download --require-hashes --only-binary=:all:`.
+`requirements-desktop.lock` using `pip download --no-deps --require-hashes --only-binary=:all:`.
 Run on the selected native architecture with `uv`, `dpkg-deb` and `zstd` installed:
 
 ```sh

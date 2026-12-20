@@ -1,10 +1,10 @@
 # Local Skulk placement contract
 
 `sovereign.skulk.v1` describes Sovereign's client and a read-only Library
-projection for a trusted, already connected embedding application. The
-standalone app can start a compatible Skulk Desktop and prepare folders.
-It supplies no placement transport. The placement tests use a simulated host.
-Startup requires no new listener, production pairing or model-serving endpoint.
+projection for a connected Skulk installation. A compatible desktop exchanges
+requests through private files under the same OS account. Starting Skulk,
+connecting the Library and approving a model are separate decisions.
+Manual folder export remains available without a connection.
 
 ## Installation and connection
 
@@ -113,8 +113,9 @@ the exact authorized runtime configuration.
 | Request action | Additional request fields | Reply |
 |---|---|---|
 | `hello` | None | `state` of `running` or `connected`. A connection requires `cluster_id` and a display `label` up to 96 characters. |
-| `inspect` | `operation_id`, `cluster_id`, `selection` | Echo `operation_id`, return `state` and the matched `target`. Only `available` offers a new start. Existing placements can report `starting` or `ready`. Use `unavailable` without a target when unmatched. |
+| `inspect` | `operation_id`, `cluster_id`, `selection` | Echo `operation_id`, return `state` and the matched `target`. A registry match returns `available`. An eligible copy signed by the local Library returns `approval_required`. Existing placements can report `starting` or `ready`. Use `unavailable` without a target when unmatched. |
 | `place` | `operation_id`, `target` | Echo operation and target, report `starting`, `ready` or `failed`. |
+| `approve` | Same as place | Explicitly approve the reviewed local copy for this cluster and request placement. Only valid after `approval_required`. |
 | `observe` | Same as place | Same response, without starting anything. |
 
 A ready reply requires `instance_id` for a serving instance. A starting
@@ -132,7 +133,17 @@ The ticket-scoped operator screen uses `desktop-runtimes-detect` and
 `desktop-skulk`. Inspection takes `action` of `inspect`, the selected
 `copy_id`, `manifest_id` and the connected `cluster_id`. The owner creates
 a random operation ID and keeps up to 64 reviews in memory for ten minutes.
-Only an explicit `place` with the reviewed operation ID can request a start.
+Only the matching action with the reviewed operation ID can request a start.
+Use `place` for a registry match and `approve` for an owner copy. Older clients
+that do not recognize the approval state cannot start that copy.
+The host checks the local signing profile and saved receipt. It accepts a
+complete GGUF or MLX text bundle without repository code. Hosts that support
+companions can also stage an exact pinned MTP sidecar, assistant or draft
+included in the same signed copy. A missing companion requires recovery.
+The host binds the
+exact custom card to this review and refuses a conflicting alias. Approval
+adds the model to the cluster and makes no registry publication claim.
+Disconnecting blocks new requests. Existing imports and running models remain.
 The owner rechecks the session and verifies the complete archive, including
 PMF source documents, with a 270-second verification deadline. An interrupted
 or unavailable check cannot authorize placement. The owner consumes pending

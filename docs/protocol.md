@@ -225,6 +225,18 @@ serializing a verification label never grants registry authority. See
 [cards and provenance](cards-and-provenance.md) for exact encoding, trust and
 historical-recovery semantics.
 
+When Find saves a single, supported model from a pinned file selection,
+the owner can compile a card from the reviewed inventory and downloaded
+headers before signing. The bundle must fit the selected files and account
+for every selected weight. The owner records the exact bundle identifier,
+loader root and format in the existing member. This uses the same retained
+card encoding, with no registry proof. It requires no additional remote
+lookup during packing and grants no permission to run or publish the model.
+
+Ambiguous or unsupported files can still be preserved as files. Previously
+retained cards and registry proofs keep their exact encoding. A later
+reader must verify the capture and apply its own execution policy.
+
 ## Additive card metadata
 
 The preservation card reader accepts new descriptive properties, including nested
