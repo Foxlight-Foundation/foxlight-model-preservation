@@ -430,6 +430,9 @@ def test_short_mirror_probe_miss_does_not_prevent_normal_fallback(
 
 
 def test_tracker_is_opt_in_scoped_and_checked_at_use(owner, monkeypatch, tmp_path):
+    # Exercise permission changes without requiring the optional native
+    # codec. Native tests separately verify transport hints and tracker I/O.
+    monkeypatch.setattr(openface_receive, "transport", lambda archive, repo: archive)
     body = review(owner)
     assert owner.read()["openface_tracker"] is False
     for invalid in (
