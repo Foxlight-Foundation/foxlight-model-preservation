@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import os
 import re
-import shutil
 import subprocess
 import sys
 import webbrowser
@@ -19,6 +18,7 @@ from pydantic import JsonValue
 
 from .client import CoreClient, CoreRefused
 from .contracts import HostReport, LibraryCall
+from .folder_picker import FolderPicker
 from .server import LibraryServer
 from .stopping import stop_on_signals, stop_when_input_closes
 
@@ -51,9 +51,7 @@ class DesktopClient(CoreClient):
         self.sharing_owner_id = "sovereign-local-sharing"
         self.discovery_owner_id = "sovereign-local-discovery"
         self.mirror_owner_id = "sovereign-local-mirror"
-        self._picker: asyncio.subprocess.Process | None = None
-        self._picker_lock = asyncio.Lock()
-        self._closing = False
+        self.folders = FolderPicker()
         self.http = httpx.AsyncClient(
             base_url="http://sovereign.invalid",
             transport=httpx.MockTransport(lambda _: httpx.Response(403)),
@@ -87,19 +85,19 @@ class DesktopClient(CoreClient):
 
         try:
             if method == "POST" and path == "desktop-folder-choose" and body == {}:
-                return await self._choose_folder()
+                return await self.folders.choose()
             if (
                 method == "POST"
                 and path == "desktop-library-folder-choose"
                 and body == {}
             ):
-                return await self._choose_folder(library=True)
+                return await self.folders.choose(library=True)
             if (
                 method == "POST"
                 and path == "desktop-adopt-folder-choose"
                 and body == {}
             ):
-                return await self._choose_folder(raw=True)
+                return await self.folders.choose(raw=True)
             if (
                 method == "POST"
                 and path == "desktop-reveal"
@@ -370,90 +368,15 @@ class DesktopClient(CoreClient):
         except PreservationError as error:
             self._refuse(error)
 
-    @staticmethod
-    async def _stop_picker(process: asyncio.subprocess.Process) -> None:
-        if process.returncode is None:
-            try:
-                process.terminate()
-            except ProcessLookupError:
-                pass
-            try:
-                await asyncio.wait_for(process.wait(), timeout=2)
-            except TimeoutError:
-                try:
-                    process.kill()
-                except ProcessLookupError:
-                    pass
-                await process.wait()
-
-    async def _choose_folder(
-        self, *, library: bool = False, raw: bool = False
-    ) -> dict[str, JsonValue]:
-        if self._closing:
-            raise CoreRefused("sovereign_owner_closing")
-        if raw:
-            title = "Choose a local model folder to review"
-        elif library:
-            title = "Choose where Sovereign keeps model copies"
-        else:
-            title = "Choose a backup drive or folder"
-        command = _folder_picker(title)
-        if command is None:
-            raise CoreRefused("folder_picker_unavailable")
-        if self._picker_lock.locked():
-            raise CoreRefused("folder_picker_busy")
-        async with self._picker_lock:
-            process = await asyncio.create_subprocess_exec(
-                *command,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            self._picker = process
-            try:
-                if self._closing:
-                    raise CoreRefused("sovereign_owner_closing")
-                output, _ = await asyncio.wait_for(process.communicate(), timeout=600)
-                if process.returncode == 1:
-                    return {"path": None}
-                if process.returncode != 0 or not output.strip() or len(output) > 4096:
-                    raise CoreRefused("folder_picker_unavailable")
-                chosen = Path(output.decode().removesuffix("\n"))
-                if raw:
-                    return {"path": str(chosen)}
-                subfolder = "Sovereign Library" if library else "Sovereign Backups"
-                marker = (
-                    ".sovereign-library.json" if library else ".sovereign-backup.json"
-                )
-                if chosen.name == subfolder or (chosen / marker).is_file():
-                    resolved = chosen
-                else:
-                    resolved = chosen / subfolder
-                return {"path": str(resolved)}
-            except TimeoutError as error:
-                raise CoreRefused("folder_picker_timed_out") from error
-            finally:
-                await self._stop_picker(process)
-                if self._picker is process:
-                    self._picker = None
-
     async def model_store_host(self) -> dict[str, JsonValue]:
         """Sovereign owns its own library; there is no Skulk store host to name."""
         raise CoreRefused("sovereign_operation_unavailable")
 
     async def close(self) -> None:
         """Finish cooperative local shutdown and retain durable receipts."""
-        self._closing = True
-        if self._picker is not None:
-            await self._stop_picker(self._picker)
-        # A spawn can be awaiting its result before _picker is assigned. The
-        # accepted request retains this lock through termination and reaping.
-        async with self._picker_lock:
-            pass
+        await self.folders.close()
         await asyncio.to_thread(self.owner.close)
         await self.http.aclose()
-
-
-OSASCRIPT = Path("/usr/bin/osascript")
 
 
 def _reveal_directory(directory: Path) -> None:
@@ -466,30 +389,6 @@ def _reveal_directory(directory: Path) -> None:
         check=True,
         timeout=10,
     )
-
-
-def _folder_picker(title: str) -> list[str] | None:
-    """The system's own folder chooser, run by the owner on this computer.
-
-    The page can't ask a browser for a folder's path, but the owner runs on
-    the same computer as the person, so it opens the system dialog itself:
-    macOS's "choose folder" (osascript activates itself, so the dialog comes to
-    the front without any automation permission) or zenity on Linux. Both
-    print the chosen folder and exit 1 when the person cancels.
-    """
-    if sys.platform == "darwin" and OSASCRIPT.is_file():
-        return [
-            str(OSASCRIPT),
-            "-e",
-            "activate",
-            "-e",
-            f'POSIX path of (choose folder with prompt "{title}")',
-        ]
-    if sys.platform == "linux":
-        binary = shutil.which("zenity", path="/usr/bin:/bin")
-        if binary is not None:
-            return [binary, "--file-selection", "--directory", f"--title={title}"]
-    return None
 
 
 def default_home() -> Path:

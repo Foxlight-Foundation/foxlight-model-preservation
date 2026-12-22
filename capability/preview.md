@@ -147,15 +147,21 @@ normal `--core-url` option.
 
 ## Choose storage
 
-In Guided setup, choose **Use this device** or **Use a folder or NAS**. In
-**Storage**, choose **Add folder or NAS**, enter a path on the machine
-running Core and a storage name, then choose **Review storage**. The review
-shows the selected folder, observed free space and whether one private folder
-will be created. Confirm **Use this storage** to enroll it for new Preserve
-reviews. This copies no models and starts no sharing.
+In Guided setup, choose **Use a folder or NAS**. If you have already set up
+storage, open **Storage → Add folder or NAS**. Connect the drive or mount the
+network share first. On the Mac running the model store and capability, click
+**Choose folder** and select a drive or folder in the system dialog. On Linux,
+the chooser needs Zenity and access to a graphical session. If you run
+Sovereign as a background service, use manual entry. Sovereign proposes a dedicated
+**Sovereign Library** folder. Cancelling leaves the selection unchanged.
 
-The browser cannot select a folder on a different machine using a file upload
-picker. Mount a NAS or remote filesystem through your operating system first.
+Use **Edit path** or **Enter path manually** for a specific destination.
+When the chooser is unavailable, enter a path on the model store host.
+Choose **Review storage** to check the location and free space. Confirm
+**Use this storage** to make it the destination for new **Preserve** reviews.
+This does not move existing copies, start sharing or change where **Find**
+saves downloads. **Use this device** remains available for local storage.
+
 Choose an empty owner-only folder, or a new single folder directly beneath an
 existing connected parent. Setup never creates missing mount paths, configures
 network credentials or changes permissions on a shared NAS root. Core state,

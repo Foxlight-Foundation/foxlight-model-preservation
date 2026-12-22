@@ -15,10 +15,16 @@ test('Guided folder setup binds review and explicit consent without starting a c
   await page.route('**/api/start',route=>{effects++;return route.fulfill({json:{}});});
   await page.goto('/');
   await page.getByRole('button',{name:'Use a folder or NAS',exact:true}).click();
-  await page.getByRole('button',{name:'Add folder or NAS',exact:true}).click();
-  await page.getByLabel('Folder on this Core host').fill('/mounted/backup');
+  await page.route('**/api/folder-choose',route=>{
+    expect(route.request().postDataJSON()).toEqual({});
+    return route.fulfill({json:{path:'/Volumes/Big drive/Sovereign Library'}});
+  });
+  await expect(page.getByLabel('Folder path')).toHaveCount(0);
+  await page.getByRole('button',{name:'Choose folder',exact:true}).click();
+  await expect(page.getByText('/Volumes/Big drive/Sovereign Library')).toBeVisible();
+  expect(selected).toBeUndefined();
   await page.getByRole('button',{name:'Review storage',exact:true}).click();
-  expect(selected).toEqual({path:'/mounted/backup',label:'My backup'});
+  expect(selected).toEqual({path:'/Volumes/Big drive/Sovereign Library',label:'My backup'});
   await expect(page.getByRole('button',{name:'Use this storage',exact:true})).toBeDisabled();
   await page.getByLabel('Use this folder for private model copies').check();
   await page.getByRole('button',{name:'Use this storage',exact:true}).click();
@@ -39,15 +45,16 @@ test('editing or leaving a pending folder review discards late preview and conse
   await page.goto('/');
   await page.getByRole('button',{name:'Storage',exact:true}).click();
   await page.getByRole('button',{name:'Add folder or NAS',exact:true}).click();
-  await page.getByLabel('Folder on this Core host').fill('/first');
+  await page.getByRole('button',{name:'Enter path manually'}).click();
+  await page.getByLabel('Folder path').fill('/first');
   await page.getByRole('button',{name:'Review storage',exact:true}).click();
-  await page.getByLabel('Folder on this Core host').fill('/different');
+  await page.getByLabel('Folder path').fill('/different');
   release();
   await expect(page.getByRole('button',{name:'Review storage',exact:true})).toBeEnabled();
   await expect(page.getByRole('button',{name:'Use this storage',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Library',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Your models',exact:true})).toBeVisible();
-  await expect(page.getByLabel('Folder on this Core host')).toHaveCount(0);
+  await expect(page.getByLabel('Folder path')).toHaveCount(0);
 });
 
 test('offline default never falls back and does not block copies on other storage',async({page})=>{
@@ -65,4 +72,39 @@ test('offline default never falls back and does not block copies on other storag
   await expect(page.getByText('Private · Destination for new copies',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Library',exact:true}).click();
   await expect(page.getByRole('button',{name:'Preserve',exact:true})).toBeEnabled();
+});
+
+test('cancel preserves the selection and changing folders requires fresh consent',async({page})=>{
+  await page.route('**/api/library?offset=*',route=>route.fulfill({json:{locations:[device],default_location_id:'device',models:[],copies:[],jobs:[],next_offset:null}}));
+  const first='/Volumes/Studio/Sovereign Library', second='/Volumes/Archive/Sovereign Library';
+  const answers=[first,null,second];
+  await page.route('**/api/folder-choose',route=>route.fulfill({json:{path:answers.shift()}}));
+  await page.route('**/api/folder-review',route=>route.fulfill({json:review}));
+  await page.goto('/');
+  await page.getByRole('button',{name:'Storage',exact:true}).click();
+  await page.getByRole('button',{name:'Add folder or NAS',exact:true}).click();
+  await page.getByRole('button',{name:'Choose folder',exact:true}).click();
+  const another=page.getByRole('button',{name:'Choose another folder'});
+  await another.click();
+  await expect(another).toBeEnabled();
+  await expect(page.getByText(first,{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Review storage'}).click();
+  const consent=page.getByLabel('Use this folder for private model copies');
+  await consent.check();
+  await another.click();
+  await expect(page.getByText(second,{exact:true})).toBeVisible();
+  await expect(consent).toHaveCount(0);
+  await page.getByRole('button',{name:'Review storage'}).click();
+  await expect(consent).not.toBeChecked();
+});
+
+test('unavailable native chooser keeps manual folder entry available',async({page})=>{
+  await page.route('**/api/library?offset=*',route=>route.fulfill({json:{locations:[],default_location_id:null,models:[],copies:[],jobs:[],next_offset:null}}));
+  await page.route('**/api/folder-choose',route=>route.fulfill({status:409,json:{error:'folder_picker_not_local'}}));
+  await page.goto('/');
+  await page.getByRole('button',{name:'Use a folder or NAS'}).click();
+  await page.getByRole('button',{name:'Choose folder',exact:true}).click();
+  await expect(page.getByText(/Open Sovereign on the computer with your model store/)).toBeVisible();
+  await page.getByLabel('Folder path').fill('/mnt/mydrive/private');
+  await expect(page.getByRole('button',{name:'Review storage'})).toBeEnabled();
 });

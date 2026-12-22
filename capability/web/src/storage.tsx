@@ -5,21 +5,38 @@ import {Callout,Consent,Details,Empty,Icon,Mono,Pill,Row,Sheet,Step} from './ui'
 interface FolderReview {review_id:string;label:string;creates_folder:boolean;free_bytes:number;expires_at:number}
 
 /** Operator-only storage setup; paths are never saved in browser state or copy controls. */
-export function Storage({locations,defaultId,busy,onDevice,onChange}:{locations:Location[];defaultId:string|null;busy:boolean;onDevice:()=>void;onChange:()=>Promise<void>}) {
-  const [adding,setAdding]=useState(false),[path,setPath]=useState(''),[label,setLabel]=useState('My backup');
+export function Storage({startAdding=false,locations,defaultId,busy,onDevice,onChange}:{startAdding?:boolean;locations:Location[];defaultId:string|null;busy:boolean;onDevice:()=>void;onChange:()=>Promise<void>}) {
+  const [adding,setAdding]=useState(startAdding),[path,setPath]=useState(''),[label,setLabel]=useState('My backup');
   const [review,setReview]=useState<FolderReview|null>(null),[accepted,setAccepted]=useState(false);
+  const [manual,setManual]=useState(false),[choosing,setChoosing]=useState(false);
   const [pending,setPending]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const sequence=useRef(0),mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;sequence.current++;};},[]);
   function reset(){sequence.current++;setReview(null);setAccepted(false);setError('');}
+  async function pickFolder(){
+    const current=++sequence.current;
+    setChoosing(true);setError('');
+    try{
+      const result=await api<{path:string|null}>('folder-choose',{});
+      if(!mounted.current||current!==sequence.current||!result.path)return;
+      setReview(null);setAccepted(false);setPath(result.path);setManual(false);
+    }catch(error){
+      if(!mounted.current||current!==sequence.current)return;
+      const code=error instanceof Error?error.message:'host_unavailable';
+      setError(code);
+      if(code!=='folder_picker_busy')setManual(true);
+    }finally{
+      if(mounted.current&&current===sequence.current)setChoosing(false);
+    }
+  }
   async function requestReview(){const current=++sequence.current;setPending(true);setError('');setReview(null);setAccepted(false);try{const result=await api<FolderReview>('folder-review',{path,label});if(mounted.current&&current===sequence.current)setReview(result);}catch(error){if(mounted.current&&current===sequence.current)setError(error instanceof Error?error.message:'host_unavailable');}finally{if(mounted.current)setPending(false);}}
-  async function confirm(){if(!review||!accepted)return;const current=sequence.current;setPending(true);setError('');try{await api('folder-setup',{review_id:review.review_id,confirmed:true});await onChange();if(mounted.current&&current===sequence.current){reset();setAdding(false);setPath('');setNotice('Storage is ready for new copies. Your existing copies stay where they are.');}}catch(error){if(mounted.current&&current===sequence.current){setError(error instanceof Error?error.message:'host_unavailable');setAccepted(false);}}finally{if(mounted.current)setPending(false);}}
+  async function confirm(){if(!review||!accepted)return;const current=sequence.current;setPending(true);setError('');try{await api('folder-setup',{review_id:review.review_id,confirmed:true});await onChange();if(mounted.current&&current===sequence.current){reset();setAdding(false);setPath('');setManual(false);setChoosing(false);setNotice('Storage is ready for new copies. Your existing copies stay where they are.');}}catch(error){if(mounted.current&&current===sequence.current){setError(error instanceof Error?error.message:'host_unavailable');setAccepted(false);}}finally{if(mounted.current)setPending(false);}}
   async function choose(locationId:string){setPending(true);setError('');try{await api('storage-default',{location_id:locationId});await onChange();}catch(error){if(mounted.current)setError(error instanceof Error?error.message:'host_unavailable');}finally{if(mounted.current)setPending(false);}}
   const alert=error&&<Callout tone="bad" role="alert">{errorText(error)}</Callout>;
-  const close=()=>{reset();setAdding(false);setPath('');};
+  const close=()=>{reset();setAdding(false);setPath('');setManual(false);setChoosing(false);};
   return <>
     <section className="sk-storage" aria-labelledby="storage-title" inert={adding}>
-      <div className="sk-page-head"><div><h1 id="storage-title">Storage &amp; keys</h1><p>Storage belongs to this Core host and survives Library upgrades. Your signing key stays in protected Core storage.</p></div>
+      <div className="sk-page-head"><div><h1 id="storage-title">Storage &amp; keys</h1><p>Choose where Preserve saves installed models. Copies you save in Find stay on the model store host. Your signing key stays in protected storage.</p></div>
         <div className="sk-page-actions"><button className="sk-btn sk-outline" disabled={busy||pending} onClick={()=>{reset();setAdding(true);setNotice('');}}><Icon name="plus"/>Add folder or NAS</button>{!locations.some(location=>location.location_id==='device')&&<button className="sk-btn sk-quiet" disabled={busy||pending} onClick={onDevice}><Icon name="device"/>Use the model store host</button>}</div></div>
       {!adding&&alert}
       {notice&&<Callout tone="ok" role="status">{notice}</Callout>}
@@ -32,12 +49,17 @@ export function Storage({locations,defaultId,busy,onDevice,onChange}:{locations:
       </article>;})}</div>
     </section>
     {adding&&<Sheet kicker="Storage" title="Add folder or NAS" back="Back to storage" onClose={close}
-      footer={review?<><span className="sk-foot-note">Setup copies no models and starts no sharing.</span><button className="sk-btn sk-solid" disabled={busy||pending||!accepted||review.expires_at*1000<=Date.now()} onClick={()=>void confirm()}>Use this storage</button></>:<><span className="sk-foot-note">Nothing is created until you confirm.</span><button className="sk-btn sk-solid" disabled={busy||pending||!path.trim()||!label.trim()} onClick={()=>void requestReview()}>{pending?'Reviewing…':'Review storage'}</button></>}>
+      footer={review?<><span className="sk-foot-note">Setup copies no models and starts no sharing.</span><button className="sk-btn sk-solid" disabled={busy||pending||choosing||!accepted||review.expires_at*1000<=Date.now()} onClick={()=>void confirm()}>Use this storage</button></>:<><span className="sk-foot-note">Nothing is created until you confirm.</span><button className="sk-btn sk-solid" disabled={busy||pending||choosing||!path.trim()||!label.trim()} onClick={()=>void requestReview()}>{pending?'Reviewing…':'Review storage'}</button></>}>
       <Step n={1} title="Choose a folder">
-        <p>Choose a dedicated folder on the machine running Core. Mount your NAS or remote drive first; the browser can’t pick that machine’s folders for you.</p>
-        <label className="sk-field"><span>Folder on this Core host</span><input className="sk-input sk-mono-input" value={path} autoComplete="off" spellCheck={false} placeholder="/Volumes/Backup/foxlight-models" onChange={event=>{reset();setPath(event.target.value);}}/></label>
-        <label className="sk-field"><span>Storage name</span><input className="sk-input" value={label} maxLength={80} autoComplete="off" onChange={event=>{reset();setLabel(event.target.value);}}/></label>
-        <p className="sk-fine"><Icon name="info" size={14}/><span>Use an empty private folder, or a new folder directly inside an existing connected drive. Setup never creates missing mount paths or changes shared-folder permissions.</span></p>
+        <p>Choose a drive or folder for <strong>Preserve</strong>. Sovereign will use a folder called <strong>Sovereign Library</strong> there.</p>
+        <div className="sk-actions">
+          <button className="sk-btn sk-outline" disabled={busy||pending||choosing} onClick={()=>void pickFolder()}><Icon name="folder"/>{choosing?'Choosing…':path?'Choose another folder':'Choose folder'}</button>
+          {!manual&&<button className="sk-link" disabled={busy||pending||choosing} onClick={()=>setManual(true)}>{path?'Edit path':'Enter path manually'}</button>}
+        </div>
+        {manual?<label className="sk-field"><span>Folder path</span><input className="sk-input sk-mono-input" value={path} disabled={choosing} autoComplete="off" spellCheck={false} onChange={event=>{reset();setPath(event.target.value);}} placeholder="/Volumes/Models/Sovereign Library"/></label>
+          :path&&!review&&<p className="sk-wrap" role="status">{path}</p>}
+        <label className="sk-field"><span>Storage name</span><input className="sk-input" disabled={choosing} value={label} maxLength={80} autoComplete="off" onChange={event=>{reset();setLabel(event.target.value);}}/></label>
+        {manual&&<p className="sk-fine">Use an empty private folder or a new folder inside a connected drive. Mount a network share before choosing it.</p>}
       </Step>
       {review&&<Step n={2} title="Review and confirm">
         <div className="sk-summary"><Row k="Name">{review.label}</Row><Row k="Folder"><code className="sk-key">{path}</code></Row><Row k="Available"><span className="sk-num">{bytes(review.free_bytes)}</span></Row><Row k="Setup">{review.creates_folder?'Creates one private folder':'Uses the reviewed private folder'}</Row></div>

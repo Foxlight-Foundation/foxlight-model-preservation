@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import re
+import socket
 import time
 from typing import TYPE_CHECKING, BinaryIO, Final, cast
 
@@ -17,6 +18,8 @@ if TYPE_CHECKING:
     from skulk_capability_sdk.operations import OperationCall, OperationStatus
 
 from .contracts import CopyInput, HostReport, LibraryCall, Settings
+from .contracts import CoreRefused as CoreRefused
+from .folder_picker import FolderPicker
 
 # Both the UI and the managed host request must allow time for mirror
 # discovery, torrent metadata and hashing small files during plan review.
@@ -31,10 +34,6 @@ _NODE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _ADDRESS = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}|[0-9A-Fa-f:]{2,39}")
 
 
-class CoreRefused(ValueError):
-    """A bounded host-safe code; never raw response text or secret paths."""
-
-
 class CoreClient:
     """Translate SDK controls to the one canonical durable Core journal."""
 
@@ -45,6 +44,7 @@ class CoreClient:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        self.folders = FolderPicker()
         self.owner_id = owner_id
         # Keep public sessions outside the existing governed copy operation's
         # immutable input/result contract while retaining one Library inventory.
@@ -67,6 +67,7 @@ class CoreClient:
 
     async def close(self) -> None:
         """Close HTTP controls; Core jobs continue independently of this child."""
+        await self.folders.close()
         await self.http.aclose()
 
     async def request(
@@ -243,12 +244,29 @@ class CoreClient:
         if reachable is not None and ":" in reachable:
             reachable = "[" + reachable + "]"
         return {
-            "enabled": store.get("enabled") is True,
+            # Skulk writes no enabled flag on first run. Its ModelStoreConfig
+            # defaults to true when a store is configured.
+            "enabled": store.get("enabled", host is not None) is True,
             "store_host": host,
             "dashboard_url": f"http://{reachable}:{port}/"
             if host is not None and reachable is not None and port is not None
             else None,
         }
+
+    async def choose_storage_folder(self) -> dict[str, JsonValue]:
+        """Show a dialog only where a local selection names the Store's files."""
+        store = await self.model_store_host()
+        host = store["store_host"]
+        name = socket.gethostname().lower().rstrip(".")
+        short = name.partition(".")[0]
+        if (
+            not store["enabled"]
+            or not isinstance(host, str)
+            or not short
+            or host.lower().rstrip(".") not in {name, short, short + ".local"}
+        ):
+            raise CoreRefused("folder_picker_not_local")
+        return await self.folders.choose(library=True, managed=True)
 
     async def cancel_job(self, job_id: str) -> dict[str, JsonValue]:
         """Check the immutable owner binding before forwarding a stop effect."""
