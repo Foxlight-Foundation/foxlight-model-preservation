@@ -148,7 +148,9 @@ async def test_local_picker_uses_the_system_dialog_before_any_setup(
         return await spawn(
             sys.executable,
             "-c",
-            "import sys; print(sys.argv[1])",
+            # Both native pickers emit UTF-8 plus LF, even when the test
+            # harness itself runs on Windows with CRLF text streams.
+            "import sys; sys.stdout.buffer.write(sys.argv[1].encode() + bytes([10]))",
             str(selected),
             **kwargs,
         )
