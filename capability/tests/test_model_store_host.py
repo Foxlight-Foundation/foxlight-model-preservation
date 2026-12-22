@@ -109,3 +109,19 @@ async def test_refused_config_read_is_a_bounded_code() -> None:
             await client.model_store_host()
     finally:
         await client.close()
+
+
+@pytest.mark.parametrize("enabled", [False, None, "true"])
+async def test_explicitly_disabled_or_invalid_store_never_opens_picker(
+    enabled: JsonValue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An omitted flag and an explicit disabled or malformed value differ."""
+    import socket
+
+    monkeypatch.setattr(socket, "gethostname", lambda: "studio.local")
+    client = client_for(config({"enabled": enabled, "store_host": "studio"}))
+    try:
+        with pytest.raises(CoreRefused, match="folder_picker_not_local"):
+            await client.choose_storage_folder()
+    finally:
+        await client.close()

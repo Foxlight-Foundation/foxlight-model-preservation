@@ -97,6 +97,7 @@ function CoreApp() {
   const i2pAvailable=useI2PAvailability();
   const [page,setPage] = useState<Page|null>(null);
   const [area,setArea] = useState<Area>('library');
+  const [addFolder,setAddFolder]=useState(false);
   const [review,setReview] = useState<Review|null>(null);
   const [restoreOpen,setRestoreOpen] = useState(false);
   const [publicImport,setPublicImport] = useState(false);
@@ -122,7 +123,7 @@ function CoreApp() {
     catch(err) {if(sequence === lastRead.current) setLoadError(err instanceof Error ? err.message : 'host_unavailable');}
   },[offset]);
   useEffect(() => {void refresh(); const timer=setInterval(() => void refresh(),2000); return () => {clearInterval(timer); lastRead.current++;};},[refresh]);
-  function navigate(next:Area) {navigation.current++;setCleanup(null);setRestoreOpen(false);setPublicImport(false);setPublishCopy(null);setReceiveOpen(false);setResumeJob(undefined);setReview(null);setArea(next);sessionStorage.removeItem('preservation-review-v1');}
+  function navigate(next:Area) {navigation.current++;setAddFolder(false);setCleanup(null);setRestoreOpen(false);setPublicImport(false);setPublishCopy(null);setReceiveOpen(false);setResumeJob(undefined);setReview(null);setArea(next);sessionStorage.removeItem('preservation-review-v1');}
   async function effect(action:()=>Promise<void>,isCurrent:()=>boolean=()=>true) {setBusy(true);setError('');try {await action();}catch(err){if(isCurrent())setError(err instanceof Error ? err.message : 'host_unavailable');}finally{setBusy(false);}}
   async function setup() {await effect(async()=>{await api('setup',{});await refresh();setNotice('Your model store is ready. Choose a model to preserve.');});}
   async function plan(kind:'preserve'|'check'|'kit_export'|'recover', selection:Model|Copy|Job) {
@@ -183,8 +184,8 @@ function CoreApp() {
       : area==='find' ? page.sovereign_find==='sovereign.find.v1'
         ? <Details summary="Sources you follow"><Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/></Details>
         : <Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/>
-      : area==='library' ? <><div inert={retainedOverlay}>{guided?<Guided theme={theme} busy={busy} onDevice={()=>void setup()} onFolder={()=>navigate('storage')} onFind={()=>navigate('find')}/>:<LibraryArea page={page} location={location} online={online} busy={busy} available={available} onStorage={()=>navigate('storage')} onPlan={(kind,selection)=>void plan(kind,selection)} onPublish={openPublish}/>}</div><RetainedLibrary blocked={Boolean(sheet)} onOverlayChange={setRetainedOverlay} onSharing={()=>navigate('sharing')}/></>
-      : area==='storage' ? <Storage locations={page.locations} defaultId={defaultId} busy={busy} onDevice={()=>void setup()} onChange={refresh}/>
+      : area==='library' ? <><div inert={retainedOverlay}>{guided?<Guided theme={theme} busy={busy} onDevice={()=>void setup()} onFolder={()=>{navigate('storage');setAddFolder(true);}} onFind={()=>navigate('find')}/>:<LibraryArea page={page} location={location} online={online} busy={busy} available={available} onStorage={()=>navigate('storage')} onPlan={(kind,selection)=>void plan(kind,selection)} onPublish={openPublish}/>}</div><RetainedLibrary blocked={Boolean(sheet)} onOverlayChange={setRetainedOverlay} onSharing={()=>navigate('sharing')}/></>
+      : area==='storage' ? <Storage startAdding={addFolder} locations={page.locations} defaultId={defaultId} busy={busy} onDevice={()=>void setup()} onChange={refresh}/>
       : area==='activity' ? <ActivityArea page={page} busy={busy} available={available} onCancel={job=>void cancel(job)} onCheck={job=>void plan('check',job)} onReclaim={job=>void reclaim(job)} onRetry={job=>void retry(job)} onReceive={openReceive} onSharing={()=>navigate('sharing')} onInspect={job=>void inspectWork(job)}/>
       : <Sharing page={page} busy={busy} onReceive={()=>openReceive()} onKit={copy=>void plan('kit_export',copy)} onRestore={copy=>void plan('recover',copy)} onImport={()=>{setPublicImport(true);setReview(null);}} onReview={currentReview} onStop={job=>void cancel(job)}/>}
       {page&&!review&&(offset>0||page.next_offset!==null)&&<div className="sk-pager">{offset>0&&<button className="sk-btn sk-outline" onClick={()=>setOffset(Math.max(0,offset-4))}>Previous page</button>}{page.next_offset!==null&&<button className="sk-btn sk-outline" onClick={()=>setOffset(page.next_offset!)}>Next page</button>}</div>}

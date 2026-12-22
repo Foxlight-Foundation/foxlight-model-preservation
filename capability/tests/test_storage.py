@@ -119,3 +119,68 @@ async def test_actual_core_and_legacy_error_envelopes_keep_only_bounded_codes(
             await client.request("POST", "plans", {})
     finally:
         await client.close()
+
+
+async def test_local_picker_uses_the_system_dialog_before_any_setup(
+    tmp_path, monkeypatch
+) -> None:
+    """An operator can choose a mounted volume without sending Core a path."""
+    import socket
+    import sys
+
+    from foxlight_preservation_library import folder_picker
+
+    seen: list[str] = []
+    commands: list[tuple[str, ...]] = []
+    selected = tmp_path / "My drive"
+    selected.mkdir()
+
+    def core(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        # A first launch writes the short hostname and omits enabled.
+        store = {"store_host": "studio", "store_path": "/private/models"}
+        return httpx.Response(200, json={"config": {"model_store": store}})
+
+    spawn = asyncio.create_subprocess_exec
+
+    async def choose(*args, **kwargs):
+        commands.append(args)
+        return await spawn(
+            sys.executable,
+            "-c",
+            "import sys; print(sys.argv[1])",
+            str(selected),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(socket, "gethostname", lambda: "Studio.local")
+    monkeypatch.setattr(
+        folder_picker, "_folder_picker", lambda title: ["dialog", title]
+    )
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", choose)
+    client = CoreClient(
+        Settings(), "library-local", transport=httpx.MockTransport(core)
+    )
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        url = server.url + "api/folder-choose"
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            headers = {"X-Preservation-Action": "operator"}
+            bad = await browser.post(url, json={"path": "/other"}, headers=headers)
+            assert bad.status_code == 409
+            assert not seen and not commands
+            reply = await browser.post(url, json={}, headers=headers)
+            assert reply.status_code == 200
+            assert reply.json() == {"path": str(selected / "Sovereign Library")}
+            assert list(selected.iterdir()) == []
+            assert seen == ["/config"]
+            assert commands == [("dialog", "Choose where Sovereign keeps model copies")]
+            monkeypatch.setattr(socket, "gethostname", lambda: "other.local")
+            refused = await browser.post(url, json={}, headers=headers)
+            assert refused.status_code == 409
+            assert refused.json() == {"error": "folder_picker_not_local"}
+            assert len(commands) == 1
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()

@@ -276,7 +276,7 @@ async def test_interactive_folder_selection_can_take_longer_than_control_timeout
         await asyncio.sleep(13)
         return {"path": "/controlled/backup/Sovereign Backups"}
 
-    monkeypatch.setattr(client, "_choose_folder", delayed)
+    monkeypatch.setattr(client.folders, "choose", delayed)
     server = LibraryServer(None, client, asyncio.get_running_loop())
     server.start()
     try:
@@ -299,7 +299,7 @@ async def test_cancelled_folder_picker_is_owned_and_terminated(
 ):
     import sys
 
-    import foxlight_preservation_library.desktop as desktop
+    import foxlight_preservation_library.folder_picker as picker
     from foxlight_preservation_library.client import CoreRefused
 
     client = DesktopClient(tmp_path / "owner")
@@ -319,9 +319,10 @@ async def test_cancelled_folder_picker_is_owned_and_terminated(
         started.set()
         return process
 
-    monkeypatch.setattr(desktop.sys, "platform", "linux")
-    monkeypatch.setattr(desktop.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
-    monkeypatch.setattr(desktop.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setenv("DISPLAY", ":1")
+    monkeypatch.setattr(picker.sys, "platform", "linux")
+    monkeypatch.setattr(picker.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
+    monkeypatch.setattr(picker.asyncio, "create_subprocess_exec", spawn)
     task = asyncio.create_task(client.request("POST", "desktop-folder-choose", {}))
     try:
         await asyncio.wait_for(started.wait(), 5)
@@ -335,7 +336,7 @@ async def test_cancelled_folder_picker_is_owned_and_terminated(
             await client.close()
             await asyncio.gather(task, return_exceptions=True)
         assert children[0].returncode is not None
-        assert client._picker is None
+        assert client.folders._picker is None
     finally:
         if stop != "close_application":
             await client.close()
@@ -378,7 +379,7 @@ async def test_shutdown_drains_delayed_chooser_spawn_and_refuses_new_choosers(
 ):
     import sys
 
-    import foxlight_preservation_library.desktop as desktop
+    import foxlight_preservation_library.folder_picker as picker
     from foxlight_preservation_library.client import CoreRefused
 
     client = DesktopClient(tmp_path / "owner")
@@ -399,15 +400,20 @@ async def test_shutdown_drains_delayed_chooser_spawn_and_refuses_new_choosers(
         await release.wait()
         return process
 
-    monkeypatch.setattr(desktop.sys, "platform", "linux")
-    monkeypatch.setattr(desktop.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
-    monkeypatch.setattr(desktop.asyncio, "create_subprocess_exec", delayed)
+    monkeypatch.setenv("DISPLAY", ":1")
+    monkeypatch.setattr(picker.sys, "platform", "linux")
+    monkeypatch.setattr(picker.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
+    monkeypatch.setattr(picker.asyncio, "create_subprocess_exec", delayed)
     request = asyncio.create_task(client.request("POST", "desktop-folder-choose", {}))
     await asyncio.wait_for(started.wait(), 5)
     closing = asyncio.create_task(client.close())
     try:
         await asyncio.sleep(0)
-        assert client._closing and not closing.done() and client._picker is None
+        assert (
+            client.folders._closing
+            and not closing.done()
+            and client.folders._picker is None
+        )
         with pytest.raises(CoreRefused, match="sovereign_owner_closing"):
             await client.request("POST", "desktop-folder-choose", {})
         assert len(children) == 1
@@ -415,7 +421,7 @@ async def test_shutdown_drains_delayed_chooser_spawn_and_refuses_new_choosers(
         await asyncio.wait_for(closing, 5)
         with pytest.raises(CoreRefused, match="sovereign_owner_closing"):
             await request
-        assert children[0].returncode is not None and client._picker is None
+        assert children[0].returncode is not None and client.folders._picker is None
     finally:
         release.set()
         await asyncio.gather(request, closing, return_exceptions=True)
@@ -428,7 +434,7 @@ async def test_linux_folder_selection_keeps_unicode_and_trailing_spaces(
 ):
     import sys
 
-    import foxlight_preservation_library.desktop as desktop
+    import foxlight_preservation_library.folder_picker as picker
 
     original = asyncio.create_subprocess_exec
     client = DesktopClient(tmp_path / "owner")
@@ -442,9 +448,10 @@ async def test_linux_folder_selection_keeps_unicode_and_trailing_spaces(
             stderr=asyncio.subprocess.DEVNULL,
         )
 
-    monkeypatch.setattr(desktop.sys, "platform", "linux")
-    monkeypatch.setattr(desktop.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
-    monkeypatch.setattr(desktop.asyncio, "create_subprocess_exec", selected)
+    monkeypatch.setenv("DISPLAY", ":1")
+    monkeypatch.setattr(picker.sys, "platform", "linux")
+    monkeypatch.setattr(picker.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
+    monkeypatch.setattr(picker.asyncio, "create_subprocess_exec", selected)
     try:
         reply = await client.request("POST", "desktop-folder-choose", {})
         assert reply["path"] == "/controlled/備份  /Sovereign Backups"
@@ -547,7 +554,7 @@ async def test_bucket_contents_is_an_allowed_control(tmp_path):
 async def test_macos_folder_choice_comes_from_the_system_dialog(tmp_path, monkeypatch):
     import sys
 
-    import foxlight_preservation_library.desktop as desktop
+    import foxlight_preservation_library.folder_picker as picker
 
     client = DesktopClient(tmp_path / "owner")
     original = asyncio.create_subprocess_exec
@@ -565,11 +572,11 @@ async def test_macos_folder_choice_comes_from_the_system_dialog(tmp_path, monkey
             stderr=asyncio.subprocess.DEVNULL,
         )
 
-    monkeypatch.setattr(desktop.sys, "platform", "darwin")
+    monkeypatch.setattr(picker.sys, "platform", "darwin")
     osascript = tmp_path / "osascript"
     osascript.write_text("")
-    monkeypatch.setattr(desktop, "OSASCRIPT", osascript)
-    monkeypatch.setattr(desktop.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(picker, "OSASCRIPT", osascript)
+    monkeypatch.setattr(picker.asyncio, "create_subprocess_exec", spawn)
     try:
         chosen = await client.request("POST", "desktop-library-folder-choose", {})
         assert chosen == {"path": "/Volumes/Models/Sovereign Library"}
@@ -583,11 +590,23 @@ async def test_macos_folder_choice_comes_from_the_system_dialog(tmp_path, monkey
     assert "choose folder with prompt" in commands[0][-1]
 
 
-def test_without_a_system_dialog_the_path_is_typed(monkeypatch):
-    import foxlight_preservation_library.desktop as desktop
+def test_zenity_needs_an_active_display(monkeypatch):
+    import foxlight_preservation_library.folder_picker as picker
 
-    monkeypatch.setattr(desktop.sys, "platform", "win32")
-    assert desktop._folder_picker("Choose") is None
+    monkeypatch.setattr(picker.sys, "platform", "linux")
+    monkeypatch.setattr(picker.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert picker._folder_picker("Choose") is None
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    assert picker._folder_picker("Choose") is not None
+
+
+def test_without_a_system_dialog_the_path_is_typed(monkeypatch):
+    import foxlight_preservation_library.folder_picker as picker
+
+    monkeypatch.setattr(picker.sys, "platform", "win32")
+    assert picker._folder_picker("Choose") is None
 
 
 def test_reveal_directory_uses_startfile_on_windows(tmp_path, monkeypatch):

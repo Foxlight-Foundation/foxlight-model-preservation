@@ -18,6 +18,10 @@ if TYPE_CHECKING:
     from skulk_capability_sdk.contracts import Manifest
 
 
+class CoreRefused(ValueError):
+    """A bounded host-safe code; never raw response text or secret paths."""
+
+
 class Contract(BaseModel):
     """Strict public UI values independent of the optional managed SDK."""
 

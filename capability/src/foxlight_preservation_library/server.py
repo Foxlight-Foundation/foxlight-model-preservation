@@ -89,6 +89,7 @@ STATIC_ASSET_LIMIT: Final = 2 * 1024 * 1024
 # requests (about 45 s) and keychain calls (30 s each), so the page waits for
 # the real outcome rather than reporting a failure while the check continues.
 CONTROL_TIMEOUTS: Final[dict[str, float]] = {
+    "folder-choose": 630,
     "desktop-folder-choose": 610,
     "desktop-library-folder-choose": 610,
     "desktop-adopt-folder-choose": 610,
@@ -371,6 +372,10 @@ class LibraryServer:
             "source-remove",
         }:
             return await discovery_control(self.client, action, body)
+        if action == "folder-choose":
+            if body:
+                raise CoreRefused("invalid_control")
+            return await self.client.choose_storage_folder()
         if action == "folder-review":
             selection = FolderReviewInput.model_validate(body)
             return await self.client.request(
@@ -989,6 +994,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/source-follow",
                         "api/source-remove",
                         "api/setup",
+                        "api/folder-choose",
                         "api/folder-review",
                         "api/folder-setup",
                         "api/storage-default",
@@ -1045,6 +1051,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 app, "POST", "public-copies/" + invitation[1] + "/invitation", body
             )
             return
+        if relative == "api/folder-choose":
+            # A managed screen may be served over the LAN. Never open a dialog
+            # on someone else's desktop or return their selection to a peer.
+            peer = ipaddress.ip_address(self.client_address[0])
+            if not peer.is_loopback and peer != ipaddress.ip_address(
+                self.connection.getsockname()[0]
+            ):
+                self._reply(409, b'{"error":"folder_picker_not_local"}')
+                return
         self._control(app, relative.removeprefix("api/"), body)
 
     def _model_store_host(self, app: LibraryServer) -> None:
