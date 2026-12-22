@@ -7,6 +7,16 @@ export interface Job {job_id:string; operation_id:string; plan_id:string; kind:s
 export interface Page {sovereign_find?:string; default_location_id?:string|null; locations:Location[]; models:Model[]; copies:Copy[]; jobs:Job[]; uploads?:Upload[]; public_copies?:Copy[]; publishing?:Location|null; bittorrent_available?:boolean; temporary_work_jobs?:string[]; next_offset:number|null;copy_details?:Record<string,ModelDetails>}
 export interface Plan {terms?:import('./terms').TermsReview;archive_format?:'preservation-v1'|'pmf-v0.1';plan_id:string; kind:'preserve'|'check'|'kit_export'|'recover'|'mirror_import'|'http_share'|'torrent_share'|'peer_share'|'publish'|'receive'; receiving?:ReceivingPolicy|null; resume_job_id?:string|null; model_id:string; location_id:string; size_bytes:number; members:string[]; member_count:number; expires_at:number; upload_id?:string|null; historical?:boolean; existing_companions?:string[]; deleted_aliases?:string[]; publisher_key_ids?:string[]; requires_owner_acceptance?:boolean; requires_code_permission?:boolean; publication?:string|null; file_coverage?:string|null;manifest_id?:string|null;sharing?:{peer_private?:boolean;public_network:boolean;listen_port:number;duration_seconds:number;upload_rate_bytes:number;upload_limit_bytes:number;advertised_url:string|null}|null}
 
+/** Remote Skulk dashboards can have getRandomValues without randomUUID. */
+export function requestId():string {
+  if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
+  const bytes=crypto.getRandomValues(new Uint8Array(16));
+  bytes[6]=(bytes[6]&0x0f)|0x40;
+  bytes[8]=(bytes[8]&0x3f)|0x80;
+  const hex=Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('');
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+
 /** Same-origin ticket-scoped controls; no supplier or analytics requests. */
 export async function api<T>(action:string, body?:unknown):Promise<T> {
   const url = new URL(`api/${action}`, new URL('.', window.location.href));
@@ -121,6 +131,7 @@ export function errorText(code:string):string {
     configure_model_store_on_this_host:'Choose a model store in this cluster in Skulk Settings and try again.',
     model_store_host_unreachable:'Make sure Skulk is running on the computer with your model store and both computers are in the same cluster. Then try again.',
     store_configuration_changed_restart_required:'The model-store configuration changed. Restart Skulk on this host before continuing.',
+    archive_not_configured:'Choose a Library folder in Storage, then review again.',
     archive_unavailable:'This storage is disconnected. Reconnect it to continue.',
     archive_identity_changed:'This storage has changed. Reconnect the original archive before continuing.',
     installed_selection_changed:'This installation changed. Refresh the Library and review a new plan.',
@@ -133,7 +144,7 @@ export function errorText(code:string):string {
     host_response_too_large:'This model listing is larger than the screen can display at once. Narrow your selection or use the command-line tools.',
     reveal_unavailable:'Sovereign could not open your file manager for this folder. Copy the path and open it directly.',
     host_unavailable:'Skulk could not be reached. Your submitted jobs remain owned by Core; refresh to check their state.',
-  }; return labels[code] ?? 'This action could not be completed. Check Activity for its outcome before trying again.';
+  }; return labels[code] ?? 'Sovereign couldn’t complete this request. Refresh the page and try again.';
 }
 
 export interface Upload {upload_id:string; size_bytes:number; offset:number; complete:boolean; purpose?:'kit'|'invitation'|'publication'|'source'}

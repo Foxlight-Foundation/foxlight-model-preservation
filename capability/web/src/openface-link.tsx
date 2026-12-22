@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {api,bytes} from './client';
+import {api,requestId,bytes} from './client';
 import {LibraryNote,OtherVersions,useFindLibrary} from './find-library';
 import {OpenFaceReview,openFaceError,type Review} from './openface-find';
 import {Callout,Details,Monogram,initials} from './ui';
@@ -59,7 +59,7 @@ export function DirectOpenFace({link,source,enabled,offline,busy,onPlan}:{
   useEffect(()=>{
     if(!repository||!check)return;
     let active=true;
-    const request_id=crypto.randomUUID();
+    const request_id=requestId();
     const timer=setTimeout(()=>{
       void api<Review>('desktop-openface-link',{repository,subset,revision,expected_source:source,offline,request_id})
         .then(value=>{

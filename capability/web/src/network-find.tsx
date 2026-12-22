@@ -1,7 +1,7 @@
 import {defaultSaved,LibraryNote,OtherVersions,useFindLibrary} from './find-library';
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {CatalogModels,type CatalogListing} from './catalog-models';
-import {api,bytes} from './client';
+import {api,requestId,bytes} from './client';
 import type {DirectMatch} from './direct-find';
 import {prepareHeldFind,subscribeHeldFind,type HeldModel} from './held-find';
 import {HubFiles,type HubReview,type HubResult} from './hub-find';
@@ -58,7 +58,7 @@ export function NetworkFind({plainQuery,catalog,listings,renderResults,openfaceP
       if(scheduled.hub)load('hub',()=>api<{results:HubResult[]}>('desktop-hub-search',{query:words}).then(value=>value.results));
       if(scheduled.pirate)load('pirate',()=>api<{results:PirateResult[]}>('desktop-pirate-face-search',{query:words}).then(value=>value.results));
       if(scheduled.openface)load('openface',()=>{
-        const request_id=crypto.randomUUID();active.add(request_id);
+        const request_id=requestId();active.add(request_id);
         return api<OpenFacePage>('desktop-openface-search',{query:words,offline,request_id}).then(value=>{if(sequence.current===current)setNext(value.next_offset);return value.results;}).finally(()=>active.delete(request_id));
       });
     },450);
@@ -86,7 +86,7 @@ export function NetworkFind({plainQuery,catalog,listings,renderResults,openfaceP
   },[rows,listings,combine,words]);
   async function more(){
     if(next===null||pending.openface)return;
-    const current=sequence.current,request_id=crypto.randomUUID();requests.current.add(request_id);setPending(old=>({...old,openface:true}));
+    const current=sequence.current,request_id=requestId();requests.current.add(request_id);setPending(old=>({...old,openface:true}));
     try{const value=await api<OpenFacePage>('desktop-openface-search',{query:words,offline,offset:next,request_id});if(sequence.current===current){setRows(old=>({...old,openface:[...new Map([...old.openface,...value.results].map(row=>[row.selection_id,row])).values()]}));setNext(value.next_offset);}}
     catch(err){if(sequence.current===current)setErrors(old=>({...old,openface:err instanceof Error?err.message:'openface_unavailable'}));}
     finally{requests.current.delete(request_id);if(sequence.current===current)setPending(old=>({...old,openface:false}));}
