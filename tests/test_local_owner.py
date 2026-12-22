@@ -857,3 +857,57 @@ def test_browsing_shows_saveable_chat_models_first():
     # A search or a chosen use keeps the plain smallest-first order.
     searching = sorted(rows, key=lambda item: result_order(item, browsing=False))
     assert [item["name"] for item in searching][:2] == ["tiny embeddings", "small chat"]
+
+
+def test_keep_uses_selected_library_for_review_download_and_copy(tmp_path, monkeypatch):
+    from foxlight_model_preservation import safefs
+
+    catalog, repo, data = accepted_catalog(tmp_path, companion=False)
+    home = tmp_path / "home"
+    folder = tmp_path / "external" / "Library"
+    folder.parent.mkdir()
+    owner = LocalOwner(home, catalog=catalog)
+    downloads = []
+
+    def download(repository, revision, file, destination, control, **kwargs):
+        downloads.append(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+
+    try:
+        selection = owner.control("library-review", {"path": str(folder)})
+        owner.control(
+            "library-setup", {"review_id": selection["review_id"], "confirmed": True}
+        )
+        monkeypatch.setattr(
+            "foxlight_model_preservation.local_host.owner.download_file", download
+        )
+        real_space = safefs.free_bytes
+
+        def space(path):
+            if path == folder:
+                return 2 * 1024**4
+            if path == home:
+                return 1
+            return real_space(path)
+
+        monkeypatch.setattr(safefs, "free_bytes", space)
+        request = {
+            "kind": "receive",
+            "catalog_id": digest(repo.target),
+            "card_id": repo.card.card_id,
+        }
+        plan = owner.control("plan", request)
+        assert plan["free_bytes"] == 2 * 1024**4
+        assert not downloads and not owner.read()["jobs"]
+        result = finish(owner, submit(owner, plan))
+        assert result["state"] == "succeeded", result["error_code"]
+        assert downloads and all(path.is_relative_to(folder) for path in downloads)
+        assert (folder / "copies" / result["copy_id"]).is_dir()
+        assert not (home / "copies" / result["copy_id"]).exists()
+        folder.rename(tmp_path / "disconnected")
+        with pytest.raises(PreservationError, match="library_storage_unavailable"):
+            owner.control("plan", request)
+        assert not folder.exists()
+    finally:
+        owner.close()

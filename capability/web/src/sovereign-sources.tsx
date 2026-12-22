@@ -1,7 +1,7 @@
 import {OtherVersions,useFindLibrary} from './find-library';
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {api,bytes,desktopUploadStatus,errorText,sendRest,type Upload} from './client';
+import {api,requestId,bytes,desktopUploadStatus,errorText,sendRest,type Upload} from './client';
 import {ModelInformation} from './model-info';
 import {WorkingSpaceReview,insufficientWorkingSpace} from './space-review';
 import {TermsAcceptance,acceptedTerms,termsPending,type TermsReview} from './terms';
@@ -34,7 +34,7 @@ export function SovereignSources({version,referenceJob,onReferenceClosed,onStart
   useEffect(()=>{onDialogChange(Boolean(dialog));return()=>onDialogChange(false);},[dialog,onDialogChange]);
   useEffect(()=>{const request=++requests.current;const timer=setTimeout(()=>{void Promise.all([api<{sources:Source[]}>('desktop-source-read',{}),api<Results>('desktop-source-search',{query,offset})]).then(([page,found])=>{if(live.current&&request===requests.current){setSources(page.sources);setResults(found);}}).catch(err=>{if(live.current&&request===requests.current)setError(err instanceof Error?err.message:'host_unavailable');});},180);return()=>clearTimeout(timer);},[query,offset,version,revision]);
   function close(){decisions.current++;setDialog(null);setError('');onReferenceClosed();}
-  function show(value:Dialog){setIncludeFollowed(value.kind==='plan'&&value.value.include_followed_mirrors===true);setDialog(value);setConfirmed(false);setAllowHttp(value.kind==='plan'&&value.value.allow_http===true);setAllowPrivate(value.kind==='plan'&&value.value.allow_private===true);setKeys([]);operation.current=crypto.randomUUID();if(value.kind==='model')setAllowance(String(Math.max(value.value.size_bytes*2,1)));}
+  function show(value:Dialog){setIncludeFollowed(value.kind==='plan'&&value.value.include_followed_mirrors===true);setDialog(value);setConfirmed(false);setAllowHttp(value.kind==='plan'&&value.value.allow_http===true);setAllowPrivate(value.kind==='plan'&&value.value.allow_private===true);setKeys([]);operation.current=requestId();if(value.kind==='model')setAllowance(String(Math.max(value.value.size_bytes*2,1)));}
   function invalidate(){requests.current++;setRevision(value=>value+1);}
   async function run(work:()=>Promise<void>){const decision=decisions.current,runId=++runs.current;setBusy(true);setError('');try{await work();}catch(err){if(live.current&&decision===decisions.current)setError(err instanceof Error?err.message:'host_unavailable');}finally{if(live.current&&runId===runs.current)setBusy(false);}}
   async function follow(value:SourceReview){const decision=++decisions.current;requests.current++;await run(async()=>{const followed=await api<Source>('desktop-source-follow',{review_id:value.review_id,confirmed:true,allow_http:allowHttp,allow_private:allowPrivate});if(!live.current)return;invalidate();if(decision!==decisions.current)return;if(followed.freshness==='empty'){const next=await api<Plan>('desktop-plan',{kind:'source_refresh',source_id:followed.source_id});if(live.current&&decision===decisions.current)show({kind:'plan',value:next});}else close();});}

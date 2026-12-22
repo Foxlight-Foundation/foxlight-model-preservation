@@ -1,6 +1,6 @@
 import {useFindLibrary} from './find-library';
 import {useEffect,useRef,useState} from 'react';
-import {api,bytes} from './client';
+import {api,requestId,bytes} from './client';
 import {Callout,Details,Mono,Pill} from './ui';
 
 export interface OpenFaceResult {selection_id:string;repository:string;revision:string;subset:string;part_index:number;part_total:number;size_bytes:number;reported_full_copies:number|null;reported_partial_copies:number|null;observed_at:string}
@@ -41,7 +41,7 @@ export function OpenFaceReview({row,offline,initial,onClose,explainError,canSave
   const retained=useRef(Boolean(initial));
   useEffect(()=>{
     if(initial&&offset===0){setReview(initial);setLoading(false);setError('');return;}
-    let live=true;const request_id=crypto.randomUUID();setLoading(true);setError('');
+    let live=true;const request_id=requestId();setLoading(true);setError('');
     void api<Review>('desktop-openface-review',{selection_id:row.selection_id,offline:offline||retained.current,files_offset:offset,request_id})
       .then(value=>{if(live){retained.current=true;setReview(value);}}).catch(err=>{if(live)setError(err instanceof Error?err.message:'openface_unavailable');})
       .finally(()=>{if(live)setLoading(false);});

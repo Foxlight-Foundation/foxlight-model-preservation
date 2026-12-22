@@ -47,11 +47,10 @@ or a running model.
 3. Open the **Sovereign** application surface. Keep the default local Skulk API
    address unless this host uses a different local API port. The configuration
    accepts only a loopback HTTP address.
-4. Check where new copies will go. With Sovereign 1.1 on Skulk 2.6, choose
-   **Use the model store host** to keep them on the computer that runs
-   the store. That can be this computer or another one in your cluster.
-   Check the available space there. Changing the destination leaves earlier
-   copies where they are.
+4. In Sovereign **Storage**, choose where to keep new copies. You can use the
+   host's internal drive or choose a folder on a connected drive or mounted
+   network share. **Preserve** and **Keep a copy** use that Sovereign Library.
+   The cluster's Model Store and earlier copies stay where they are.
 5. Open **Find** to get a model, or select an installed model to preserve.
    Review the selection and destination before you confirm. You can follow
    the work in **Activity**.
@@ -78,6 +77,11 @@ offers 0.38.1, some of these choices will be absent.
    cluster has room and a compatible engine.
 
 When the store is remote, downloads use that computer’s connection and disk.
+The review checks space for the download and the finished copy in your
+Sovereign Library. If the folder is unavailable, reconnect it and review again.
+Nothing appears in Activity until you start the download. If you change the
+destination, reopen the review before saving.
+
 If a save stops, check the drive on the model store host. If the host belongs
 to a different cluster, open Sovereign in the cluster that owns the store.
 Do not point the local API setting at a different computer.

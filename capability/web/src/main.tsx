@@ -3,7 +3,7 @@ import {ModelInformation} from './model-info';
 import {SovereignBrand} from './brand';
 import { StrictMode, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, bytes, errorText, kitDownload, type Copy, type Job, type Location, type Model, type Page, type Plan } from './client';
+import { api, requestId, bytes, errorText, kitDownload, type Copy, type Job, type Location, type Model, type Page, type Plan } from './client';
 import './style.css';
 import {Sovereign} from './sovereign';
 import {UploadKit,ReviewPlan} from './recovery';
@@ -134,13 +134,13 @@ function CoreApp() {
       const result = await api<Plan>('plan',body);
       // Retain the exact submission identity across response loss/page reload.
       if(selected!==navigation.current)return;
-      const operationId=crypto.randomUUID();
+      const operationId=requestId();
       const next={plan:result,operationId}; setReview(next);sessionStorage.setItem('preservation-review-v1',JSON.stringify(next));
     },()=>selected===navigation.current);
   }
   useEffect(()=>{try{const saved=JSON.parse(sessionStorage.getItem('preservation-review-v1')??'null') as Review|null;if(saved?.plan?.plan_id && saved.operationId && saved.plan.expires_at*1000>Date.now())setReview(saved);}catch{/* Discard malformed browser-only view state. */}},[]);
   async function start(accept=false,code=false,removed=false,participate=false,terms:{accepted_terms?:string[]}={}) {if(!review)return;const selected=review,epoch=navigation.current;await effect(async()=>{const kind=selected.plan.kind;await api<Job>(selected.plan.resume_job_id?'resume-receive':'start',{...(selected.plan.resume_job_id?{job_id:selected.plan.resume_job_id}:{}),plan_id:selected.plan.plan_id,operation_id:selected.operationId,...(kind==='recover'?{accept_owner_capture:accept,allow_repository_code:code,restore_deleted:removed}:kind==='mirror_import'||kind==='receive'?{accept_owner_capture:accept,...terms}:selected.plan.sharing||kind==='publish'?{public_participation:participate}:{})});if(epoch===navigation.current){navigate(kind==='mirror_import'||selected.plan.sharing?'sharing':'activity');setNotice('Your job is tracked in Skulk. You can close this page and return later.');}await refresh();},()=>epoch===navigation.current);}
-  function openReview(result:Plan) {const next={plan:result,operationId:crypto.randomUUID()};setReview(next);setRestoreOpen(false);setPublicImport(false);setPublishCopy(null);setReceiveOpen(false);setResumeJob(undefined);sessionStorage.setItem('preservation-review-v1',JSON.stringify(next));}
+  function openReview(result:Plan) {const next={plan:result,operationId:requestId()};setReview(next);setRestoreOpen(false);setPublicImport(false);setPublishCopy(null);setReceiveOpen(false);setResumeJob(undefined);sessionStorage.setItem('preservation-review-v1',JSON.stringify(next));}
   const viewEpoch=navigation.current;
   function currentReview(result:Plan){if(viewEpoch===navigation.current)openReview(result);}
   function openReceive(job?:Job){navigate('sharing');setResumeJob(job);setReceiveOpen(true);}
@@ -179,7 +179,7 @@ function CoreApp() {
       <PageBanner/>
       {page&&area==='activity'&&<div className="sk-page-head"><div><h1 id="activity-title">Activity</h1><p>You can close this page. Skulk keeps working.</p></div></div>}
       {page?.sovereign_find==='sovereign.find.v1'&&(area==='find'||area==='library'||area==='activity')&&
-        <Sovereign managed={{area,navigate,emptyActivity:page.jobs.length===0?<EmptyActivity/>:null}}/>}
+        <Sovereign managed={{area,navigate,defaultId,location,emptyActivity:page.jobs.length===0?<EmptyActivity/>:null}}/>}
       {!page ? <div className="sk-loading" aria-busy={!(error||loadError)}><SovereignBrand theme={theme} symbol/><p>{(error||loadError)?'Library unavailable.':'Opening your Library…'}</p></div>
       : area==='find' ? page.sovereign_find==='sovereign.find.v1'
         ? <Details summary="Sources you follow"><Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/></Details>

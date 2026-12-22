@@ -177,6 +177,12 @@ This is a preservation-format check, not a host reachability test or a claim
 that the model runs on this device. Saving still checks freshness, storage and
 connection permissions. Changing filters starts no connections.
 
+**Keep a copy** checks free space and saves both the download in progress and
+the finished copy in the selected Sovereign Library. If the folder is offline,
+reconnect it and review again. Changing Sovereign storage leaves the cluster’s
+Model Store and its installed models in place. A review starts no download and
+creates no Activity entry.
+
 Choose **Keep a copy** for a supported selection. **Review before saving**
 includes the exact card, full selected companion repositories, download size,
 free working space, verified file count, publication freshness and connection

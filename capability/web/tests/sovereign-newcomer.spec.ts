@@ -84,7 +84,7 @@ test('low working space is explained before an explicit download can start',asyn
   await page.route('**/api/desktop-start',r=>{starts++;return r.fulfill({json:{}});});
   await page.goto('/');await page.getByRole('button',{name:'Keep a copy',exact:true}).click();
   await expect(page.getByText('Free space needed while saving',{exact:true})).toBeVisible();
-  await expect(page.getByText('There is not enough working space on this device.',{exact:false})).toBeVisible();
+  await expect(page.getByText('There isn’t enough space in this Library.',{exact:false})).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('button',{name:'Keep a copy',exact:true})).toBeDisabled();expect(starts).toBe(0);
 });
 
