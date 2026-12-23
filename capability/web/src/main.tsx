@@ -140,6 +140,8 @@ function CoreApp() {
   const offset=history.at(-1)??0;
   const [loadedOffset,setLoadedOffset]=useState(0);
   const [theme,toggleTheme] = useTheme();
+  // Keep Find mounted so the user's selection survives a detour through setup.
+  const [setupNeeded,setSetupNeeded]=useState(false);
   const lastRead = useRef(0);
   const navigation = useRef(0);
   const refresh = useCallback(async () => {
@@ -151,7 +153,12 @@ function CoreApp() {
       setLoadedOffset(offset);setPage({...result,locations});setLoadError('');}}
     catch(err) {if(sequence === lastRead.current) setLoadError(err instanceof Error ? err.message : 'host_unavailable');}
   },[offset]);
-  useEffect(() => {void refresh(); const timer=setInterval(() => void refresh(),2000); return () => {clearInterval(timer); lastRead.current++;};},[refresh]);
+  useEffect(() => {
+    if(setupNeeded)return;
+    void refresh();
+    const timer=setInterval(() => void refresh(),2000);
+    return () => {clearInterval(timer);lastRead.current++;};
+  },[refresh,setupNeeded]);
   function navigate(next:Area) {if(next!==area)setHistory([]);navigation.current++;setAddFolder(false);setCleanup(null);setRestoreOpen(false);setPublicImport(false);setPublishCopy(null);setReceiveOpen(false);setResumeJob(undefined);setReview(null);setArea(next);sessionStorage.removeItem('preservation-review-v1');}
   async function effect(action:()=>Promise<void>,isCurrent:()=>boolean=()=>true) {setBusy(true);setError('');try {await action();}catch(err){if(isCurrent())setError(err instanceof Error ? err.message : 'host_unavailable');}finally{setBusy(false);}}
   async function setup() {await effect(async()=>{await api('setup',{});await refresh();setNotice('Storage is ready. Choose an installed model in Library to back it up.');});}
@@ -188,7 +195,6 @@ function CoreApp() {
   const integrated=page?.sovereign_find==='sovereign.find.v1';
   const managedStorage=integrated||page?.managed_storage===true;
   const [host,setHost]=useState<LibraryHost|null>(null);
-  const [setupNeeded,setSetupNeeded]=useState(false);
   const [hostRead,setHostRead]=useState(0);
   useEffect(()=>{
     if(!managedStorage)return;
@@ -226,12 +232,19 @@ function CoreApp() {
   // The same precedence as before decides which reviewed flow is open; it now slides over the area instead of replacing it.
   const sheet:ReactNode = !page ? null : publishCopy ? <Publish key={publishCopy.copy_id} copy={publishCopy} publisher={page.publishing} onBack={()=>navigate('library')} onReview={currentReview} onChange={async()=>{setHostRead(i=>i+1);await refresh();}}/> : receiveOpen ? <Receive i2pAvailable={i2pAvailable} key={resumeJob?.job_id??'new'} resume={resumeJob} onBack={()=>navigate('sharing')} onReview={currentReview}/> : restoreOpen||publicImport ? <UploadKit publicImport={publicImport} uploads={page.uploads??[]} onChange={refresh} onReview={currentReview} onBack={()=>{setRestoreOpen(false);setPublicImport(false);}}/> : cleanup ? <TemporaryFilesReview key={cleanup.job.job_id} job={cleanup.job} report={cleanup.report} busy={busy} onBack={()=>setCleanup(null)} onClear={()=>void clearWork()}/> : review&&(review.plan.kind==='publish'||review.plan.kind==='receive') ? <DeliveryReview key={review.plan.plan_id} plan={review.plan} busy={busy} onBack={()=>navigate(review.plan.kind==='publish'?'library':'sharing')} onStart={(accept,participate,terms)=>void start(accept,false,false,participate,terms)}/> : review&&(review.plan.kind==='mirror_import'||review.plan.sharing) ? <SharingReview key={review.plan.plan_id} plan={review.plan} busy={busy} onBack={()=>{setReview(null);sessionStorage.removeItem('preservation-review-v1');setArea('sharing');}} onStart={(accept,participate)=>void start(accept,false,false,participate)}/> : review ? <ReviewPlan key={review.plan.plan_id} plan={review.plan} busy={busy} online={Boolean(planOnline)} storageLabel={page.locations.find(item=>item.location_id===review.plan.location_id)?.label} back={`Back to ${areas.find(item=>item.id===area)?.label??'Library'}`} onBack={()=>{setReview(null);sessionStorage.removeItem('preservation-review-v1');}} onStart={(accept,code,removed)=>void start(accept,code,removed)}/> : null;
 
-  if(setupNeeded||needsHost(loadError))return <LibrarySetup failure={loadError||'library_not_configured'}
-    retry={()=>{setSetupNeeded(false);setLoadError('');setHost(null);setHostRead(i=>i+1);void refresh();}}/>;
+  const setupInFind=area==='find'&&integrated&&(setupNeeded||loadError==='library_not_configured');
+  const setupScreen=(setupNeeded||needsHost(loadError))&&<LibrarySetup failure={loadError||'library_not_configured'}
+    retry={async()=>{
+      // Read the new destination before requesting a review with its space and location.
+      await refresh();
+      setHost(null);setHostRead(i=>i+1);
+      setSetupNeeded(false);
+    }}/>;
+  if(setupScreen&&!setupInFind)return setupScreen;
   const banner = <>{(error||loadError) && <div className="sk-banner" data-tone="bad" role="alert"><Icon name="alert"/><span>{errorText(error||loadError)}</span><button className="sk-btn sk-quiet sk-sm" onClick={()=>void refresh()}><Icon name="refresh" size={14}/>Refresh</button></div>}
     {notice && <div className="sk-banner" data-tone="ok" role="status"><Icon name="check"/><span>{notice}</span><button className="sk-icon-btn sk-sm" aria-label="Dismiss message" onClick={()=>setNotice('')}><Icon name="close" size={14}/></button></div>}</>;
 
-  return <SheetHost banner={banner}><div className="sk-app">
+  return <SheetHost banner={banner}><div className="sk-app" style={setupInFind?{display:'none'}:undefined}>
     <a className="sk-skip" href="#library-main">Skip to content</a>
     <header className="sk-header"><div className="sk-header-inner">
       <span className="sk-brand"><SovereignBrand theme={theme}/><span className="sk-product">via Skulk</span></span>
@@ -246,7 +259,7 @@ function CoreApp() {
       <PageBanner/>
       {page&&area==='activity'&&<div className="sk-page-head"><div><h1 id="activity-title">Activity</h1><p>You can close this page. Skulk keeps working.</p></div></div>}
       {page?.sovereign_find==='sovereign.find.v1'&&(area==='find'||area==='library'||area==='activity')&&
-        <Sovereign managed={{area,navigate,onSetup:()=>setSetupNeeded(true),defaultId,location,computer:host?.name,emptyLibrary:setupView,onStorage:canEdit?()=>navigate('storage'):undefined,emptyActivity:page.jobs.length===0?<EmptyActivity/>:null}}/>}
+        <Sovereign managed={{area,navigate,settingUp:setupInFind,unconfigured:host?.state==='unconfigured',onSetup:()=>setSetupNeeded(true),defaultId,location:loadError?undefined:location,computer:host?.name,emptyLibrary:setupView,onStorage:canEdit?()=>navigate('storage'):undefined,emptyActivity:page.jobs.length===0?<EmptyActivity/>:null}}/>}
       {!page ? <div className="sk-loading" aria-busy={!(error||loadError)}><SovereignBrand theme={theme} symbol/><p>{(error||loadError)?'Library unavailable.':'Opening your Library…'}</p></div>
       : area==='find' ? page.sovereign_find==='sovereign.find.v1'
         ? <Details summary="Sources you follow"><Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={async()=>{setHostRead(i=>i+1);await refresh();}}/></Details>
@@ -259,7 +272,7 @@ function CoreApp() {
       <footer className="sk-footer"><span><Icon name="lock" size={14}/>Your signing key stays in protected storage.</span><span>Nothing is shared until you review and start it.</span><NoticesLink/></footer>
     </main>
     {sheet}
-  </div></SheetHost>;
+  </div>{setupScreen}</SheetHost>;
 }
 
 /** First run: two clear storage choices, plus finding a shared model. */

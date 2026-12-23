@@ -1357,3 +1357,71 @@ for(const [code,message] of [
   await expect(sheet).toContainText('Ready in Skulk.');
   expect(actions).toEqual(['review','place','status']);
 });
+
+for(const changed of [false,true])test('Library setup resumes the exact Find quantization once, source changed '+changed,async({page})=>{
+  const {state}=await managedFind(page);
+  const computer={name:'Studio',install_id:'studio',can_hold:true,online:true,can_pick:false};
+  const drive={name:'External SSD',drive_id:'ssd',kind:'external',free_bytes:4*1024**3,total_bytes:8*1024**3,can_hold:true};
+  const location={label:drive.name,location_id:'folder_ssd',purpose:'private',reachable:true,free_bytes:drive.free_bytes};
+  let created=false;
+  // Exercise both a known missing Library and a location lost during preflight.
+  await page.route('**/api/library-host',r=>changed&&!created&&!state.requests.length?r.fulfill({json:{
+    computers:[computer],can_choose:false,revision:0,storage_access:'read',state:'ready',name:computer.name,
+  }}):r.fulfill({json:{
+    computers:[computer],can_choose:!created,revision:created?2:1,storage_access:'read',
+    state:created?'ready':'unconfigured',name:created?computer.name:null,
+  }}));
+  await page.route('**/api/library-drives',r=>r.fulfill({json:{drives:[drive]}}));
+  await page.route('**/api/library-review',r=>r.fulfill({json:{review_id:'choose-ssd',install_id:'studio',
+    computer:computer.name,drive:drive.name,folder:'Sovereign Library',free_bytes:drive.free_bytes}}));
+  await page.route('**/api/library-create',r=>{
+    created=true;
+    return r.fulfill({json:{created:true}});
+  });
+  await page.route('**/api/library?*',r=>created?r.fulfill({json:{sovereign_find:'sovereign.find.v1',
+    locations:[location],default_location_id:location.location_id,models:[],jobs:[],copies:[],next_offset:null}}):r.fallback());
+  const shards=['Q8-00001-of-00002.gguf','Q8-00002-of-00002.gguf','config.json'];
+  await page.route('**/api/desktop-hub-review',r=>r.fulfill({json:{
+    repository:repo,revision,variants:['Q4.gguf',shards[0]],
+    files:['Q4.gguf',...shards].map(path=>({path,size_bytes:1024})),
+    default_files:r.request().postDataJSON().variant===shards[0]?shards:['Q4.gguf'],
+  }}));
+  await page.route('**/api/desktop-plan',r=>{
+    state.requests.push(r.request().postDataJSON());
+    if(!created)return r.fulfill({status:409,json:{error:'library_not_configured'}});
+    if(changed)return r.fulfill({status:409,json:{error:'hub_file_changed'}});
+    return r.fulfill({json:{kind:'receive',origin:'hub',name:'Demo Q8',size_bytes:3072,plan_id:first,
+      file_count:3,expires_at:Date.now()/1000+600,location_id:location.location_id,free_bytes:drive.free_bytes}});
+  });
+  await page.reload();
+  await page.getByRole('button',{name:'Find',exact:true}).click();
+  const search=page.getByRole('searchbox',{name:'Search models'});
+  await search.fill('demo');
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await card.getByRole('button',{name:'Choose quantization'}).click();
+  await card.getByRole('option',{name:/Q8/}).click();
+  await card.getByRole('button',{name:/Keep a copy/}).click();
+  const selection={kind:'receive',origin:'hub',repository:repo,revision,files:shards};
+  await page.getByRole('button',{name:/External SSD/}).click();
+  expect(state.requests).toEqual(changed?[selection]:[]);
+  await page.getByRole('button',{name:'Create Library'}).click();
+  const sheet=page.getByRole('dialog');
+  const start=sheet.getByRole('button',{name:'Start download'});
+  if(changed){
+    await expect(sheet).toContainText('files don’t match');
+    await expect(start).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveValue('demo');
+    await expect(card.getByText('Q8',{exact:true})).toBeVisible();
+  }else{
+    await expect(sheet).toContainText('Demo Q8');
+    await expect(sheet).toContainText('External SSD');
+    await expect(start).toBeEnabled();
+  }
+  expect(state.requests).toEqual(changed?[selection,selection]:[selection]);
+  expect(state.starts).toBe(0);
+  if(!changed){
+    await start.click();
+    await expect.poll(()=>state.started).toEqual([{plan_id:first,operation_id:expect.any(String),confirmed:true}]);
+  }
+});

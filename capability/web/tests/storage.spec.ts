@@ -104,7 +104,7 @@ test('unavailable native chooser keeps manual folder entry available',async({pag
   await page.goto('/');
   await page.getByRole('button',{name:'Use a folder or NAS'}).click();
   await page.getByRole('button',{name:'Choose folder',exact:true}).click();
-  await expect(page.getByText(/Open Sovereign on the computer with your model store/)).toBeVisible();
+  await expect(page.getByText(/Open Sovereign on your Library computer/)).toBeVisible();
   await page.getByLabel('Folder path').fill('/mnt/mydrive/private');
   await expect(page.getByRole('button',{name:'Review storage'})).toBeEnabled();
 });

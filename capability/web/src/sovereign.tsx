@@ -152,7 +152,7 @@ function openFaceSummary(review:Review){
 }
 const needsOriginAck=(review:{origin?:string;details?:unknown}|null)=>Boolean(review&&(review.origin==='mirror'||review.origin==='openface'||review.origin==='pirateface')&&(review.details as {origin_check?:string}|undefined)?.origin_check!=='matches');
 type ManagedArea='find'|'library'|'activity';
-interface ManagedView {onSetup:()=>void;computer?:string|null;area:ManagedArea;defaultId:string|null;location?:Location;emptyActivity:ReactNode;emptyLibrary:ReactNode;onStorage?:(()=>void);navigate:(next:ManagedArea)=>void}
+interface ManagedView {settingUp:boolean;unconfigured:boolean;onSetup:()=>void;computer?:string|null;area:ManagedArea;defaultId:string|null;location?:Location;emptyActivity:ReactNode;emptyLibrary:ReactNode;onStorage?:(()=>void);navigate:(next:ManagedArea)=>void}
 function readLibrary(offset:number,managed:boolean){
   return managed?api<LocalPage>('desktop-find-page',{offset}):api<LocalPage>(`library?offset=${offset}`);
 }
@@ -204,8 +204,10 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
   useEffect(()=>{if(!embedded)document.title='Sovereign · Model Library';},[embedded]);
   const live=useRef(true),reads=useRef(0),searches=useRef(0),epoch=useRef(0);
   const checking=useRef<AbortController|null>(null);
+  const interruptedKeep=useRef<Record<string,unknown>|null>(null);
   const [preflight,setPreflight]=useState<{error?:string}|null>(null);
   function dismissPreflight(){
+    interruptedKeep.current=null;
     if(checking.current){checking.current.abort();checking.current=null;setBusy(false);}
     setPreflight(null);
   }
@@ -259,7 +261,20 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
       await refresh();
     });
   }
-  async function plan(body:Record<string,unknown>):Promise<boolean>{
+  // Preserve the exact receive request for one fresh review. Never re-run a
+  // search, choose a new default, reuse an approval or start a download.
+  const settingUp=managed?.settingUp;
+  useEffect(()=>{
+    if(settingUp!==false||!interruptedKeep.current)return;
+    const selection=interruptedKeep.current;
+    interruptedKeep.current=null;
+    if(!managed?.location?.reachable){
+      setPreflight({error:'storage_review_changed'});
+      return;
+    }
+    void plan(selection,true);
+  },[settingUp]);
+  async function plan(body:Record<string,unknown>,resuming=false):Promise<boolean>{
     const current=epoch.current;
     async function read(signal?:AbortSignal){
       const value=await api<Review>('desktop-plan',body,signal);
@@ -275,6 +290,11 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
     }
     if(body.kind!=='receive'||review)return effect(()=>read());
     if(checking.current)return false;
+    if(managed?.unconfigured&&area==='find'&&!resuming){
+      interruptedKeep.current=body;
+      managed.onSetup();
+      return false;
+    }
     const controller=new AbortController();
     checking.current=controller;
     setBusy(true);setError('');setNotice('');
@@ -286,7 +306,11 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
       return true;
     }catch(err){
       if(checking.current===controller){
-        if(managed&&err instanceof Error&&err.message==='library_not_configured')managed.onSetup();
+        if(managed&&area==='find'&&!resuming&&err instanceof Error&&err.message==='library_not_configured'){
+          interruptedKeep.current=body;
+          setPreflight(null);
+          managed.onSetup();
+        }
         else setPreflight({error:err instanceof Error&&err.message||'host_unavailable'});
       }
       return false;
@@ -470,10 +494,12 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
         <Step n={3} title="Help others download from this computer"><p>Prepare a separate public copy, review redistribution terms, then choose whether to start a one-hour HTTP mirror. Your computer must stay awake and reachable. Direct sharing is not anonymous.</p><button className="sk-btn sk-outline" onClick={()=>{setSharingCopy(sharingChoice);setSharingChoice(null);}}>Review public mirror</button></Step>
       </Details>
     </Sheet>}
-    {preflight&&<Sheet kicker="Review before saving" title="Keep a copy" back="Close review" onClose={dismissPreflight}
+    {preflight&&!settingUp&&<Sheet kicker="Review before saving" title="Keep a copy" back="Close review" onClose={dismissPreflight}
       footer={<button className="sk-btn sk-outline" onClick={dismissPreflight}>Close</button>}>
       {preflight.error?<Callout role="alert" tone="warn">
-        {preflight.error==='hub_file_changed'||preflight.error==='hub_file_unknown'?'The files don’t match this listing. Refresh Find or try another version.':
+        {preflight.error==='storage_review_changed'?'Sovereign couldn’t confirm the Library location. Check Storage and try keeping this copy again.':
+          preflight.error==='library_not_configured'?'Your Library isn’t ready yet. Check Storage and try keeping this copy again.':
+          preflight.error==='hub_file_changed'||preflight.error==='hub_file_unknown'?'The files don’t match this listing. Refresh Find or try another version.':
           preflight.error==='complete_signed_file_map_required'?'This listing is missing file details. Try another version.':
           preflight.error==='host_unavailable'||preflight.error==='invalid_control'?'Sovereign couldn’t check this copy. Check your connection and try again.':
           localError(preflight.error).includes('Check Activity')?'Sovereign couldn’t verify this copy. Try again or choose another version.':localError(preflight.error)}
