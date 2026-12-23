@@ -1,6 +1,7 @@
 """Typed foreign boundary to the optional, maintained libtorrent binding."""
 
 import os
+import secrets
 import socket
 from collections.abc import Callable
 from importlib import import_module
@@ -150,15 +151,20 @@ def listen_interfaces(*hosts: str, port: int = 0) -> str:
 
 def _free_port() -> int:
     """A port free for both TCP and UDP (BitTorrent and uTP) right now."""
-    for _attempt in range(32):
+    for attempt in range(32):
+        # Windows hands out neighbouring ports and can reserve a whole block of
+        # them for one protocol (Hyper-V does), so later tries look elsewhere.
+        wanted = 49152 + secrets.randbelow(16384) if attempt else 0
         # Probing on loopback is enough to find a free port; the probe never
         # listens, and libtorrent opens the real sockets.
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp:
-            tcp.bind(("127.0.0.1", 0))
-            port = int(tcp.getsockname()[1])
+        with (
+            socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp,
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp,
+        ):
             try:
-                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-                    udp.bind(("127.0.0.1", port))
+                tcp.bind(("127.0.0.1", wanted))
+                port = int(tcp.getsockname()[1])
+                udp.bind(("127.0.0.1", port))
             except OSError:
                 continue
             return port
