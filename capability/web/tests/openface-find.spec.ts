@@ -1333,3 +1333,24 @@ test('a genuine choice on Pirate Face keeps shards, never enables peers on selec
   expect(approvals).toEqual([{enabled:true}]);
   expect(state.starts).toBe(0);
 });
+
+test('managed Use this model keeps the original review when the Library computer disconnects',async({page})=>{
+  await managedFind(page,true,true,false,true);
+  const actions:string[]=[];
+  await page.route('**/api/managed-use-*',route=>{
+    const action=route.request().url().split('managed-use-').at(-1)!;
+    actions.push(action);
+    if(action==='review')return route.fulfill({json:{review_id:first,model_id:repo,requires_owner_approval:true}});
+    if(action==='place')return route.fulfill({status:409,json:{error:'model_store_host_unreachable'}});
+    expect(route.request().postDataJSON()).toEqual({review_id:first});
+    return route.fulfill({json:{state:'ready'}});
+  });
+  await page.getByRole('button',{name:'Library',exact:true}).click();
+  await page.getByRole('button',{name:'Use this model',exact:true}).click();
+  const sheet=page.getByRole('dialog');
+  await sheet.getByRole('button',{name:'Approve and start'}).click();
+  await expect(sheet).toContainText('Skulk can’t reach your Library');
+  await sheet.getByRole('button',{name:'Check status'}).click();
+  await expect(sheet).toContainText('Ready in Skulk.');
+  expect(actions).toEqual(['review','place','status']);
+});

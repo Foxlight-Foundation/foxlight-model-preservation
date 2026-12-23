@@ -188,3 +188,92 @@ async def test_managed_placement_is_local_and_uses_only_receipts():
     finally:
         await asyncio.to_thread(server.close)
         await client.close()
+
+
+async def test_remote_managed_start_checks_screen_before_using_local_core(monkeypatch):
+    """An SDK-admitted peer can act through its own screen, never a proxy."""
+    import http.server
+
+    serving = pytest.importorskip("skulk_capability_sdk.serving")
+    peer = "100.88.129.94"
+    calls = []
+    receipt = {"copy_id": "1" * 64, "manifest_id": "2" * 64}
+    token = {"review_id": "3" * 64}
+    approved = {**token, "approve_owner_copy": True}
+
+    def respond(request):
+        if request.method == "GET":
+            return httpx.Response(
+                200, json={"jobs": [], "sovereign_find": "sovereign.find.v1"}
+            )
+        assert "origin" not in request.headers
+        calls.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(
+            200,
+            json={
+                "/store/sovereign/review": {**token, "requires_owner_approval": True},
+                "/store/sovereign/place": {"state": "starting"},
+                "/store/sovereign/status": {"state": "ready"},
+            }[request.url.path],
+        )
+
+    # Use real HTTP on loopback. Supply the transport's peer separately so
+    # the real SDK policy runs on every platform without needing a tailnet.
+    accept = http.server.ThreadingHTTPServer.get_request
+
+    def simulated_accept(listener):
+        sock, address = accept(listener)
+        return sock, (peer, address[1])
+
+    monkeypatch.setattr(
+        http.server.ThreadingHTTPServer, "get_request", simulated_accept
+    )
+    monkeypatch.setattr(serving, "bind_hosts", lambda _: ("127.0.0.1",))
+    monkeypatch.setattr(serving, "advertised_host", lambda _: "127.0.0.1")
+    client = CoreClient(Settings(), "test", transport=httpx.MockTransport(respond))
+    server = LibraryServer(object(), client, asyncio.get_running_loop())
+    try:
+        await server.dispatch("library?offset=0", {})
+        server.start()
+        async with httpx.AsyncClient(
+            base_url=server.url,
+            trust_env=False,
+            headers={
+                "X-Preservation-Action": "operator",
+                "Origin": server.url.split("/s/")[0],
+            },
+        ) as screen:
+            for action, body in (
+                ("review", receipt),
+                ("place", approved),
+                ("status", token),
+            ):
+                path = "api/managed-use-" + action
+                for header in (
+                    "Forwarded",
+                    "X-Forwarded-For",
+                    "X-Real-IP",
+                    "True-Client-IP",
+                    "CF-Connecting-IP",
+                    "Origin",
+                ):
+                    assert (
+                        await screen.post(
+                            path, json=body, headers={header: "https://other.invalid"}
+                        )
+                    ).status_code == 403
+                peer = "203.0.113.42"
+                assert (await screen.post(path, json=body)).status_code == 403
+                peer = "100.88.129.94"
+                result = await screen.post(path, json=body)
+                assert result.status_code == 200
+                if action == "status":
+                    assert result.json()["state"] == "ready"
+            assert calls == [
+                ("/store/sovereign/review", receipt),
+                ("/store/sovereign/place", approved),
+                ("/store/sovereign/status", token),
+            ]
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()

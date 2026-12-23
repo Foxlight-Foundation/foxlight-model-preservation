@@ -1065,13 +1065,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             )
             return
         if relative.startswith("api/managed-use-"):
-            # A capability can be opened over the LAN. Do not turn that
-            # access into the Core loopback operator's placement permission.
-            if not ipaddress.ip_address(self.client_address[0]).is_loopback or any(
-                name.lower() == "forwarded" or name.lower().startswith("x-forwarded-")
+            # _app already checked the peer against the SDK's managed screen
+            # policy, the ticket, Host and Origin. Never relay a proxy's request
+            # to the private local Core connection as a direct operator.
+            if len(self.headers.get_all("Origin", [])) > 1 or any(
+                name.lower()
+                in {"forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip"}
+                or name.lower().startswith("x-forwarded-")
                 for name in self.headers
             ):
-                self._reply(403, b'{"error":"local_operator_required"}')
+                self._reply(403, b'{"error":"direct_operator_required"}')
                 return
         if relative == "api/folder-choose":
             # A managed screen may be served over the LAN. Never open a dialog
