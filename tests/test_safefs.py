@@ -218,6 +218,8 @@ def test_a_large_file_number_still_fits_a_state_file(tmp_path: Path) -> None:
         values[1] = inode
         found.append(safefs.identity(os.stat_result(values)))
     assert len(set(found)) == 4 and found[3][1] == 2**53 - 1
+    # What Windows installations already have on disk.
+    assert found[2][1] == 8879691207018933
     for pair in found:
         assert strict_json(canonical_bytes(list(pair))) == list(pair)
 
