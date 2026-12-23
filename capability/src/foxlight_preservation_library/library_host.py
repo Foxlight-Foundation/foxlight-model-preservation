@@ -128,6 +128,11 @@ async def _request[T: Contract](
                     if isinstance(detail, str) and detail in {
                         "library_host_changed",
                         "library_host_unsupported",
+                        "library_drive_unavailable",
+                        "library_drive_unsupported",
+                        "storage_folder_not_empty",
+                        "storage_private_folder_required",
+                        "storage_unavailable",
                         "library_host_unreachable",
                         "library_not_configured",
                         "library_host_conflict",

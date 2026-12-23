@@ -82,7 +82,7 @@ function ComputerDrives({computer,selected,choose,busy,actions}:{computer:Comput
 }
 
 /** Only a reviewed, explicit choice creates a Library. Refresh never commits. */
-export function DriveSetup({host,actions=controls,done,retry,fromFind}:{host:LibraryHost;actions?:SetupActions;done:()=>void;retry:()=>void;fromFind?:string}){
+export function DriveSetup({host,actions=controls,done,retry,fromFind,onBrowse}:{host:LibraryHost;onBrowse?:()=>void;actions?:SetupActions;done:()=>void;retry:()=>void;fromFind?:string}){
   const adding=host.state==='ready';
   const [selection,setSelection]=useState<{id:string;drive?:string}>();
   const [review,setReview]=useState<Review>();
@@ -141,6 +141,7 @@ export function DriveSetup({host,actions=controls,done,retry,fromFind}:{host:Lib
         <button type="button" className="sk-btn sk-solid" disabled={!review||creating||checking} onClick={()=>void create()}>
           {adding?(creating?'Saving…':'Use for new copies'):(creating?'Creating Library…':'Create Library')}
         </button>
+        {onBrowse&&<button type="button" className="sk-btn sk-quiet" onClick={onBrowse} disabled={creating||checking}>Browse models first</button>}
         {!adding&&<p className="sk-hint"><Icon name="lock" size={14}/>Sharing stays off until you turn it on.</p>}
       </aside>
     </div>
@@ -148,7 +149,7 @@ export function DriveSetup({host,actions=controls,done,retry,fromFind}:{host:Lib
 }
 
 /** Distinguish a missing first choice from an unavailable or conflicting owner. */
-export function LibrarySetup({failure,retry}:{failure:string;retry:()=>void}){
+export function LibrarySetup({failure,retry,onBrowse}:{failure:string;onBrowse?:()=>void;retry:()=>void}){
   const [theme,toggle]=useTheme();
   const [host,setHost]=useState<LibraryHost|null>(null);
   const [error,setError]=useState('');
@@ -172,7 +173,7 @@ export function LibrarySetup({failure,retry}:{failure:string;retry:()=>void}){
     </div></header>
     <main className="sk-main">
       {!host&&!error?<p role="status">Checking your Library…</p>:choosing?
-        <DriveSetup host={host} done={retry} retry={refreshDrives}/>
+        <DriveSetup host={host} onBrowse={onBrowse} done={retry} retry={refreshDrives}/>
         :<div className="sk-empty" role="alert"><h2>{conflict?'More than one Library found':offline?'Your Library is offline':direct?'Open Sovereign directly':'Check your Library connection'}</h2>
           <p>{conflict?'Two or more computers have a Library. No location has been changed. Check which Library to use before continuing.':
             offline?'Make sure Skulk is running on '+(host?.name||'your Library computer')+' and connected to this cluster. Your copies stay where they are.':

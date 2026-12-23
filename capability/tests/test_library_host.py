@@ -96,6 +96,8 @@ async def test_invalid_inventory_is_never_treated_as_first_run(change) -> None:
     [
         (404, "library_host_update_required"),
         (409, "library_host_changed"),
+        (409, "library_drive_unavailable"),
+        (409, "library_drive_unsupported"),
         (503, "library_host_unreachable"),
     ],
 )

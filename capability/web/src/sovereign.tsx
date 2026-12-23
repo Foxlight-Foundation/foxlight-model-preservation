@@ -277,6 +277,17 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
   async function plan(body:Record<string,unknown>,resuming=false):Promise<boolean>{
     const current=epoch.current;
     async function read(signal?:AbortSignal){
+      if(resuming){
+        // A remote Library may be ready even when the source handoff failed.
+        // Respect its choices before reusing any exact source selections.
+        const fresh=await api<LocalPage>('desktop-find-page',{offset:0},signal);
+        if(!live.current||current!==epoch.current||signal?.aborted)return;
+        if(fresh.source_choice_pending){
+          setPage(fresh);
+          setNotice('Your Library is ready. Choose your sources again before keeping this copy.');
+          return;
+        }
+      }
       const value=await api<Review>('desktop-plan',body,signal);
       if(!live.current||current!==epoch.current||signal?.aborted)return;
       pending.current={plan:value.plan_id,operation:requestId()};

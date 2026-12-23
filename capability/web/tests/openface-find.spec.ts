@@ -1358,7 +1358,8 @@ for(const [code,message] of [
   expect(actions).toEqual(['review','place','status']);
 });
 
-for(const changed of [false,true])test('Library setup resumes the exact Find quantization once, source changed '+changed,async({page})=>{
+for(const scenario of ['first use','files changed','source choices unavailable'])test('Library setup resumes the exact Find quantization once, '+scenario,async({page})=>{
+  const changed=scenario==='files changed';
   const {state}=await managedFind(page);
   const computer={name:'Studio',install_id:'studio',can_hold:true,online:true,can_pick:false};
   const drive={name:'External SSD',drive_id:'ssd',kind:'external',free_bytes:4*1024**3,total_bytes:8*1024**3,can_hold:true};
@@ -1378,8 +1379,12 @@ for(const changed of [false,true])test('Library setup resumes the exact Find qua
     created=true;
     return r.fulfill({json:{created:true}});
   });
-  await page.route('**/api/library?*',r=>created?r.fulfill({json:{sovereign_find:'sovereign.find.v1',
-    locations:[location],default_location_id:location.location_id,models:[],jobs:[],copies:[],next_offset:null}}):r.fallback());
+  await page.route('**/api/library?*',r=>r.fulfill({json:{sovereign_find:'sovereign.find.v1',
+    library_state:created||changed?'ready':'unconfigured',model_store:created?'unreachable':null,
+    locations:created?[location]:[],default_location_id:created?location.location_id:null,
+    models:[],jobs:[],copies:[],next_offset:null}}));
+  if(scenario==='source choices unavailable')await page.route('**/api/desktop-find-page',r=>created?
+    r.fulfill({json:{source_choice_pending:true,copies:[],jobs:[],next_offset:null}}):r.fallback());
   const shards=['Q8-00001-of-00002.gguf','Q8-00002-of-00002.gguf','config.json'];
   await page.route('**/api/desktop-hub-review',r=>r.fulfill({json:{
     repository:repo,revision,variants:['Q4.gguf',shards[0]],
@@ -1394,7 +1399,7 @@ for(const changed of [false,true])test('Library setup resumes the exact Find qua
       file_count:3,expires_at:Date.now()/1000+600,location_id:location.location_id,free_bytes:drive.free_bytes}});
   });
   await page.reload();
-  await page.getByRole('button',{name:'Find',exact:true}).click();
+  await page.getByRole('button',{name:changed?'Find':'Browse models first',exact:true}).click();
   const search=page.getByRole('searchbox',{name:'Search models'});
   await search.fill('demo');
   const card=page.getByRole('article',{name:repo,exact:true});
@@ -1407,12 +1412,21 @@ for(const changed of [false,true])test('Library setup resumes the exact Find qua
   await page.getByRole('button',{name:'Create Library'}).click();
   const sheet=page.getByRole('dialog');
   const start=sheet.getByRole('button',{name:'Start download'});
+  if(scenario==='source choices unavailable'){
+    await expect(page.getByRole('button',{name:'Use all sources'})).toBeVisible();
+    expect(state.requests).toEqual([]);
+    expect(state.starts).toBe(0);
+    return;
+  }
   if(changed){
     await expect(sheet).toContainText('files don’t match');
     await expect(start).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(search).toHaveValue('demo');
     await expect(card.getByText('Q8',{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Library',exact:true}).click();
+    await expect(page.getByText(/can’t reach the Model Store computer/)).toBeVisible();
+    await expect(page.getByText('No installed models to back up')).toHaveCount(0);
   }else{
     await expect(sheet).toContainText('Demo Q8');
     await expect(sheet).toContainText('External SSD');
