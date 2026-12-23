@@ -13,6 +13,8 @@ import os
 import shutil
 from pathlib import Path
 
+from ._fileids import fold
+
 __all__ = [
     "change_time",
     "clone_file_at",
@@ -298,5 +300,9 @@ def change_time(handle: int) -> int:
 
 
 def identity(info: os.stat_result) -> tuple[int, int]:
-    """The (device, file) pair that names one file or folder while it exists."""
-    return (info.st_dev, info.st_ino)
+    """The (device, file) pair that names one file or folder while it exists.
+
+    Both stay within JSON's exact integer range: a network share on macOS can
+    report inode numbers beyond it.
+    """
+    return (fold(info.st_dev), fold(info.st_ino))

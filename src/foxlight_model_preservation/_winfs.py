@@ -26,7 +26,6 @@ assert sys.platform == "win32"  # noqa: S101 - imported only on Windows
 
 import ctypes
 import errno
-import hashlib
 import msvcrt
 import os
 import shutil
@@ -36,6 +35,8 @@ from collections.abc import Callable
 from ctypes import wintypes
 from functools import cache
 from pathlib import Path
+
+from ._fileids import fold
 
 __all__ = [
     "change_time",
@@ -1412,18 +1413,6 @@ def private(handle: int) -> bool:
     return _private_handle(_handle(handle))
 
 
-_JSON_SAFE = 2**53
-
-
-def _fold(value: int) -> int:
-    # Windows volume serial numbers and file IDs can exceed what JSON keeps
-    # exactly; larger values fold to 53 bits (a collision is ~2**-53).
-    if 0 <= value < _JSON_SAFE:
-        return value
-    digest = hashlib.blake2b(value.to_bytes(16, "big", signed=False), digest_size=8)
-    return int.from_bytes(digest.digest(), "big") >> 11
-
-
 def change_time(handle: int) -> int:
     """When the open file's data or metadata last changed (NTFS ``ChangeTime``).
 
@@ -1443,7 +1432,7 @@ def identity(info: os.stat_result) -> tuple[int, int]:
     Both stay within JSON's exact integer range, so identities can be stored
     in the stores' state files.
     """
-    return (_fold(info.st_dev), _fold(info.st_ino))
+    return (fold(info.st_dev), fold(info.st_ino))
 
 
 def clone_file_at(source_fd: int, target_parent: int, target: str) -> bool:

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from foxlight_model_preservation import safefs
+from foxlight_model_preservation.signing import canonical_bytes, strict_json
 
 LOCKER = """
 import os, sys, time
@@ -207,6 +208,18 @@ def test_a_waiting_lock_is_taken_once_free(tmp_path: Path) -> None:
         safefs.unlock(fd)
     finally:
         os.close(fd)
+
+
+def test_a_large_file_number_still_fits_a_state_file(tmp_path: Path) -> None:
+    # Network shares on macOS report 64-bit inodes that JSON cannot keep.
+    values = list(os.stat(tmp_path))
+    found = []
+    for inode in (11390679494344953046, 11390679494344953047, 2**53, 2**53 - 1):
+        values[1] = inode
+        found.append(safefs.identity(os.stat_result(values)))
+    assert len(set(found)) == 4 and found[3][1] == 2**53 - 1
+    for pair in found:
+        assert strict_json(canonical_bytes(list(pair))) == list(pair)
 
 
 def test_identity_names_one_folder(tmp_path: Path) -> None:
