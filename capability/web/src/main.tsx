@@ -107,23 +107,37 @@ function ListPager({section,first,back,forward}:{section:ListSection;first:numbe
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     if(cursor==null)return;
+    const startOffset=cursor;
     const controller=new AbortController();
-    async function check(offset:number){
-      setFailed(false);setMore(null);
+    let timer:number|undefined;
+    async function check(start:number){
+      let offset=start;
       try{
         // A filtered slice may be empty. Bound the amount of background work.
         for(let step=0;step<3;step++){
           const result=await api<Page>(`library?offset=${offset}`,undefined,controller.signal);
           if(controller.signal.aborted)return;
-          if(hasItems(section,result)){setMatch(offset);return;}
-          if(result.next_offset==null||result.next_offset<=offset)return;
+          if(hasItems(section,result)){setMatch(offset);setMore(null);return;}
+          if(result.next_offset==null||result.next_offset<=offset){setMatch(null);setMore(null);return;}
           offset=result.next_offset;
         }
-        setMore(offset);
-      }catch{if(!controller.signal.aborted)setFailed(true);}
+        setMatch(null);setMore(offset);
+      }catch{
+        if(!controller.signal.aborted){setMatch(null);setMore(null);setFailed(true);}
+      }finally{
+        // Other lists can keep Core's cursor unchanged across installs and
+        // removals. Recheck even a negative result, without overlapping reads.
+        if(!controller.signal.aborted)timer=window.setTimeout(()=>void refresh(),15000);
+      }
     }
+    async function refresh(){
+      if(document.hidden){timer=window.setTimeout(()=>void refresh(),15000);return;}
+      setFailed(false);
+      await check(startOffset);
+    }
+    setFailed(false);setMore(null);
     void check(cursor);
-    return ()=>controller.abort();
+    return ()=>{controller.abort();window.clearTimeout(timer);};
   },[cursor,section,attempt]);
   if(!back&&match==null&&more==null&&!failed)return null;
   return <div className="sk-pager">

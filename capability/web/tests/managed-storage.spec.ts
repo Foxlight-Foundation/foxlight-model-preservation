@@ -181,3 +181,26 @@ test('pagination skips unrelated slices and returns to the last visible list',as
   await expect(page.getByRole('button',{name:'Next models'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Previous models'})).toHaveCount(0);
 });
+
+test('a stable cursor reflects models added and removed on the next slice',async({page})=>{
+  await page.clock.install();
+  await managed(page,5,true);
+  let present=false;
+  await page.route('**/api/library?offset=4',route=>{
+    const models=present?[{model_id:'example/New',generation_id:'c'.repeat(64),size_bytes:100,verification:'custom'}]:[];
+    return route.fulfill({json:{locations:[device],models,copies:[],jobs:[],next_offset:null}});
+  });
+  const read=()=>page.waitForResponse(response=>response.url().endsWith('library?offset=4'));
+  const initial=read();
+  await page.goto('/');
+  await initial;
+  await expect(page.locator('.sk-saved')).toHaveCount(5);
+  const next=page.getByRole('button',{name:'Next models'});
+  await expect(next).toHaveCount(0);
+  present=true;
+  await page.clock.fastForward(16000);
+  await expect(next).toBeVisible();
+  present=false;
+  await page.clock.fastForward(16000);
+  await expect(next).toHaveCount(0);
+});
