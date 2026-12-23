@@ -42,8 +42,9 @@ test('add from folder supports native folder picker and stays open on plan error
   await expect(dialog.getByLabel('Model name')).toHaveValue('Picked Model');
   await dialog.getByRole('button',{name:/Review before adding/}).click();
   // Sheet stays open when planning fails so the user can adjust or retry.
-  await expect(dialog).toBeVisible();
-  await expect(page.getByRole('alert')).toContainText('moved or removed');
+  await expect(dialog.getByRole('alert')).toContainText('Inspect the folder again');
+  await expect(dialog).toHaveCount(1);
+  await expect(dialog.getByLabel('Model name')).toHaveValue('Picked Model');
 });
 
 test('updates check surfaces unknown installed build status and direct installer download',async({page})=>{

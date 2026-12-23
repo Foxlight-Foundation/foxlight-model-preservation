@@ -268,6 +268,11 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
       setReview(value.origin==='openface'?{...value,archiveRequest:body}:value);
       setConfirmed(false);
     }
+    // Folder import already owns a review sheet and handles errors inline.
+    if(body.kind==='receive'&&body.origin==='local'&&adoptOpen){
+      await read();
+      return true;
+    }
     if(body.kind!=='receive'||review)return effect(()=>read());
     if(checking.current)return false;
     const controller=new AbortController();
