@@ -21,7 +21,7 @@ async function search(page:Page,managed:boolean){
     if(action==='library')json=managed?{...empty,sovereign_find:'sovereign.find.v1'}:{...prefs,host_kind:'sovereign'};
     if(action==='desktop-find-page')json=prefs;
     if(action==='desktop-search'){
-      const results=body.query?body.offset?[listing('Qwen-Next','prefix')]:[
+      const results=body.query?body.offset?[{...listing('Qwen-Next','prefix'),format:'mlx',quantization:'4-bit'}]:[
         listing('HTDemucs'),listing('nomic-embed-text'),listing('Qwen-Registry','prefix'),
         listing('FineTune','family'),{...listing('Z-Image','component'),matched_component:'text encoder'},
       ]:[];
@@ -53,6 +53,10 @@ for(const managed of [false,true]){
     await expect(page.getByRole('heading',{name:'Z-Image'})).toHaveCount(0);
     await page.getByRole('button',{name:'More models',exact:true}).click();
     await expect(names).toHaveText(['Qwen','Qwen-Next',...expected.slice(1)]);
+    await expect(results.getByRole('article').filter({has:page.getByRole('heading',{name:'Qwen-Registry'})})
+      .getByText('For Skulk on compatible Windows or Linux computers. Also used by LM Studio, Ollama and Jan.',{exact:true})).toBeVisible();
+    await expect(results.getByRole('article').filter({has:page.getByRole('heading',{name:'Qwen-Next'})})
+      .getByText('For Skulk or LM Studio on Macs with Apple silicon (M1 or newer).',{exact:true})).toBeVisible();
     await page.getByText('Related models',{exact:true}).click();
     await expect(page.getByRole('heading',{name:'FLUX'})).toBeVisible();
     await expect(page.getByText(/matches the text encoder/)).toBeVisible();

@@ -8,7 +8,7 @@ import {Details,Help,Mono,Monogram,initials} from './ui';
 
 /** Which everyday apps can open a file format, in plain words. */
 export function formatHint(format:string):string|null {
-  return ({mlx:'For Macs with Apple silicon (M1 or newer), in apps such as LM Studio.',gguf:'For apps such as LM Studio, Ollama and Jan, on most computers.'} as Record<string,string>)[format.toLowerCase()]??null;
+  return ({mlx:'For Skulk or LM Studio on Macs with Apple silicon (M1 or newer).',gguf:'For Skulk on compatible Windows or Linux computers. Also used by LM Studio, Ollama and Jan.'} as Record<string,string>)[format.toLowerCase()]??null;
 }
 
 export interface RegistryWeight {

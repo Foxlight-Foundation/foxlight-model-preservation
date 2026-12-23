@@ -107,7 +107,7 @@ test('Keep a copy in the review is the confirmation and stays receive-only',asyn
  await page.route('**/api/desktop-start',route=>{submitted=route.request().postDataJSON();return route.fulfill({json:{}});});
  await page.goto('/');
  // Each file version says, in plain words, which apps can open it.
- await expect(page.getByText('For apps such as LM Studio, Ollama and Jan, on most computers.',{exact:true})).toBeVisible();
+ await expect(page.getByText('For Skulk on compatible Windows or Linux computers. Also used by LM Studio, Ollama and Jan.',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Keep a copy',exact:true}).click();
  await expect(page.getByText('example/required-companion',{exact:true})).toBeVisible();
  await expect(page.getByText('Included with this copy · needed for picture inputs',{exact:true})).toBeVisible();
