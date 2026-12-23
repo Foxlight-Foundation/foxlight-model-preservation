@@ -4,7 +4,7 @@ export interface Location {location_id:string; label:string; purpose:'private'|'
 export interface Model {model_id:string; generation_id:string; size_bytes:number; verification:string;details?:ModelDetails}
 export interface Copy {copy_id:string; model_id:string; location_id:string; manifest_id:string; audience:'private'|'public'; size_bytes:number; checked_at:number; member_count:number; publisher_key_ids?:string[]}
 export interface Job {job_id:string; operation_id:string; plan_id:string; kind:string; model_id:string; state:string; stage:string; created_at:number; bytes_copied:number; bytes_hashed:number; expected_manifest_id:string|null; copy_id:string|null; error_code:string|null; location_id?:string|null; sharing_policy?:{peer_private?:boolean;public_network:boolean;duration_seconds:number;upload_limit_bytes:number;upload_rate_bytes:number;advertised_url:string|null}|null; sharing?:{handoff_sha256?:string|null;ready:boolean;listen_port:number;charged_bytes:number;accounting:string;connected_peers:number;metainfo_sha256?:string|null}|null}
-export interface Page {sovereign_find?:string; default_location_id?:string|null; locations:Location[]; models:Model[]; copies:Copy[]; jobs:Job[]; uploads?:Upload[]; public_copies?:Copy[]; publishing?:Location|null; bittorrent_available?:boolean; temporary_work_jobs?:string[]; next_offset:number|null;copy_details?:Record<string,ModelDetails>}
+export interface Page {managed_storage?:boolean;sovereign_find?:string; default_location_id?:string|null; locations:Location[]; models:Model[]; copies:Copy[]; jobs:Job[]; uploads?:Upload[]; public_copies?:Copy[]; publishing?:Location|null; bittorrent_available?:boolean; temporary_work_jobs?:string[]; next_offset:number|null;copy_details?:Record<string,ModelDetails>}
 export interface Plan {terms?:import('./terms').TermsReview;archive_format?:'preservation-v1'|'pmf-v0.1';plan_id:string; kind:'preserve'|'check'|'kit_export'|'recover'|'mirror_import'|'http_share'|'torrent_share'|'peer_share'|'publish'|'receive'; receiving?:ReceivingPolicy|null; resume_job_id?:string|null; model_id:string; location_id:string; size_bytes:number; members:string[]; member_count:number; expires_at:number; upload_id?:string|null; historical?:boolean; existing_companions?:string[]; deleted_aliases?:string[]; publisher_key_ids?:string[]; requires_owner_acceptance?:boolean; requires_code_permission?:boolean; publication?:string|null; file_coverage?:string|null;manifest_id?:string|null;sharing?:{peer_private?:boolean;public_network:boolean;listen_port:number;duration_seconds:number;upload_rate_bytes:number;upload_limit_bytes:number;advertised_url:string|null}|null}
 
 /** Remote Skulk dashboards can have getRandomValues without randomUUID. */
@@ -81,6 +81,7 @@ export function errorText(code:string):string {
     discovery_outcome_uncertain:'The metadata worker stopped without a confirmed receipt. Your cached listings are retained; inspect their status before a new update.',
     discovery_deadline_exceeded:'This metadata attempt reached its time limit and stopped. Cached listings remain available; choose a new refresh to try again.',
     core_restarted:'Core restarted. Metadata work was interrupted and will not replay. Your accepted cache remains available.',
+    storage_host_required:'Open Sovereign on the computer that hosts your Library to change storage.',
     folder_picker_not_local:'Open Sovereign on the computer with your model store to choose a folder, or enter a path on that computer.',
     folder_picker_unavailable:'The folder chooser isn’t available here. You can enter the folder path instead.',
     folder_picker_busy:'A folder chooser is already open. Finish that selection first.',
@@ -88,7 +89,7 @@ export function errorText(code:string):string {
     storage_unavailable:'This folder could not be reached or created safely. Mount the drive, check access and review again.',
     storage_review_expired:'This storage review expired or changed. Review the folder again.',
     storage_review_changed:'The folder or its mounted parent changed after review. Reconnect it and review again.',
-    storage_folder_not_empty:'Choose an empty dedicated folder. Existing unregistered files were kept.',
+    storage_folder_not_empty:'This folder already contains files. If it holds a Sovereign Library, keep it intact. This setup can’t reconnect it. For a new Library, choose a different, empty folder.',
     storage_private_folder_required:'Choose a dedicated folder owned by the Core user with owner-only permissions. Shared storage permissions were left unchanged.',
     storage_overlaps_core:'Choose storage outside Core state, Model Store and custom-card folders.',
     storage_setup_incomplete:'Storage setup needs to finish. Review the same enrolled folder again; your files were kept.',

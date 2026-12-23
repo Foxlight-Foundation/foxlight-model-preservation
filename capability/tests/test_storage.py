@@ -186,3 +186,103 @@ async def test_local_picker_uses_the_system_dialog_before_any_setup(
     finally:
         await asyncio.to_thread(server.close)
         await client.close()
+
+
+async def test_managed_storage_checks_the_browser_on_every_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A different computer may inspect the Library but cannot redirect new saves."""
+    import socket
+    import socketserver
+
+    pytest.importorskip("skulk_capability_sdk")
+    from skulk_capability_sdk.contracts import Startup
+
+    from foxlight_preservation_library.contracts import build_manifest
+
+    host = "studio"
+    peer = "127.0.0.1"
+    accept = socketserver.TCPServer.get_request
+
+    def incoming(
+        server: socketserver.TCPServer,
+    ) -> tuple[socket.socket, tuple[str, int]]:
+        connection, _ = accept(server)
+        return connection, (peer, 54321)
+
+    monkeypatch.setattr(socketserver.TCPServer, "get_request", incoming)
+    writes: list[str] = []
+
+    def core(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/config":
+            store = {"store_host": host, "store_http_host": "192.0.2.18"}
+            return httpx.Response(200, json={"config": {"model_store": store}})
+        if request.method == "POST":
+            writes.append(request.url.path)
+        return httpx.Response(200, json={"jobs": [], "locations": []})
+
+    client = CoreClient(Settings(), "owner", transport=httpx.MockTransport(core))
+    startup = Startup(
+        socket="/tmp/unused-test-socket",
+        token="f" * 64,
+        node_id="test",
+        host_id="host",
+        transport_id="transport",
+        manifest=build_manifest(executable="/bin/known", executable_sha256="a" * 64),
+    )
+    server = LibraryServer(startup, client, asyncio.get_running_loop())
+    monkeypatch.setattr(server, "_bind_hosts", lambda: ("127.0.0.1",))
+    monkeypatch.setattr(server, "advertised_host", lambda: "127.0.0.1")
+    monkeypatch.setattr(server, "peer_allowed", lambda address: address == peer)
+    monkeypatch.setattr(socket, "gethostname", lambda: "studio.local")
+    server.start()
+    try:
+        async with httpx.AsyncClient(
+            base_url=server.url + "api/",
+            trust_env=False,
+            headers={"X-Preservation-Action": "operator"},
+        ) as browser:
+            assert (await browser.get("model-store-host")).json()[
+                "storage_access"
+            ] == "local"
+            assert (await browser.post("setup", json={})).status_code == 200
+            assert writes == ["/preservation/setup/device"]
+            writes.clear()
+            proxied = await browser.post(
+                "setup", json={}, headers={"Forwarded": "for=192.0.2.18"}
+            )
+            assert proxied.status_code == 403
+            # A screen opened before the host changed has no lasting authority.
+            host = "another-computer"
+            assert (await browser.get("library?offset=0")).status_code == 200
+            assert (await browser.get("model-store-host")).json()[
+                "storage_access"
+            ] == "read"
+            for action in (
+                "setup",
+                "folder-choose",
+                "folder-review",
+                "folder-setup",
+                "storage-default",
+            ):
+                response = await browser.post(action, json={})
+                assert response.status_code == 403
+                assert response.json() == {"error": "storage_host_required"}
+            assert not writes
+            # The capability runs separately. Only the configured IP may type
+            # a path. A graphical chooser must never open on the other computer.
+            peer = "192.0.2.19"
+            assert (await browser.post("setup", json={})).status_code == 403
+            peer = "192.0.2.18"
+            assert (await browser.get("model-store-host")).json()[
+                "storage_access"
+            ] == "manual"
+            assert (await browser.post("folder-choose", json={})).status_code == 409
+            assert not writes
+            assert (await browser.post("setup", json={})).status_code == 200
+            host = ""
+            assert (await browser.post("setup", json={})).status_code == 403
+            assert writes == ["/preservation/setup/device"]
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()

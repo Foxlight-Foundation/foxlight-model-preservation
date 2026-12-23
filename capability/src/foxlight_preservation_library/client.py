@@ -310,18 +310,22 @@ class CoreClient:
             else None,
         }
 
-    async def choose_storage_folder(self) -> dict[str, JsonValue]:
-        """Show a dialog only where a local selection names the Store's files."""
-        store = await self.model_store_host()
-        host = store["store_host"]
+    @staticmethod
+    def local_store(store: dict[str, JsonValue]) -> bool:
+        """Match the configured host to the computer running this capability."""
+        host = store.get("store_host")
         name = socket.gethostname().lower().rstrip(".")
         short = name.partition(".")[0]
-        if (
-            not store["enabled"]
-            or not isinstance(host, str)
-            or not short
-            or host.lower().rstrip(".") not in {name, short, short + ".local"}
-        ):
+        return (
+            store.get("enabled") is True
+            and isinstance(host, str)
+            and bool(short)
+            and host.lower().rstrip(".") in {name, short, short + ".local"}
+        )
+
+    async def choose_storage_folder(self) -> dict[str, JsonValue]:
+        """Show a dialog only where a local selection names the Store's files."""
+        if not self.local_store(await self.model_store_host()):
             raise CoreRefused("folder_picker_not_local")
         return await self.folders.choose(library=True, managed=True)
 
