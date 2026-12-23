@@ -37,9 +37,10 @@ def test_a_reserved_block_of_ports_does_not_stop_sharing(
             return "127.0.0.1", self.port
 
     monkeypatch.setattr(torrent_binding.socket, "socket", Socket)
-    host, _, port = torrent_binding.listen_interfaces("0.0.0.0").partition(":")
-    assert host == "0.0.0.0"
-    assert 49_152 <= int(port) < 65_536 and not 50_000 <= int(port) < 50_400
+    host, _, port = torrent_binding.listen_interfaces("127.0.0.1").partition(":")
+    assert host == "127.0.0.1"
+    assert 49_152 <= int(port) < 65_536
+    assert not 50_000 <= int(port) < 50_400
 
 
 def test_the_chosen_port_is_free() -> None:
