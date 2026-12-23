@@ -202,8 +202,8 @@ class CopyResult(Contract):
     member_count: int | None = Field(default=None, ge=1)
 
 
-BUNDLE_VERSION = "1.1.1"
-"""Managed bundle version; tests keep it equal to this package's version."""
+BUNDLE_VERSION = "1.1.2"
+"""Managed bundle version checked against the managed runtime recipe."""
 
 
 def build_manifest(*, executable: str, executable_sha256: str) -> Manifest:

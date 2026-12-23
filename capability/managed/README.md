@@ -5,7 +5,11 @@ The capability owns its interface and translates reviewed requests; Core retains
 storage, keys, durable jobs and byte workers. Closing or restarting Library does
 not cancel a Core job. Preserving never starts model inference or sharing.
 
-The 1.1.1 candidate uses the public SDK **1.0.4**, public author
+The managed capability and standalone Library are versioned independently.
+The managed manifest follows the version in `managed/pyproject.toml`. The
+standalone wheel follows `capability/pyproject.toml`.
+
+The 1.1.2 candidate uses the public SDK **1.0.4**, public author
 tools **0.2.5**, owner **0.18.3**, and native kernel **0.7.2**. These are
 immutable published packages. See [the installation guide](../../docs/sovereign-in-skulk.md).
 The managed runtime targets CPython 3.13 on macOS ARM64, glibc Linux x86_64/ARM64
