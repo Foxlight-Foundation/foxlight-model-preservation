@@ -5,7 +5,7 @@ The explicit CLI lookup and offline import live in ``pirateface`` and
 
 Pirate Face (pirateface.co) indexes Hugging Face models as community torrents
 and hosts no files. Sovereign uses only the interfaces Pirate Face documents or
-its own MIT client uses: the plain-text search ``/s/<words>``, one model's entry
+its clients use: keyword search, the organization listing, one model’s entry
 ``/api/torrents?repo=``, that entry's ``.torrent`` file and ``/api/rescue``.
 
 Searching sends the search words to pirateface.co, so it is a one-time choice,
@@ -57,10 +57,20 @@ _INFOHASH = re.compile(r"[0-9a-f]{40}")
 _REVISION = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _LINE = re.compile(
-    r"(?P<repository>\S+)\s+(?P<size>\d+(?:\.\d+)?)\s(?P<unit>[KMGT]?B)\s+"
+    r"(?P<repository>\S+)\s+(?P<size>\d+(?:\.\d+)?)\s(?P<unit>(?:[KMGT]i?)?B)\s+"
     r"(?P<seeds>\d+) seeds?\s+(?P<magnet>magnet:\?\S+)"
 )
-_UNITS = {"B": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12}
+_UNITS = {
+    "B": 1,
+    "KB": 10**3,
+    "MB": 10**6,
+    "GB": 10**9,
+    "TB": 10**12,
+    "KiB": 1024,
+    "MiB": 1024**2,
+    "GiB": 1024**3,
+    "TiB": 1024**4,
+}
 
 
 def _read(
@@ -177,6 +187,60 @@ def search(
         if len(results) >= max(1, min(limit, 100)):
             break
     return results
+
+
+def organization_repositories(
+    query: str,
+    *,
+    source: str | None = None,
+    policy: TransferPolicy | None = None,
+) -> list[str]:
+    """Return matching publisher names only. File and version review stays separate."""
+    words = query.lower().split()
+    if not words or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,95}", words[0]):
+        return []
+    if any("/" in word or "\\" in word or ":" in word for word in words):
+        return []
+    publisher = words[0]
+    path = "api/orgs/listing?" + urlencode({"namespaces": publisher})
+    try:
+        data = _read(source, path, MAX_SEARCH_BYTES, policy)
+    except PreservationError as error:
+        if str(error) == "pirate_face_not_listed":
+            return []
+        raise
+    try:
+        listing = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError) as error:
+        raise PreservationError("pirate_face_response_invalid") from error
+    if not isinstance(listing, dict):
+        raise PreservationError("pirate_face_response_invalid")
+    ids = cast(dict[str, object], listing).get("ids")
+    if not isinstance(ids, list):
+        raise PreservationError("pirate_face_response_invalid")
+
+    # The host returns compact IDs once. Both UIs page the same list locally.
+    # Keep enough room in the 512 KiB control response for JSON framing.
+    matches: list[str] = []
+    seen: set[str] = set()
+    remaining = 480 * 1024
+    for raw in cast(list[object], ids):
+        if not isinstance(raw, str):
+            continue
+        try:
+            repo = repository_id(raw)
+        except PreservationError:
+            continue
+        owner, name = repo.lower().split("/")
+        if owner != publisher or repo in seen or not all(w in name for w in words[1:]):
+            continue
+        remaining -= len(repo) + 4
+        if remaining < 0:
+            raise PreservationError("pirate_face_response_too_large")
+        seen.add(repo)
+        matches.append(repo)
+    # Preserve the publisher's ordering within each relevance tier.
+    return sorted(matches, key=lambda repo: publisher not in repo.split("/")[1].lower())
 
 
 @dataclass(frozen=True)

@@ -101,8 +101,9 @@ Each can see your IP address, the requested torrent and transfer counts.
 The third-party searches send your search words to their respective sites.
 Choosing all sources never enables sharing, uploading or rescue requests.
 
-**Choose sources** keeps the individual controls. The standalone app opens
-Settings. Return to Find and choose **Browse public models** for the catalog.
+**Choose sources** starts with the same search sites, downloads and trackers
+checked. Uncheck anything you don’t want and select **Save choices**. Going
+back discards the draft. You can change these choices later in **Settings**.
 On a managed installation the operator makes the choice for the store host
 and can adjust search switches and **Peer downloads** in Find. An existing
 Library keeps its settings and skips the new prompt. An old peer permission
@@ -110,13 +111,28 @@ alone does not grant either of the new tracker permissions.
 
 No bootstrap file or account is needed. Searching the
 registry listings uses the accepted signed catalog on this device and continues
-to work offline. Updating listings is an explicit action, separate from model
-downloads. The first-launch screen contacts nothing.
+to work offline. After you choose sources, opening **Find** refreshes the
+Foxlight catalog if the last successful update was over 24 hours ago. You can
+keep searching the saved catalog during the update or choose **Refresh catalog**
+to check sooner. **Search saved listings only** pauses automatic refreshes.
+The first-launch screen contacts nothing.
 
-The unreleased source preview adds [OpenFace metadata discovery](openface.md)
-on supported hosts. In **Find**, choose Hugging Face, Pirate Face and
-OpenFace independently. The line below the switches shows where your search
-words go. **Search saved listings only** pauses online searches without
+In **Find**, choose Hugging Face, Pirate Face and
+[OpenFace](openface.md) independently under **Also search**. Start typing a
+model name to search those sites. A blank search shows the registry and
+Sovereign listings. **Across model networks** groups results with the same
+repository name on one card. Look for the source names on the card and open
+**Versions and files** to review each source’s copy.
+
+Find ranks the results it has received across sources. Exact names come first,
+then names starting with your search, then names containing it. Family names,
+aliases and descriptive matches follow. For example, searching for `Qwen`
+shows Qwen models before DeepSeek distillations with Qwen in the name.
+Open **Related models** at the bottom to see packages that only match through
+a component such as a Qwen text encoder. The registry ignores internal review
+records. Loading more results adds them in relevance order.
+
+The line below the switches shows where your search words go. **Search saved listings only** pauses online searches without
 changing those choices. Clear the search box before resuming if you want
 to keep the current words private.
 
@@ -150,11 +166,17 @@ listing. For Hugging Face and Pirate Face, Find can recognize a saved
 selection once you review the revision and files. If several saved versions
 match, choose the one you want.
 
-Use **Versions and files** in Find to pick a different version, compression
-or file selection. **Keep a copy** opens a review before downloading. When
-Hugging Face offers several versions, you can choose one after Sovereign
-checks the files. Searching and opening a saved copy leave your peer and
-sharing settings alone.
+When Find knows about several quantizations, select **Choose quantization**,
+pick one, then select **Keep a copy**. Use **Change** to switch before saving.
+For results from enabled Hugging Face and Pirate Face searches, Find checks
+public file metadata for visible models and the next few as you scroll. It asks
+each site only about its own matches. These checks do not start a download
+or contact peers or trackers. Find remembers the choices briefly in memory.
+If a check fails, **Keep a copy** checks the files when you ask to save.
+Choosing a quantization starts no download. You can review the size and destination before saving.
+
+Use **Versions and files** for other revisions, sources and individual files.
+Searching and opening a saved copy leave your peer and sharing settings alone.
 
 To offer a backup you already share, choose **Sharing → OpenFace → Add a
 model**. Review the matching files and choose **Share on OpenFace**.
@@ -176,12 +198,6 @@ keeps incomplete or unsupported selections inspectable with their explanation.
 This is a preservation-format check, not a host reachability test or a claim
 that the model runs on this device. Saving still checks freshness, storage and
 connection permissions. Changing filters starts no connections.
-
-**Keep a copy** checks free space and saves both the download in progress and
-the finished copy in the selected Sovereign Library. If the folder is offline,
-reconnect it and review again. Changing Sovereign storage leaves the cluster’s
-Model Store and its installed models in place. A review starts no download and
-creates no Activity entry.
 
 Choose **Keep a copy** for a supported selection. **Review before saving**
 includes the exact card, full selected companion repositories, download size,
@@ -807,9 +823,14 @@ Use **Also search → Pirate Face** in Find or **Settings → Search sources
 and privacy** to control whether search words go to pirateface.co. You can also paste a Hugging Face URL,
 Pirate Face URL, or `owner/model` directly into Find to inspect that model (and
 if Hugging Face no longer has it, jump straight to checking Pirate Face).
-Sovereign uses only the interfaces Pirate Face documents or its own client uses:
-the plain-text search `/s/<words>`, one model's entry `/api/torrents?repo=`,
-that entry's `.torrent` file and `/api/rescue`. A torrent file is accepted only
+Find searches Pirate Face by keyword and checks its publisher listing in parallel,
+using the first word as a possible publisher name. For example, `Qwen 27B` looks up Qwen and
+filters those repository names for `27B` on your device. This finds the publisher’s
+own listings. Other publishers’ conversions may still require a direct link.
+**More models** shows additional names. A publisher listing does not confirm
+availability. Sovereign checks the exact version and files when you review it.
+
+A torrent file is accepted only
 when its v1 infohash is the one the entry names; its paths must be safe, and a
 Pirate Face web-seed URL names the exact commit.
 

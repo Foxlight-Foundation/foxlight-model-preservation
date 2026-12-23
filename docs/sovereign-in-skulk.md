@@ -47,10 +47,11 @@ or a running model.
 3. Open the **Sovereign** application surface. Keep the default local Skulk API
    address unless this host uses a different local API port. The configuration
    accepts only a loopback HTTP address.
-4. In Sovereign **Storage**, choose where to keep new copies. You can use the
-   host's internal drive or choose a folder on a connected drive or mounted
-   network share. **Preserve** and **Keep a copy** use that Sovereign Library.
-   The cluster's Model Store and earlier copies stay where they are.
+4. Check where new copies will go. With Sovereign 1.1 on Skulk 2.6, choose
+   **Use the model store host** to keep them on the computer that runs
+   the store. That can be this computer or another one in your cluster.
+   Check the available space there. Changing the destination leaves earlier
+   copies where they are.
 5. Open **Find** to get a model, or select an installed model to preserve.
    Review the selection and destination before you confirm. You can follow
    the work in **Activity**.
@@ -65,26 +66,38 @@ upstream model authorship or permission to redistribute it.
 These steps are for the 1.1 capability with Skulk 2.6. If your Store still
 offers 0.38.1, some of these choices will be absent.
 
+After you choose sources, opening **Find** refreshes the shared Foxlight catalog
+if it is missing or over 24 hours old. You can search the saved listings while
+it updates. Choose **Refresh catalog** to update sooner or **Search saved
+listings only** to pause automatic updates in this view.
+
 1. Choose your search sources in **Find**. Search by name or paste an
    [OpenFace link](openface.md) with OpenFace search enabled. Search and
    peer downloads have separate controls.
 2. Choose **Keep a copy**. Use **Versions and files** to change the selection.
    Check the size and terms, then choose **Start download** when ready.
    If you already have that exact selection, choose **Open in Library**.
-3. When Activity shows the save is complete, open Skulk’s **Model Store**.
-   Select the saved version and start it. For an eligible private copy,
-   review the owner approval before starting. Skulk still checks that the
-   cluster has room and a compatible engine.
+3. When Activity shows the save is complete, open **Library**. Under
+   **Saved from Find**, choose **Use this model** on the copy you want.
+4. Check the model name. Choose **Use in Skulk** for a matching registry
+   copy or **Approve and start** to add a Library-signed copy as a custom
+   model on this cluster. If the registry already uses the same name,
+   Skulk shows the separate name it will use. Wait for **Ready in Skulk**.
 
-When the store is remote, downloads use that computer’s connection and disk.
-The review checks space for the download and the finished copy in your
-Sovereign Library. If the folder is unavailable, reconnect it and review again.
-Nothing appears in Activity until you start the download. If you change the
-destination, reopen the review before saving.
+Direct starts require a compatible Skulk host and a local operator screen on
+the computer hosting the Library. If you are on another computer or have
+an older capability, check **Model Store → From Sovereign** on the host
+for eligible copies. A regular catalog listing can start a separate download.
 
-If a save stops, check the drive on the model store host. If the host belongs
-to a different cluster, open Sovereign in the cluster that owns the store.
-Do not point the local API setting at a different computer.
+**Use this model** reads the selected copy from your Sovereign Library.
+The computer running the model may need temporary disk space for the files.
+Keep the Library drive connected. If a computer with a compatible engine
+is unavailable, connect one or use **Find other versions**.
+
+When the store is remote, the host uses its connection to save new copies
+in your selected Sovereign folder. Check that folder in **Storage** if a
+save stops. If the host belongs to a different cluster, open Sovereign in
+the cluster that owns the store. Keep the local API setting on this computer.
 
 ## Keep a recovery kit
 
@@ -105,8 +118,11 @@ for work you intend to cancel.
 
 ![Activity in the managed Sovereign application, with no job running.](images/managed-sovereign-activity.png)
 
-Sharing starts only after its own review. Private captures, public publication,
-trusted model keys, network access and hosted sessions are separate decisions.
+**Keep a copy** in Find saves a private copy. This version of the capability
+can use that copy in Skulk but cannot publish it directly. **Turn on** appears
+when a public copy is available for sharing. You can import a public bundle,
+receive a shared model or choose **More actions → Publish** for a copy made
+with **Preserve**. Review what you want to share before you start.
 The [capability guide](../capability/README.md) describes each supported transport
 and its limits. Saving a recovery kit does not start a listener or grant public
 access to your archive.

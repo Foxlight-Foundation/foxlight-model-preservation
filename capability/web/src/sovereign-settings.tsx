@@ -115,14 +115,14 @@ export function SovereignSettings({page,busy,theme,registryFingerprint,backups,e
     {backups}
 
     <h2 className="sk-section-title" id="settings-sources">Search sources and privacy</h2>
-    <p className="sk-hint sk-pad">Foxlight’s public registry is a built-in source: updating listings contacts registry.foxlight.ai, and searching them stays on this device. Downloads contact the model’s host and its public CDNs, which can see your address and the files requested. Finding models community mirrors keep reads their signed lists; those mirrors can see your address, and your search words stay on this device.</p>
+    <p className="sk-hint sk-pad">When you open Find, Sovereign refreshes listings older than 24 hours from registry.foxlight.ai. Searching that catalog stays on this device. Downloads contact the model’s host and its public CDNs, which can see your address and the files requested. Finding models community mirrors keep reads their signed lists; those mirrors can see your address, and your search words stay on this device.</p>
     <div className="sk-cards">
       <Choice title="Search Hugging Face" on={Boolean(page?.hub_search)} busy={busy} explainError={explainError} onChange={next=>set('desktop-hub-consent',next)}>
-        <p>Find any public model on Hugging Face, not only saved listings. Your search words go to huggingface.co.</p>
+        <p>Find any public model on Hugging Face, not only saved listings. Find sends your search words to huggingface.co and checks file options for nearby results there.</p>
       </Choice>
       <article className="sk-card sk-setting" aria-label="Hugging Face access token"><div className="sk-model-head"><div className="sk-model-title"><h3>Hugging Face access token</h3></div><Pill tone={page?.hub_token?'ok':'muted'}>{page?.hub_token?'Added':'None'}</Pill></div><HubToken user={page?.hub_token??null} busy={busy} explainError={explainError} onChange={onChange}/></article>
       <Choice title="Search Pirate Face" on={Boolean(page?.pirate_face_search)} busy={busy} explainError={explainError} onChange={next=>set('desktop-pirate-face-consent',next)}>
-        <p>Find community torrents of Hugging Face models, including models Hugging Face has removed. Your search words go to pirateface.co.</p>
+        <p>Find community torrents of Hugging Face models, including models Hugging Face has removed. Find sends your search words to pirateface.co and checks file options for nearby results there.</p>
       </Choice>
       {page?.openface_discovery===true&&<OpenFaceSourceSetting source={page.openface_source??'https://openface.co'} enabled={Boolean(page.openface_search)} invalid={Boolean(page.openface_source_error)} busy={busy} onChange={onChange} explainError={explainError}/>}
       <PeerChoices page={page} busy={busy} explainError={explainError} onChange={onChange}/>

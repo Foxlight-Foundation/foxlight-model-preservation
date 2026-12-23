@@ -14,7 +14,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 from pydantic import JsonValue
 
-from .. import safefs
+from .. import hub, safefs
 from ..assurance import retain_card
 from ..cards import ArtifactFile, ModelCardEnvelope, identity_json
 from ..models import (
@@ -113,6 +113,85 @@ def registry_file_map(
     }
     check_companions(card, files)
     return files
+
+
+def hub_listing_files(card: ModelCardEnvelope) -> tuple[ArtifactFile, ...]:
+    """Select exactly the signed paths for a listing that needs Hub metadata.
+
+    A legacy listing has no bundle. A mixed bundle binds small Git files to
+    their original IDs and sizes. Keep every SHA-256 and reject unknown IDs,
+    external companions and oversized Git files before contacting the Hub.
+    """
+    check_companions(card, None)
+    bundle = card.artifact.bundle
+    if bundle is None:
+        return ()
+    files = bundle.files
+    if not files or card.card.get("image") or any(f.path == NOTICE_PATH for f in files):
+        raise PreservationError("complete_signed_file_map_required")
+    total = 0
+    for item in files:
+        oid = item.object_id or ""
+        if re.fullmatch(r"sha256:[a-f0-9]{64}", oid):
+            continue
+        if not re.fullmatch(r"git-sha1:[a-f0-9]{40}", oid):
+            raise PreservationError("complete_signed_file_map_required")
+        total += item.size_bytes
+        if item.size_bytes > hub.MAX_SMALL_FILE or total > hub.MAX_SMALL_TOTAL:
+            raise PreservationError("hub_small_files_too_large")
+    check_companions(
+        card,
+        {
+            (card.artifact.repository, card.artifact.revision, item.path): item
+            for item in files
+        },
+    )
+    return tuple(files)
+
+
+def listing_selection(card: ModelCardEnvelope, pinned: hub.HubSnapshot) -> list[str]:
+    """Use the exact listed bundle, falling back to defaults only without one."""
+    if (pinned.repository, pinned.revision) != (
+        card.artifact.repository,
+        card.artifact.revision,
+    ):
+        raise PreservationError("hub_file_changed")
+    signed = hub_listing_files(card)
+    if signed:
+        indexed = {f.path: f for f in pinned.files}
+        for item in signed:
+            source = indexed.get(item.path)
+            if source is None or source.size_bytes != item.size_bytes:
+                raise PreservationError("hub_file_changed")
+            # exact_hashes verifies the bytes for each Git blob before
+            # deriving its SHA-256. An LFS pointer is not that Git blob.
+            expected = (
+                "sha256:" + source.sha256
+                if source.sha256
+                else "git-sha1:" + str(source.blob_id)
+            )
+            if item.object_id != expected:
+                raise PreservationError("hub_file_changed")
+        return sorted(item.path for item in signed)
+
+    gguf = card.card.get("gguf_file")
+    files = set(pinned.default_selection(gguf if isinstance(gguf, str) else None))
+    named = companion_files(card)
+    if any("mmproj" in path.lower() for path in named):
+        files = {path for path in files if "mmproj" not in path.lower()}
+    available = {item.path for item in pinned.files}
+    files |= {path for path in named if path in available}
+    check_companions(
+        card,
+        {
+            (pinned.repository, pinned.revision, item.path): ArtifactFile(
+                path=item.path, size_bytes=item.size_bytes
+            )
+            for item in pinned.files
+            if item.path in files
+        },
+    )
+    return sorted(files)
 
 
 def companion_files(card: ModelCardEnvelope) -> list[str]:

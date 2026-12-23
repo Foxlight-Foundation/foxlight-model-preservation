@@ -75,6 +75,7 @@ from .operations import (
     OperationError,
     RequestChanged,
 )
+from .search_rank import MATCH_ORDER, holding_match
 from .signing import (
     Envelope,
     canonical_bytes,
@@ -876,8 +877,14 @@ class MirrorDirectory:
             }
             for key, row in found.items()
         ]
+        if terms:
+            for row in rows:
+                row["search_match"] = holding_match(
+                    terms, str(row["name"]), str(row.get("origin_repository") or "")
+                )
         rows.sort(
             key=lambda row: (
+                MATCH_ORDER.index(str(row["search_match"])) if terms else 0,
                 -(cast(int, row["mirror_count"]) + cast(int, row["computers"])),
                 str(row["name"]),
             )

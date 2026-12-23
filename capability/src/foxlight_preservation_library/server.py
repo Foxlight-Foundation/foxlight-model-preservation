@@ -109,6 +109,9 @@ CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     "desktop-runtimes-detect": 15,
     "desktop-runtime-handoff": 300,
     "desktop-skulk": 300,
+    "managed-use-review": 100,
+    "managed-use-place": 100,
+    "managed-use-status": 100,
     "desktop-skulk-permission": 15,
     "desktop-skulk-start": 90,
     "desktop-car-export": 30,
@@ -275,6 +278,12 @@ class LibraryServer:
         self, action: str, body: dict[str, JsonValue]
     ) -> dict[str, JsonValue]:
         """Allow exact UI controls; only explicit folder review accepts a host path."""
+        if action in {"managed-use-review", "managed-use-place", "managed-use-status"}:
+            if not self._find_available:
+                raise CoreRefused("placement_update_required")
+            return await self.client.placement(
+                action.removeprefix("managed-use-"), body
+            )
         if action.startswith("desktop-"):
             if self._find_available:
                 control = action.removeprefix("desktop-")
@@ -871,6 +880,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/peer-read",
                         "api/core-features",
                         "api/desktop-find-page",
+                        "api/managed-use-review",
+                        "api/managed-use-place",
+                        "api/managed-use-status",
                         "api/desktop-search",
                         "api/desktop-hub-consent",
                         "api/desktop-hub-search",
@@ -1051,6 +1063,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 app, "POST", "public-copies/" + invitation[1] + "/invitation", body
             )
             return
+        if relative.startswith("api/managed-use-"):
+            # A capability can be opened over the LAN. Do not turn that
+            # access into the Core loopback operator's placement permission.
+            if not ipaddress.ip_address(self.client_address[0]).is_loopback or any(
+                name.lower() == "forwarded" or name.lower().startswith("x-forwarded-")
+                for name in self.headers
+            ):
+                self._reply(403, b'{"error":"local_operator_required"}')
+                return
         if relative == "api/folder-choose":
             # A managed screen may be served over the LAN. Never open a dialog
             # on someone else's desktop or return their selection to a peer.

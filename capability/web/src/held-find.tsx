@@ -1,9 +1,10 @@
+import type {MatchKind} from './find-rank';
 import {useEffect,useRef,useState} from 'react';
 import {api,bytes} from './client';
 import {Callout,Details,Help,Icon,Mono,Monogram,initials} from './ui';
 
 export interface HeldScarcity {tier:string;label:string;copies_seen:number}
-export interface HeldModel {manifest:string;name:string;origin_repository:string|null;origin_revision:string|null;format:string;size_bytes:number;file_count:number;licence:string|null;workloads:string[];mirrors:string[];mirror_count:number;computers?:number;scarcity?:HeldScarcity}
+export interface HeldModel {search_match?:MatchKind;manifest:string;name:string;origin_repository:string|null;origin_revision:string|null;format:string;size_bytes:number;file_count:number;licence:string|null;workloads:string[];mirrors:string[];mirror_count:number;computers?:number;scarcity?:HeldScarcity}
 
 /** Who keeps a copy: community mirrors, and computers sharing it over BitTorrent. */
 function keptBy(model:HeldModel):string{

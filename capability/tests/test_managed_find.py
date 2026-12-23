@@ -122,3 +122,69 @@ async def test_find_host_waits_for_each_long_running_control():
             await server.dispatch("desktop-" + action, {})
     finally:
         await client.close()
+
+
+async def test_managed_placement_is_local_and_uses_only_receipts():
+    calls = []
+    receipt = {"copy_id": "a" * 64, "manifest_id": "b" * 64}
+    review = {"review_id": "c" * 64, "requires_owner_approval": True}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(
+                200, json={"jobs": [], "sovereign_find": "sovereign.find.v1"}
+            )
+        calls.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(
+            200,
+            json=review
+            if request.url.path.endswith("/review")
+            else {"state": "starting"},
+        )
+
+    client = CoreClient(Settings(), "test", transport=httpx.MockTransport(respond))
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    try:
+        with pytest.raises(CoreRefused, match="placement_update_required"):
+            await server.dispatch("managed-use-review", receipt)
+        await server.dispatch("library?offset=0", {})
+        server.start()
+        async with httpx.AsyncClient(
+            base_url=server.url,
+            trust_env=False,
+            headers={"X-Preservation-Action": "operator"},
+        ) as screen:
+            path = "api/managed-use-review"
+            assert (
+                await screen.post(
+                    path, json=receipt, headers={"Forwarded": "for=other"}
+                )
+            ).status_code == 403
+            assert (
+                await screen.post(path, json={**receipt, "path": "elsewhere"})
+            ).status_code == 409
+            assert not calls
+            assert (await screen.post(path, json=receipt)).json() == review
+            assert len(calls) == 1
+            place = {"review_id": review["review_id"], "approve_owner_copy": True}
+            assert (
+                await screen.post(
+                    "api/managed-use-place",
+                    json={**place, "approve_owner_copy": "true"},
+                )
+            ).status_code == 409
+            assert (
+                await screen.post("api/managed-use-place", json=place)
+            ).status_code == 200
+            status = {"review_id": review["review_id"]}
+            assert (
+                await screen.post("api/managed-use-status", json=status)
+            ).status_code == 200
+            assert calls == [
+                ("/store/sovereign/review", receipt),
+                ("/store/sovereign/place", place),
+                ("/store/sovereign/status", status),
+            ]
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()

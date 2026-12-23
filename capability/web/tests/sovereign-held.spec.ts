@@ -95,6 +95,9 @@ test('copies kept by computers sharing over BitTorrent say so, and need swarm do
   await expect(home.getByText('0 mirrors, 2 peer listings',{exact:false})).toBeVisible();
   await home.getByRole('button',{name:/Enable.*downloads/}).click();
   await expect(page.getByText('In Settings, turn on Sovereign peer downloads',{exact:false})).toBeVisible();
+  const review=page.getByRole('dialog');
+  await expect(review.getByText('No download has started.')).toBeVisible();
+  await review.getByRole('button',{name:'Close',exact:true}).click();
   // With swarm downloads on, the review says where the copy comes from.
   swarm=true;
   await home.getByRole('button',{name:/Enable.*downloads/}).click();

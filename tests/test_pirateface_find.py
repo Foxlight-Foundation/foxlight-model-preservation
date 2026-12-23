@@ -68,7 +68,7 @@ SEARCH = (
 
 @pytest.fixture
 def service():
-    state = {"requests": [], "entry": None}
+    state = {"requests": [], "entry": None, "search": SEARCH}
 
     class Handler(BaseHTTPRequestHandler):
         def _send(self, status, body):
@@ -80,7 +80,7 @@ def service():
         def do_GET(self):
             state["requests"].append(("GET", self.path))
             if self.path.startswith("/s/"):
-                return self._send(200, SEARCH.encode())
+                return self._send(200, state["search"].encode())
             if self.path.startswith("/api/torrents?"):
                 entry = state["entry"]
                 if entry is None:
@@ -122,6 +122,25 @@ def test_search_parses_listed_torrents_and_their_pinned_commit(service):
     assert first["revision"] == COMMIT and first["infohash"] == INFOHASH
     assert results[1].revision is None and results[1].seeds == 1
     assert search("   ", source=f"http://127.0.0.1:{port}", policy=LOCAL) == []
+
+
+def test_search_accepts_binary_sizes_alongside_decimal_sizes(service):
+    port, state = service
+    state["search"] = "".join(
+        f"Qwen/Model-{i}    {size}  1 seed  magnet:?xt=urn:btih:{INFOHASH}\n"
+        for i, size in enumerate(
+            ["42 B", "1 KiB", "3 MiB", "1.5 GiB", "2 TiB", "1.5 GB", "1 iB", "1 XB"]
+        )
+    )
+    results = search("qwen", source=f"http://127.0.0.1:{port}", policy=LOCAL)
+    assert [row.size_bytes for row in results] == [
+        42,
+        1024,
+        3 * 1024**2,
+        1536 * 1024**2,
+        2 * 1024**4,
+        1_500_000_000,
+    ]
 
 
 def test_lookup_reads_an_exact_entry_and_unlisted_models(service):

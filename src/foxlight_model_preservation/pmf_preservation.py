@@ -6,6 +6,7 @@ proof is retained, never elevated to authorization by the conversion signature.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from importlib.metadata import version
 from importlib.resources import files
 from pathlib import Path
@@ -13,7 +14,15 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import Field
 
-from .models import Digest, Manifest, PreservationError, Record, TrustProfile
+from .models import (
+    MAX_METADATA_BYTES,
+    Digest,
+    Manifest,
+    PreservationError,
+    Recipe,
+    Record,
+    TrustProfile,
+)
 from .operations import OperationControl
 from .pmf import check_pmf_space, new_pmf_tree, sign_pmf_manifest, verify_pmf_contents
 from .pmf_models import (
@@ -41,6 +50,7 @@ from .storage import (
     manifest_path,
     object_path,
     read_metadata,
+    stage_download,
     unique_objects,
     verify_object,
 )
@@ -191,6 +201,41 @@ def _projection(
         runtime_requirements=original.runtime_requirements,
         annotations={"pmf.converter": converter},
     ), records
+
+
+def pack_download(
+    recipe: Recipe,
+    sources: dict[str, Path],
+    scratch: Path,
+    destination: Path,
+    keys: tuple[Ed25519PrivateKey, ...],
+    trust: TrustProfile,
+    *,
+    control: OperationControl,
+    on_store: Callable[[], None],
+) -> str:
+    """Finish one Library download, retaining the signed v1 record inside PMF.
+
+    Only this job owns the inputs. Verify the actual stored objects once,
+    then publish the whole directory without converting a second object tree.
+    """
+    with control.operation("pack") as active:
+        with new_pmf_tree(destination, active, scratch=scratch) as target:
+            original = stage_download(recipe, sources, target, active)
+            envelope = encode_record(sign_manifest(original, keys))
+            if len(envelope) > MAX_METADATA_BYTES:
+                raise PreservationError("signed envelope exceeds metadata size limit")
+            verify_manifest(envelope, trust, digest(encode_record(original)))
+            manifest, records = _project(original, envelope)
+            identity, signed = sign_pmf_manifest(manifest, keys)
+            on_store()
+            # The weights are already in this tree. Only metadata needs space.
+            check_pmf_space(target, manifest, linked_from=target)
+            for data in records.values():
+                active.checkpoint()
+                atomic_bytes(target, object_path(digest(data)), data)
+            atomic_bytes(target, manifest_path(identity), signed)
+    return identity
 
 
 def import_preservation(

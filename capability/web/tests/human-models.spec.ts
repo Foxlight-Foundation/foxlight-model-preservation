@@ -94,11 +94,15 @@ test('matching file variants share a description but retain their own exact revi
  await page.route('**/api/desktop-plan',route=>{selected=route.request().postDataJSON().card_id;return route.fulfill({json:{plan_id:id,kind:'receive',name:cards[0].name,card_id:selected,size_bytes:4096,members:['model'],expires_at:9999999999}});});
  await page.goto('/');await page.getByRole('button',{name:'Find',exact:true}).click();
  await expect(page.getByRole('heading',{name:cards[0].name,exact:true})).toHaveCount(1);
- await expect(page.getByText('2 file versions on this page',{exact:false})).toBeVisible();
+ await expect(page.getByText('2 quantizations available')).toBeVisible();
+ await page.getByRole('button',{name:'Choose quantization'}).click();
+ await page.getByRole('option',{name:/Q8/}).click();
+ expect(selected).toBeUndefined();
  await page.getByText('Versions and files',{exact:true}).click();
  await expect(page.getByText('writing-Q4.gguf',{exact:true})).toBeVisible();
  await expect(page.getByText('writing-Q8.gguf',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Keep a copy',exact:true}).nth(1).click();
+ await page.getByText('Versions and files',{exact:true}).click();
+ await page.getByRole('button',{name:'Keep a copy',exact:true}).click();
  expect(selected).toBe(versions[1].card_id);
  await expect(page.getByRole('dialog').getByRole('button',{name:'Keep a copy',exact:true})).toBeVisible();
  const dialog=page.getByRole('dialog'),help=dialog.getByRole('button',{name:'About digital fingerprints',exact:true});

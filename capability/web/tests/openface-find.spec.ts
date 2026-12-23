@@ -87,7 +87,7 @@ test('source switches control searches independently and saved-only mode keeps t
   const calls:string[]=[];
   page.on('request',request=>{
     const match=new URL(request.url()).pathname.match(/\/api\/desktop-(hub|pirate-face|openface)-search$/);
-    if(match&&!request.postDataJSON().offline)calls.push(match[1]);
+    if(match&&!request.postDataJSON().offline)calls.push(match[1]+(request.postDataJSON().listing==='organization'?'-publisher':''));
   });
   await page.goto('/');
   const search=page.getByRole('searchbox',{name:'Search models'});
@@ -120,9 +120,9 @@ test('source switches control searches independently and saved-only mode keeps t
     await expect(page.getByRole('button',{name:'Search again',exact:true})).toBeEnabled();
     expect(calls.splice(0).sort()).toEqual(expected);
   }
-  await results('Sovereign · Hugging Face · Pirate Face · OpenFace',['hub','openface','pirate-face']);
+  await results('Sovereign · Hugging Face · Pirate Face · OpenFace',['hub','openface','pirate-face','pirate-face-publisher']);
   await toggle(0,false);
-  await results('Sovereign · Pirate Face · OpenFace',['openface','pirate-face']);
+  await results('Sovereign · Pirate Face · OpenFace',['openface','pirate-face','pirate-face-publisher']);
   await toggle(1,false);
   await results('Sovereign · OpenFace',['openface']);
   await toggle(2,false);
@@ -144,7 +144,7 @@ test('source switches control searches independently and saved-only mode keeps t
   await expect(card.getByRole('button',{name:'Keep a copy'})).toHaveCount(0);
   expect(calls).toEqual([]);
   await saved.uncheck();
-  await results('Sovereign · Pirate Face · OpenFace',['openface','pirate-face']);
+  await results('Sovereign · Pirate Face · OpenFace',['openface','pirate-face','pirate-face-publisher']);
   await expect(switches[0]).not.toBeChecked();
   await expect(switches[1]).toBeChecked();
   await expect(switches[2]).toBeChecked();
@@ -429,8 +429,12 @@ test('a genuine choice of versions stays explicit',async({page})=>{
   await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
   const card=page.getByRole('article',{name:repo,exact:true});
   await expect(card.getByText(/Hugging Face · Pirate Face · OpenFace/)).toBeVisible();
-  await card.getByRole('button',{name:'Keep a copy'}).click();
-  await expect(card.getByText('Version',{exact:true})).toBeVisible();
+  await expect(card.getByRole('button',{name:'Choose quantization'})).toBeVisible();
+  await card.getByRole('button',{name:'Choose quantization'}).click();
+  await card.getByRole('option',{name:'Q8'}).click();
+  await expect(card.getByText('Q8',{exact:true})).toBeVisible();
+  await card.getByRole('button',{name:'Change'}).click();
+  await card.getByRole('option',{name:'Q4'}).click();
   expect(state.plans).toBe(0);
   await card.getByRole('button',{name:/Keep a copy/}).click();
   await expect.poll(()=>state.plans).toBe(1);
@@ -908,7 +912,7 @@ test('a plain repository has one main action and preserves every signed variant 
   await expect(page.getByRole('region',{name:'Direct model link'})).toHaveCount(0);
   await expect(page.getByRole('heading',{name:'Other demo'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Demo GGUF'})).toHaveCount(0);
-  await expect(card.getByRole('button',{name:'Keep a copy'})).toHaveCount(1);
+  await expect(card.getByRole('button',{name:'Choose quantization'})).toHaveCount(1);
   await card.getByText('Versions and files',{exact:true}).click();
   await expect(card.getByRole('button',{name:'Review archive'})).toHaveCount(2);
   await expect(card.getByRole('button',{name:'Review Pirate Face version'})).toBeEnabled();
@@ -990,14 +994,14 @@ test('late search results preserve a file choice already in progress',async({pag
   expect(state.plans).toBe(0);
 });
 
-async function managedFind(page:Page, saved=false, available=true, pending=false){
+async function managedFind(page:Page, saved=false, available=true, pending=false, configured=false){
   const choices:string[]=[];
   const state=await fixture(page,{links:true,enabled:true,downloads:false});
   await page.route('**/api/desktop-browse-sources',r=>{choices.push(r.request().postDataJSON().choice);pending=false;return r.fulfill({json:{}});});
   const copy={...savedArchive,saved_selection:{openface:first}};
   const jobs=saved?[{job_id:second,kind:'receive',state:'succeeded',name:repo,copy_id:copy.copy_id}]:[];
   const copies=saved?[copy]:[];
-  await page.route('**/api/library*',r=>r.fulfill({json:{sovereign_find:'sovereign.find.v1',locations:[],models:[],jobs:[],copies:[],next_offset:null}}));
+  await page.route('**/api/library*',r=>r.fulfill({json:{sovereign_find:'sovereign.find.v1',locations:configured?[{location_id:'folder_nas',label:'My NAS',purpose:'private',reachable:true}]:[],default_location_id:configured?'folder_nas':undefined,models:[],jobs:[],copies:[],next_offset:null}}));
   await page.route('**/api/desktop-find-page',r=>r.fulfill({json:{copies,jobs,source_choice_pending:pending,library:{available},openface_links:true,openface_discovery:true,openface_search:true,openface_source:state.source,openface_tracker:state.tracker,openface_swarm:state.downloads,hub_search:state.hub,pirate_face_search:state.pirate,sovereign_swarm:false,pirate_face_swarm:false,next_offset:null}}));
   await page.route('**/api/desktop-copy-search',r=>r.fulfill({json:{results:copies,total:copies.length,stored_total:copies.length,next_offset:null}}));
   await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:null,results:[],total:0,next_offset:null}}));
@@ -1041,14 +1045,95 @@ test('managed Find and Activity both open the exact saved copy after a reload',a
   await expect(page.getByRole('article',{name:copy.name})).toBeFocused();
   await expect(page.getByRole('button',{name:'Change in Settings'})).toHaveCount(0);
   await expect(page.getByText('Model copies are kept on',{exact:false})).toHaveCount(0);
-  await expect(page.getByText('Skulk keeps these copies on your model store host.')).toBeVisible();
-  await expect(page.getByText('Compatible copies appear in Skulk’s Model Store.')).toBeVisible();
+  await expect(page.getByText('These copies are in your Sovereign Library.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Use this model',exact:true})).toBeVisible();
   await expect(page.getByText('search stays on this device',{exact:false})).toHaveCount(0);
   await page.reload();
   await page.getByRole('button',{name:'Activity',exact:true}).click();
   await page.getByRole('button',{name:'Open in Library'}).click();
   await expect(page.getByRole('article',{name:copy.name})).toBeFocused();
   expect(state.plans).toBe(0);
+});
+
+test('managed Library separates saved copies from installed models and finds other versions',async({page})=>{
+  const {copy,state}=await managedFind(page,true,true,false,true);
+  const llama={...copy,name:'mlx-community/Llama-3.2-1B-Instruct-4bit',details:{base_model:'mlx-community/Llama-3.2-1B-Instruct-bf16',format:'mlx'},saved_selection:{files:['model.safetensors']}};
+  const qwen={...copy,name:'Qwen/Qwen3-0.6B-FP8',copy_id:second,details:{repository:'Qwen/Qwen3-0.6B-FP8',format:'safetensors'}};
+  await page.route('**/api/desktop-copy-search',r=>r.fulfill({json:{results:[qwen,llama],total:2,stored_total:2,next_offset:null}}));
+  await page.getByRole('button',{name:'Library',exact:true}).click();
+  const saved=page.locator('article.sk-saved');
+  await expect(saved).toHaveCount(2);
+  await expect(saved.getByRole('button',{name:'Use this model',exact:true})).toHaveCount(2);
+  const lower=page.getByRole('heading',{name:'From Skulk’s Model Store',exact:true});
+  await expect(lower).toBeVisible();
+  const last=(await saved.last().boundingBox())!;
+  expect((await lower.boundingBox())!.y-last.y-last.height).toBeGreaterThanOrEqual(28);
+  const input=(await page.locator('#library-search').boundingBox())!;
+  const selector=(await page.locator('.sk-library-toolbar .sk-select-button').boundingBox())!;
+  expect(input.height).toEqual(selector.height);
+  await saved.last().getByRole('button',{name:'Find other versions'}).click();
+  await expect(page.getByRole('searchbox',{name:'Search models',exact:true})).toHaveValue('Llama-3.2-1B-Instruct');
+  expect(state.plans).toBe(0);
+});
+
+test('managed Use this model checks the exact receipt and requires explicit approval before starting once',async({page})=>{
+  const {copy,state}=await managedFind(page,true,true,false,true);
+  const id='e'.repeat(64);
+  const posts:{action:string;data:unknown}[]=[];
+  let blocked=true;
+  await page.route('**/api/managed-use-*',route=>{
+    const action=route.request().url().split('managed-use-').at(-1)!;
+    posts.push({action,data:route.request().postDataJSON()});
+    if(blocked)return route.fulfill({status:409,json:{error:'needs_vllm_gpu'}});
+    return route.fulfill({json:action==='review'?{review_id:id,model_id:'sovereign/example',requires_owner_approval:true}:{state:action==='place'?'starting':'ready'}});
+  });
+  await page.getByRole('button',{name:'Library',exact:true}).click();
+  const use=page.getByRole('button',{name:'Use this model',exact:true});
+  await use.click();
+  const sheet=page.getByRole('dialog');
+  await expect(sheet).toContainText('CUDA or ROCm');
+  await expect(sheet.getByRole('button',{name:'Approve and start'})).toHaveCount(0);
+  await sheet.getByRole('button',{name:'Close',exact:true}).click();
+  blocked=false;
+  await use.click();
+  const start=sheet.getByRole('button',{name:'Approve and start'});
+  await expect(start).toBeVisible();
+  const receipt={action:'review',data:{copy_id:copy.copy_id,manifest_id:copy.manifest_id}};
+  expect(posts).toEqual([receipt,receipt]);
+  await start.click();
+  await expect(sheet).toContainText('Ready in Skulk.');
+  expect(posts.slice(2)).toEqual([{action:'place',data:{review_id:id,approve_owner_copy:true}},{action:'status',data:{review_id:id}}]);
+  expect(state.plans).toEqual(0);
+});
+
+test('managed Use this model recognizes the exact live runner without another approval',async({page})=>{
+  await managedFind(page,true,true,false,true);
+  const actions:string[]=[];
+  await page.route('**/api/managed-use-*',route=>{
+    actions.push(route.request().url().split('managed-use-').at(-1)!);
+    return route.fulfill({json:{review_id:first,model_id:repo,requires_owner_approval:true,already_ready:true}});
+  });
+  await page.getByRole('button',{name:'Library',exact:true}).click();
+  await page.getByRole('button',{name:'Use this model',exact:true}).click();
+  const sheet=page.getByRole('dialog');
+  await expect(sheet).toContainText('Ready in Skulk.');
+  await expect(sheet.getByRole('button',{name:'Approve and start'})).toHaveCount(0);
+  expect(actions).toEqual(['review']);
+});
+
+test('managed Use this model checks status without resubmitting an uncertain start',async({page})=>{
+  await managedFind(page,true,true,false,true);
+  let starts=0;
+  await page.route('**/api/managed-use-review',route=>route.fulfill({json:{review_id:first,model_id:repo,requires_owner_approval:false}}));
+  await page.route('**/api/managed-use-place',route=>{starts++;return route.abort();});
+  await page.route('**/api/managed-use-status',route=>route.fulfill({json:{state:'ready'}}));
+  await page.getByRole('button',{name:'Library',exact:true}).click();
+  await page.getByRole('button',{name:'Use this model',exact:true}).click();
+  const sheet=page.getByRole('dialog');
+  await sheet.getByRole('button',{name:'Use in Skulk',exact:true}).click();
+  await sheet.getByRole('button',{name:'Check status'}).click();
+  await expect(sheet).toContainText('Ready in Skulk.');
+  expect(starts).toEqual(1);
 });
 
 test('managed Activity shows an empty state only when both job lists are empty',async({page})=>{
@@ -1067,7 +1152,7 @@ test('managed Activity shows an empty state only when both job lists are empty',
 test('managed Library explains a disconnected store without offering standalone settings',async({page})=>{
   await managedFind(page,true,false);
   await page.getByRole('button',{name:'Library',exact:true}).click();
-  await expect(page.getByRole('alert').filter({hasText:'Check the drive on your model store host.'})).toBeVisible();
+  await expect(page.getByRole('alert').filter({hasText:'Reconnect the drive or check the folder in Storage.'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Change in Settings'})).toHaveCount(0);
 });
 
@@ -1157,4 +1242,94 @@ test('managed first browse names the shared host before choosing sources',async(
   await page.getByRole('button',{name:'Use all sources'}).click();
   await expect(page.getByRole('searchbox',{name:'Search models'})).toBeVisible();
   expect(choices).toEqual(['all']);
+});
+
+test('managed Find searches both catalogs when the browser lacks randomUUID',async({page})=>{
+  await page.addInitScript(()=>Object.defineProperty(crypto,'randomUUID',{value:undefined}));
+  const errors:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  const {state}=await managedFind(page);
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await expect(card).toContainText('Pirate Face');
+  expect(errors).toEqual([]);
+  await expect(card).toContainText('Pirate Face · OpenFace');
+  expect(state.searches[0].request_id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  await card.getByText('Versions and files',{exact:true}).click();
+  await expect(card.getByRole('button',{name:'Review Pirate Face version'})).toBeVisible();
+  await card.getByRole('button',{name:'Review archive'}).first().click();
+  await expect.poll(()=>state.reviews.length).toBe(1);
+  expect(state.starts).toBe(0);
+});
+
+test('managed custom sources start with all eight options and save only selected permissions',async({page})=>{
+  const {choices}=await managedFind(page,false,true,true);
+  const writes:[string,boolean][]=[];
+  await page.route(/\/api\/desktop-.*-(consent|source|tracker|swarm)$/,r=>{
+    writes.push([r.request().url().split('desktop-')[1],r.request().postDataJSON().enabled]);
+    return r.fulfill({json:{}});
+  });
+  await page.getByRole('button',{name:'Choose sources',exact:true}).click();
+  const draft=page.getByRole('article').filter({has:page.getByRole('heading',{name:'Choose sources'})});
+  const boxes=draft.getByRole('checkbox');
+  await expect(boxes).toHaveCount(8);
+  for(const option of await boxes.all())await expect(option).toBeChecked();
+  await expect(draft).toContainText('everyone using this store');
+  await draft.getByLabel('Hugging Face').uncheck();
+  await draft.getByLabel('Pirate Face downloads').uncheck();
+  await expect(draft.getByLabel('Pirate Face tracker')).toBeDisabled();
+  await expect(draft.getByLabel('Pirate Face tracker')).not.toBeChecked();
+  await expect(draft.getByLabel('Pirate Face',{exact:true})).toBeChecked();
+  await expect(draft.getByLabel('OpenFace tracker')).toBeChecked();
+  expect(writes).toEqual([]);expect(choices).toEqual([]);
+  await draft.getByRole('button',{name:'Save choices'}).click();
+  await expect(page.getByRole('searchbox',{name:'Search models'})).toBeVisible();
+  expect(choices).toEqual(['custom']);
+  expect(writes).toEqual([['hub-consent',false],['openface-source',true],['pirate-face-consent',true],
+    ['sovereign-swarm',true],['openface-swarm',true],['openface-tracker',true]]);
+});
+
+test('one Keep a copy resolves Pirate Face and OpenFace without a source picker',async({page})=>{
+  const state=await fixture(page,{enabled:true,downloads:true});
+  state.hub=false;
+  await page.route('**/api/desktop-held-search',r=>r.fulfill({json:{results:[]}}));
+  await page.route('**/api/desktop-openface-search',r=>r.fulfill({json:{results:[row()],next_offset:null}}));
+  await page.route('**/api/desktop-pirate-face-review',r=>r.fulfill({json:{listed:true,repository:repo,on_hub:true,revision}}));
+  await page.goto('/');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await expect(card.getByText('Pirate Face · OpenFace')).toBeVisible();
+  await expect(card.getByRole('button',{name:/Choose a version|Review archive/})).toHaveCount(0);
+  await card.getByRole('button',{name:'Keep a copy'}).click();
+  await expect.poll(()=>state.requests).toEqual([{kind:'receive',origin:'hub',repository:repo,revision,files:['Q4.gguf'],openface_ids:[first],openface_source:state.source}]);
+  expect(state.starts).toBe(0);
+});
+
+test('a genuine choice on Pirate Face keeps shards, never enables peers on selection',async({page})=>{
+  const state=await fixture(page,{downloads:false});
+  state.hub=false;
+  await page.route('**/api/desktop-pirate-face-search',r=>r.fulfill({json:{results:[],organization_repositories:[repo]}}));
+  const variants=['Demo-Q4_K_M.gguf','Demo-UD-Q8_0-00001-of-00002.gguf'];
+  const paths=[...variants,'Demo-UD-Q8_0-00002-of-00002.gguf','mmproj.gguf'];
+  await page.route('**/api/desktop-held-search',r=>r.fulfill({json:{results:[]}}));
+  await page.route('**/api/desktop-pirate-face-review',r=>r.fulfill({json:{
+    listed:true,repository:repo,revision,infohash:'c'.repeat(40),on_hub:false,variants,
+    files:paths.map(path=>({path,size_bytes:1024})),default_files:r.request().postDataJSON().variant?paths.slice(1):[paths[0],paths[3]],
+  }}));
+  const approvals:unknown[]=[];
+  await page.route('**/api/desktop-pirate-face-swarm',r=>{approvals.push(r.request().postDataJSON());return r.fulfill({json:{}});});
+  await page.goto('/');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  const card=page.getByRole('article',{name:repo,exact:true});
+  await card.getByRole('button',{name:'Choose quantization'}).click();
+  await card.getByRole('option',{name:'UD-Q8_0'}).click();
+  await expect(card.getByText('UD-Q8_0',{exact:true})).toBeVisible();
+  await card.getByRole('button',{name:'Keep a copy'}).click();
+  await expect(card.getByRole('button',{name:'Allow Pirate Face peers and review'})).toBeEnabled();
+  expect(approvals).toEqual([]);
+  expect(state.requests).toEqual([]);
+  await card.getByRole('button',{name:'Allow Pirate Face peers and review'}).click();
+  await expect.poll(()=>state.requests).toEqual([{kind:'receive',origin:'pirateface',repository:repo,files:paths.slice(1)}]);
+  expect(approvals).toEqual([{enabled:true}]);
+  expect(state.starts).toBe(0);
 });

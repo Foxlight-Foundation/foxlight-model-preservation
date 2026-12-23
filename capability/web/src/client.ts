@@ -18,9 +18,9 @@ export function requestId():string {
 }
 
 /** Same-origin ticket-scoped controls; no supplier or analytics requests. */
-export async function api<T>(action:string, body?:unknown):Promise<T> {
+export async function api<T>(action:string, body?:unknown, signal?:AbortSignal):Promise<T> {
   const url = new URL(`api/${action}`, new URL('.', window.location.href));
-  const reply = await fetch(url, {method:body === undefined ? 'GET':'POST', cache:'no-store', headers:body === undefined ? {} : {'Content-Type':'application/json','X-Preservation-Action':'operator'}, ...(body === undefined ? {} : {body:JSON.stringify(body)})});
+  const reply = await fetch(url, {signal,method:body === undefined ? 'GET':'POST', cache:'no-store', headers:body === undefined ? {} : {'Content-Type':'application/json','X-Preservation-Action':'operator'}, ...(body === undefined ? {} : {body:JSON.stringify(body)})});
   const value = await reply.json().catch(() => ({})) as {error?:unknown};
   if (!reply.ok) throw new Error(typeof value.error === 'string' ? value.error : 'host_unavailable');
   return value as T;

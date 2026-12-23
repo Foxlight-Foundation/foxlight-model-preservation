@@ -7,7 +7,7 @@ import {Select} from './select';
 
 export interface PirateResult {repository:string;name:string;owner:string;size_bytes:number;seeds:number;infohash:string;revision:string|null}
 interface PirateFile {path:string;size_bytes:number;weight:boolean}
-interface PirateReview {listed:boolean;repository:string;revision?:string|null;on_hub?:boolean;seeders?:number;infohash?:string;files?:PirateFile[];variants?:string[];default_files?:string[];dedup?:DedupPreview}
+export interface PirateReview {listed:boolean;repository:string;revision?:string|null;on_hub?:boolean;seeders?:number;infohash?:string;files?:PirateFile[];variants?:string[];default_files?:string[];dedup?:DedupPreview}
 
 const fileName=(path:string)=>path.split('/').at(-1)??path;
 

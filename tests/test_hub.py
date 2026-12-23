@@ -531,30 +531,28 @@ def test_a_hub_save_names_each_finishing_step_after_the_download(
     owner = LocalOwner(tmp_path / "owner")
     seen: list[object] = []
 
-    def watched(name: str):
-        original = getattr(owner_module, name)
+    original = owner_module.pack_download
+    work: list[tuple[int, int]] = []
 
-        def call(*args, **kwargs):
-            running = [job for job in owner.read()["jobs"] if job["state"] == "running"]
-            stages = running[0]["stages"] if running else None
-            seen.append(
-                [(stage["name"], stage["state"]) for stage in stages]
-                if stages
-                else None
-            )
-            active = [stage for stage in stages or [] if stage["state"] == "active"]
-            # Each stage's own work starts at zero, against a known total.
-            assert active and active[0]["done"] == 0 and active[0]["total"] > 0
-            result = original(*args, **kwargs)
-            done = kwargs["control"].progress
-            work[name] = (done.bytes_hashed, done.bytes_copied)
-            return result
+    def observe_stage():
+        running = [job for job in owner.read()["jobs"] if job["state"] == "running"]
+        stages = running[0]["stages"]
+        seen.append([(stage["name"], stage["state"]) for stage in stages])
+        active = [stage for stage in stages if stage["state"] == "active"]
+        assert active and active[0]["done"] == 0 and active[0]["total"] > 0
 
-        monkeypatch.setattr(owner_module, name, call)
+    def watched(*args, on_store, control, **kwargs):
+        observe_stage()
 
-    work: dict[str, tuple[int, int]] = {}
-    for name in ("pack", "import_preservation"):
-        watched(name)
+        def store():
+            on_store()
+            observe_stage()
+
+        result = original(*args, on_store=store, control=control, **kwargs)
+        work.append((control.progress.bytes_hashed, control.progress.bytes_copied))
+        return result
+
+    monkeypatch.setattr(owner_module, "pack_download", watched)
     try:
         owner.control("hub-consent", {"enabled": True})
         review = owner.control("hub-review", {"repository": REPO})
@@ -592,11 +590,11 @@ def test_a_hub_save_names_each_finishing_step_after_the_download(
         ]
 
     assert seen == [at(1), at(2)]
-    # Moves, not copies: each step reads the model once and writes nothing.
+    # Both stages share one verification pass over the downloaded files.
     size = plan["size_bytes"]
-    for name, (hashed, copied) in work.items():
-        assert copied == 0, (name, copied)
-        assert size <= hashed < size + 64 * 1024, (name, hashed, size)
+    [(hashed, copied)] = work
+    assert copied == 0
+    assert size <= hashed < size + 64 * 1024
 
 
 def test_a_download_without_kept_bytes_counts_what_arrived(tmp_path: Path) -> None:
@@ -803,5 +801,95 @@ def test_keep_a_copy_retains_scout_card_under_owner_trust(
         assert owner.control("copy-search", {})["results"][0]["saved_selection"][
             "files"
         ].startswith("hub:")
+    finally:
+        owner.close()
+
+
+@pytest.mark.parametrize("mismatch", ["", "size", "git", "weight", "bytes", "revision"])
+def test_mixed_listing_uses_only_signed_paths(tmp_path, monkeypatch, mismatch):
+    """Mixed registry bundles resolve small Git files at the pinned revision."""
+    from test_cards_proofs import body
+
+    from foxlight_model_preservation.cards import ArtifactFile, bundle_identity
+
+    git = hub.git_blob_id(CONFIG)
+    signed = (
+        ArtifactFile(
+            path="config.json", size_bytes=len(CONFIG), object_id="git-sha1:" + git
+        ),
+        ArtifactFile(
+            path="model.safetensors",
+            size_bytes=len(WEIGHTS),
+            object_id="sha256:" + digest(WEIGHTS),
+        ),
+    )
+    catalog, card = _legacy_catalog(
+        tmp_path,
+        {
+            **body(),
+            "artifact_bundle": {
+                "bundle_id": bundle_identity(signed),
+                "download_size": sum(x.size_bytes for x in signed),
+                "files": [f.model_dump(mode="json") for f in signed],
+            },
+        },
+    )
+
+    def snapshot(repository, revision, **kwargs):
+        assert (repository, revision) == (
+            card.artifact.repository,
+            card.artifact.revision,
+        )
+        return hub.HubSnapshot(
+            repository,
+            "d" * 40 if mismatch == "revision" else revision,
+            (
+                hub.HubFile(
+                    "config.json",
+                    len(CONFIG) + int(mismatch == "size"),
+                    None,
+                    "f" * 40 if mismatch == "git" else git,
+                ),
+                hub.HubFile(
+                    "model.safetensors",
+                    len(WEIGHTS),
+                    "f" * 64 if mismatch == "weight" else digest(WEIGHTS),
+                    None,
+                ),
+                hub.HubFile("other.safetensors", 110, "e" * 64, None),
+            ),
+            None,
+            False,
+            None,
+            None,
+        )
+
+    def read(source, path, *args, **kwargs):
+        assert path.endswith("/raw/" + card.artifact.revision + "/config.json")
+        return b"x" * len(CONFIG) if mismatch == "bytes" else CONFIG
+
+    monkeypatch.setattr(hub, "snapshot", snapshot)
+    monkeypatch.setattr(hub, "_read", read)
+    owner = LocalOwner(tmp_path / "owner", catalog=catalog)
+    try:
+        owner.control("hub-consent", {"enabled": False})
+        result = owner.control("search", {})
+        assert result["results"][0]["download_support"] == "ready"
+        body_ = {
+            "kind": "receive",
+            "card_id": card.card_id,
+            "catalog_id": result["catalog_id"],
+        }
+        if mismatch:
+            with pytest.raises(PreservationError, match="hub_file_changed"):
+                owner.control("plan", body_)
+        else:
+            review = owner.control("plan", body_)
+            assert review["file_count"] == 2
+            assert review["files"] == {
+                "config.json": [len(CONFIG), digest(CONFIG)],
+                "model.safetensors": [len(WEIGHTS), digest(WEIGHTS)],
+            }
+            assert review["listing"]["card_id"] == card.card_id
     finally:
         owner.close()

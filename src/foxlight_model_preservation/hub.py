@@ -228,6 +228,20 @@ class HubFile:
         return self.path.lower().endswith(WEIGHT_SUFFIXES)
 
 
+def gguf_variants(paths: Iterable[str]) -> list[str]:
+    """List one path per GGUF weight set, excluding projectors and extra parts."""
+    names: set[str] = set()
+    for path in paths:
+        lower = path.lower()
+        if not lower.endswith(".gguf") or "mmproj" in lower.rsplit("/", 1)[-1]:
+            continue
+        split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", lower)
+        if split and split.group(1) != "00001":
+            continue
+        names.add(_canonical_path(path))
+    return sorted(names)
+
+
 @dataclass(frozen=True)
 class HubSnapshot:
     """A repository pinned to one commit, with every file's identity."""
@@ -255,16 +269,7 @@ class HubSnapshot:
         Split GGUFs (``-00001-of-00003``) are one variant named by their
         first part; projector files (``mmproj``) are companions, not variants.
         """
-        names: list[str] = []
-        for item in self.files:
-            lower = item.path.lower()
-            if not lower.endswith(".gguf") or "mmproj" in lower.rsplit("/", 1)[-1]:
-                continue
-            split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", lower)
-            if split and split.group(1) != "00001":
-                continue
-            names.append(item.path)
-        return sorted(names)
+        return gguf_variants(item.path for item in self.files)
 
     def default_selection(self, variant: str | None = None) -> list[str]:
         """Choose the files a save takes unless the user changes them.
