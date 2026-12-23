@@ -154,3 +154,27 @@ test('a second drive stays on the Library computer and earlier copies stay put',
   await expect(page.getByRole('article',{name:'Internal drive'})).toContainText('Existing copies keep this destination');
   expect(writes).toEqual([{install_id:computer.install_id,drive_id:'disk'},{install_id:computer.install_id,review_id:review.review_id,expected_revision:5}]);
 });
+
+test('Library setup explains a drive that cannot keep the folder private',async({page})=>{
+  await withDrives(page);
+  await page.route('**/api/library-create',r=>r.fulfill({status:409,json:{error:'storage_private_folder_required'}}));
+  await page.goto('/');
+  await page.getByRole('button',{name:/External SSD/}).click();
+  const create=page.getByRole('button',{name:'Create Library'});
+  await create.click();
+  await expect(page.getByRole('alert')).toContainText('This folder can’t keep your Library private. Choose another folder or drive.');
+  await expect(create).toBeDisabled();
+});
+
+test('Library activity explains how to reconnect after a drive disappears',async({page})=>{
+  await unavailable(page,'archive_unavailable',fresh);
+  const job={job_id:'b'.repeat(64),operation_id:'operation',plan_id:'c'.repeat(64),kind:'preserve',
+    model_id:'example/demo',state:'failed',stage:'checking',created_at:1,bytes_copied:0,
+    bytes_hashed:0,copy_id:null,error_code:'archive_unavailable'};
+  await page.route('**/api/library?*',r=>r.fulfill({json:{library_state:'ready',
+    locations:[{location_id:'folder',label:'SSD',purpose:'private',reachable:false}],
+    default_location_id:'folder',models:[],jobs:[job],copies:[],next_offset:null}}));
+  await page.goto('/');
+  await page.getByRole('button',{name:'Activity',exact:true}).click();
+  await expect(page.getByText(/Reconnect the drive or network share, then try again/)).toBeVisible();
+});
