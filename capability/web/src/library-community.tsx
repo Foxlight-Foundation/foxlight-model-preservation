@@ -121,8 +121,7 @@ export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDial
  const reviewed=summary?.rows??[];
  async function stop(){setBusy(true);setError('');try{await api('mirror-share-stop',{});}catch(reason){if(live.current)setError(reason instanceof Error?reason.message:'host_unavailable');}finally{if(live.current){setBusy(false);void refresh();}}}
  async function keepBack(model:HeldModel,back:boolean){if(!page?.policy_id)return;setBusy(true);setError('');try{await api('mirror-start',{kind:'model',policy_id:page.policy_id,manifest_id:model.manifest_id,action:back?'block':'unblock',operation_id:crypto.randomUUID()});}catch(reason){if(live.current)setError(reason instanceof Error?reason.message:'host_unavailable');}finally{if(live.current){setBusy(false);void refresh();}}}
- if(features===null)return null;
- if(!supported)return <section className="sk-card sk-community" aria-label="Help keep models available"><h2>Help keep models available</h2><p className="sk-hint">Update the preservation host to share public copies with one switch. Existing sharing sessions below remain available.</p></section>;
+ if(!supported)return null;
  const on=Boolean(page?.controller_job_id);
  const held=page?.models.filter(model=>model.state!=='removed')??[];
  const serving=held.filter(model=>!model.blocked).length;
@@ -135,7 +134,7 @@ export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDial
  const alert=(error||readError)&&<Callout tone="bad" role="alert">{shareError(error||readError)}</Callout>;
  const reach=configuration&&[configuration.http?(configuration.exposure==='network'?`other devices over HTTP, port ${configuration.port||'chosen when sharing starts'}`:'this device only, over HTTP'):null,configuration.torrent?'public BitTorrent':null,configuration.ipfs?'public IPFS':null].filter((item):item is string=>!!item);
  return <section className="sk-card sk-community" aria-label="Help keep models available">
-  <div className="sk-page-head"><div><h2>Help keep models available</h2><p>Let this host serve verified public copies to anyone who needs them. Every copy is checked byte for byte by whoever downloads it, so nobody has to trust this host.</p></div>
+  <div className="sk-page-head"><div><h2>Help keep models available</h2><p>Let others download verified public copies from this computer.</p></div>
    {working?<Pill tone="info">Setting up…</Pill>:on?<Pill tone="live">{`Sharing ${serving} ${serving===1?'model':'models'}`}</Pill>:<Pill tone="muted">Off</Pill>}</div>
   {!setup&&alert}
   {page?.openface_sharing==='sovereign.openface-sharing.v1'&&<ManagedOpenFace adding={on&&!working&&!busy&&!readError&&!page.paused&&configuration?.torrent===true} onDialogChange={setOpenFaceDialog}/>}
@@ -163,9 +162,11 @@ export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDial
    </Details>
    <div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy} onClick={()=>{setError('');setSetup(true);}}>Change what’s shared</button><button className="sk-btn sk-outline" disabled={busy} onClick={()=>void stop()}><Icon name="stop"/>Stop sharing</button></div>
   </>:<>
-   <p>{copies.length===0?'Publish, receive or import a public copy first. Private copies stay private.':eligible>0?`${eligible} public ${eligible===1?'copy':'copies'} can be shared under your licence list.`:'Public copies join when every part has a licence on your list.'} Nothing is shared until you turn this on.</p>
+   {copies.length===0?<p role="status">Sharing needs a public copy. Models saved with Keep a copy in Find are private and can’t be shared here.</p>:<p>{eligible>0?`${eligible} public ${eligible===1?'copy':'copies'} can be shared under your licence list.`:'Public copies join when every part has a licence on your list.'} Nothing is shared until you turn this on.</p>}
    {held.length>0&&<p className="sk-hint">{held.length} {held.length===1?'copy is':'copies are'} already kept for sharing on this host. Turning on keeps {held.length===1?'it':'them'} as {held.length===1?'it is':'they are'}.</p>}
-   <div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy||copies.length===0||!state||!page.available&&page.configured} onClick={()=>{setError('');setSetup(true);}}>Turn on</button></div>
+   {copies.length>0&&!readError&&state&&(page.configured&&!page.available
+    ?<Callout role="status">{shareError('mirror_unavailable')}</Callout>
+    :<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>{setError('');setSetup(true);}}>Turn on</button></div>)}
   </>)}
   {setup&&page&&state&&<ShareSetup page={page} state={state} copies={copies} identities={identities} heldKey={heldKey} summary={summary&&summary.key===summaryKey?summary:undefined} on={on} uncapped={features?.['Uncapped uploads']===true} bittorrentAvailable={bittorrentAvailable} onClose={()=>setSetup(false)} onStarted={value=>{setState(value);setSetup(false);void refresh();}}/>}
  </section>;

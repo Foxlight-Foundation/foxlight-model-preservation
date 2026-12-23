@@ -614,3 +614,31 @@ def test_impact_reads_the_library_selection_before_limiting_results(
         assert summary["checked_models"] == 1
     finally:
         owner.close()
+
+
+def test_held_model_ranking_precedes_the_mirror_limit(tmp_path: Path) -> None:
+    from foxlight_model_preservation.mirror_directory import _objects_name  # noqa: PLC2701
+    from foxlight_model_preservation.storage import atomic_bytes, directory
+
+    client = MirrorDirectory(tmp_path / "client")
+    key = Ed25519PrivateKey.generate()
+    entries = [
+        _entry(1, "A picture (Qwen encoder)"),
+        _entry(2, "Distill-Qwen").model_copy(
+            update={"origin_repository": "demo/Distill-Qwen"}
+        ),
+        _entry(3, "Qwen3").model_copy(update={"origin_repository": "demo/Qwen3"}),
+    ]
+    client.ingest(
+        [issue_card(key, ("https://first.example",), {r.manifest for r in entries})]
+    )
+    with directory(tmp_path / "client" / "holdings", create=True) as root:
+        atomic_bytes(
+            root, _objects_name(public_record(key).key_id), issue_holdings(key, entries)
+        )
+    assert client.held_models("QWEN", limit=1)[0]["manifest"] == entries[2].manifest
+    assert [item["search_match"] for item in client.held_models("qwen")] == [
+        "prefix",
+        "contains",
+        "component",
+    ]

@@ -189,7 +189,7 @@ function CoreApp() {
       : area==='activity' ? <ActivityArea page={page} busy={busy} available={available} onCancel={job=>void cancel(job)} onCheck={job=>void plan('check',job)} onReclaim={job=>void reclaim(job)} onRetry={job=>void retry(job)} onReceive={openReceive} onSharing={()=>navigate('sharing')} onInspect={job=>void inspectWork(job)}/>
       : <Sharing page={page} busy={busy} onReceive={()=>openReceive()} onKit={copy=>void plan('kit_export',copy)} onRestore={copy=>void plan('recover',copy)} onImport={()=>{setPublicImport(true);setReview(null);}} onReview={currentReview} onStop={job=>void cancel(job)}/>}
       {page&&!review&&(offset>0||page.next_offset!==null)&&<div className="sk-pager">{offset>0&&<button className="sk-btn sk-outline" onClick={()=>setOffset(Math.max(0,offset-4))}>Previous page</button>}{page.next_offset!==null&&<button className="sk-btn sk-outline" onClick={()=>setOffset(page.next_offset!)}>Next page</button>}</div>}
-      <footer className="sk-footer"><span><Icon name="lock" size={14}/>Your storage belongs to this model-store host.</span><span>Nothing is shared until you review and start it.</span><NoticesLink/></footer>
+      <footer className="sk-footer"><span><Icon name="lock" size={14}/>Your signing key stays in protected storage.</span><span>Nothing is shared until you review and start it.</span><NoticesLink/></footer>
     </main>
     {sheet}
   </div></SheetHost>;
@@ -212,11 +212,12 @@ function Guided({theme,busy,onDevice,onFolder,onFind}:{theme:'night'|'noon';busy
 function LibraryArea({page,location,online,busy,available,onStorage,onPlan,onPublish}:{page:Page;location:Location|undefined;online:boolean;busy:boolean;available:(locationId:string|undefined)=>boolean;onStorage:()=>void;onPlan:(kind:'preserve'|'check'|'kit_export'|'recover',selection:Model|Copy)=>void;onPublish:(copy:Copy)=>void}) {
   const orphans=page.copies.filter(copy=>!page.models.some(model=>model.model_id===copy.model_id));
   const label=(id:string)=>page.locations.find(item=>item.location_id===id)?.label??'Unavailable storage';
+  const integrated=page.sovereign_find==='sovereign.find.v1';
   return <section aria-labelledby="library-title">
-    <div className="sk-page-head"><div><h1 id="library-title">Your models</h1><p>Preserve installed models with everything they need, and keep their copies checked.</p></div>
+    <div className="sk-page-head"><div><h1 id="library-title">{integrated?'From Skulk’s Model Store':'Your models'}</h1><p>{integrated?'Back up models installed in Skulk and check the copies you’ve preserved.':'Preserve installed models with everything they need, and keep their copies checked.'}</p></div>
       <p className="sk-destination"><Icon name={location?.location_id==='device'?'device':'folder'} size={14}/><span>New copies go to {location?.label??'unavailable storage'}</span><button className="sk-link" onClick={onStorage}>Change</button></p></div>
     {!online&&<Callout tone="warn" role="status">{location?'Your storage is disconnected or has changed. Reconnect it to preserve or check files.':'No private backup storage is selected. Choose Storage before preserving new copies.'}</Callout>}
-    {page.models.length===0&&page.copies.length===0&&<Empty icon="package" title="No installed models yet">Install a model in Skulk’s Model Store, then come back to preserve it. Only installations with a complete supported record can be preserved.</Empty>}
+    {page.models.length===0&&page.copies.length===0&&<Empty icon="package" title={integrated?'No installed models to back up':'No installed models yet'}>{integrated?'Models you can back up appear here when you install them in Skulk.':'Install a model in Skulk’s Model Store, then come back to preserve it. Only installations with a complete supported record can be preserved.'}</Empty>}
     <div className="sk-cards">
       {page.models.map(model=><ModelCard key={model.model_id} model={model} jobs={page.jobs.filter(job=>job.model_id===model.model_id)} copies={page.copies.filter(copy=>copy.model_id===model.model_id)} label={label} disabled={busy||!online} onPreserve={()=>onPlan('preserve',model)} copyAvailable={copy=>!busy&&available(copy.location_id)} onCheck={copy=>onPlan('check',copy)} onKit={copy=>onPlan('kit_export',copy)} onPublish={onPublish}/>)}
       {orphans.map(copy=>{const enabled=!busy&&available(copy.location_id);return <article className="sk-card sk-model" key={copy.copy_id} aria-label={copy.model_id}>

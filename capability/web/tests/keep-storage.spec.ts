@@ -44,6 +44,8 @@ test('Keep a copy on a remote dashboard shows the selected storage and submits o
   expect(starts).toEqual([]);
   await start.click();
   await expect.poll(()=>starts.length).toBe(1);
+  await expect(page.getByText('Saving to your Library folder “My NAS”. You can close this page.')).toBeVisible();
+  await expect(page.getByText(/saving your copy on the model store host/i)).toHaveCount(0);
   expect(starts[0]).toMatchObject({operation_id:expect.stringMatching(/^[0-9a-f-]{36}$/),confirmed:true});
 });
 test('Keep a copy blocks a different destination even if space is plentiful',async({page})=>{
@@ -61,5 +63,43 @@ for(const managed of [true,false]){
     await expect(dialog).not.toContainText('could not be completed');
     await expect(start).toBeDisabled();
     expect(starts).toEqual([]);
+  });
+}
+
+for(const managed of [true,false]){
+  test((managed?'managed':'standalone')+' Keep a copy shows progress and a visible failure for a signed listing',async({page})=>{
+    const actions:string[]=[];
+    let finish!:()=>void;
+    const waiting=new Promise<void>(done=>{finish=done;});
+    await page.route('**/api/**',async r=>{
+      const action=new URL(r.request().url()).pathname.split('/api/')[1];
+      let json:unknown={results:[],sources:[],jobs:[],total:0,next_offset:null};
+      if(action==='library')json=managed?
+        {...empty,sovereign_find:'sovereign.find.v1',locations:[folder],default_location_id:folder.location_id,models:[]}:
+        {...empty,host_kind:'sovereign',library:{available:true,path:'/Volumes/NAS/My Library',previous:[]}};
+      if(action==='desktop-find-page')json={...empty,library:{available:true}};
+      if(action==='desktop-search')json={catalog_id:'b'.repeat(64),results:[{...model,format:'mlx',name:'LFM3 VL 2B MLX 4bit',complete_file_map:false,file_list:'huggingface'}],total:1,next_offset:null};
+      if(action==='desktop-start')actions.push('start');
+      if(action==='desktop-plan'){
+        actions.push('review');await waiting;
+        return r.fulfill({status:409,json:{error:'hub_file_changed'}});
+      }
+      return r.fulfill({json});
+    });
+    await page.goto('/');
+    if(managed)await page.getByRole('button',{name:'Find',exact:true}).click();
+    const keep=page.getByRole('button',{name:'Keep a copy',exact:true});
+    await keep.click();
+    const dialog=page.getByRole('dialog');
+    await expect(dialog).toContainText('Checking files and storage');
+    await dialog.getByRole('button',{name:'Close',exact:true}).click();
+    await expect(dialog).toHaveCount(0);
+    await keep.click();
+    await expect(dialog).toContainText('Checking files and storage');
+    finish();
+    await expect(dialog.getByRole('alert')).toContainText('files don’t match');
+    await expect(dialog).toContainText('No download has started');
+    await expect(dialog).not.toContainText('Check Activity');
+    expect(actions).toEqual(['review','review']);
   });
 }

@@ -18,7 +18,7 @@ test.afterEach(async({page})=>{expect(browserErrors.get(page)??[]).toEqual([]);}
 
 /** Mocked browser contract; the Library server and Core enforce the same rules. */
 type Intake={share:'eligible'|'chosen';licenses:string[];definition:number;withheld:string[]};
-async function host(page:Page,options:{openface?:(input:Record<string,unknown>)=>unknown;existing?:boolean;both?:boolean;older?:boolean;intake?:Intake}={}){
+async function host(page:Page,options:{empty?:boolean;unavailable?:boolean;openface?:(input:Record<string,unknown>)=>unknown;existing?:boolean;both?:boolean;older?:boolean;intake?:Intake}={}){
   const idle={state:'idle',step:null,kept:0,total:0,skipped:[] as {copy_id:string;reason:string}[],error_code:null as string|null,expires:null as number|null};
   const state={
     snapshot:{schema_version:'skulk.preservation-mirror.v1',configured:false,available:false,policy_id:null as string|null,configuration:null as typeof defaults|null,paused:true,restart_expires:null as number|null,restart_allowed:false,controller_job_id:null as string|null,activity:null as {running:boolean;http_port:number|null;native_workers:number}|null,models:[] as Held[],model_count:0,next_offset:null,...(options.older?{}:{intake:null as Intake|null})},
@@ -33,10 +33,11 @@ async function host(page:Page,options:{openface?:(input:Record<string,unknown>)=
     Object.assign(state.snapshot,{openface_sharing:'sovereign.openface-sharing.v1'});
     state.snapshot.configuration.torrent=true;
   }
+  if(options.unavailable)Object.assign(state.snapshot,{configured:true,available:false});
   if(options.intake)Object.assign(state.snapshot,{intake:options.intake});
   const modern=options.older?{}:{'Standing intake':true,'Uncapped uploads':true};
   const read=()=>({progress:state.progress,default_licenses:defaultLicences,licence_families:families,licence_definition:1,defaults:options.older?{...defaults,egress_daily:null,egress_monthly:null}:defaults,consent_seconds:year,disclosure:1});
-  await page.route('**/api/library?offset=*',route=>route.fulfill({json:{locations:[],models:[],copies:[],public_copies:options.both?[apache,mit,gpl,unknown]:[apache,gpl,unknown],bittorrent_available:true,jobs:[],next_offset:null}}));
+  await page.route('**/api/library?offset=*',route=>route.fulfill({json:{locations:[],models:[],copies:[],public_copies:options.empty?[]:options.both?[apache,mit,gpl,unknown]:[apache,gpl,unknown],bittorrent_available:true,jobs:[],next_offset:null}}));
   await page.route('**/api/core-features',route=>route.fulfill({json:{'Portable handoffs':true,'Persistent mirrors':true,'Public copy review':true,'Retained recovery':true,...modern}}));
   await page.route('**/api/mirror-*',async route=>{
     const action=new URL(route.request().url()).pathname.split('/').at(-1);
@@ -81,6 +82,20 @@ async function submit(page:Page,button:Locator){
   const sent=page.waitForResponse(response=>response.url().endsWith('/api/mirror-share-start'));
   await button.click();await sent;
 }
+
+test('private Find saves do not offer an unusable sharing switch',async({page})=>{
+  await host(page,{empty:true});
+  await expect(card(page).getByText(/Models saved with Keep a copy in Find are private/)).toBeVisible();
+  await expect(card(page).getByRole('button',{name:'Turn on',exact:true})).toHaveCount(0);
+  await expect(page.getByText(/Choose Import public bundle/)).toBeVisible();
+  await expect(page.getByRole('button',{name:'Import public bundle'})).toBeEnabled();
+});
+
+test('explains unavailable mirror storage before setup',async({page})=>{
+  await host(page,{unavailable:true});
+  await expect(card(page).getByText(/Mirror storage is unavailable/)).toBeVisible();
+  await expect(card(page).getByRole('button',{name:'Turn on',exact:true})).toHaveCount(0);
+});
 
 test('Sharing opens on one switch that is off and serves nothing by default',async({page},info)=>{
   const state=await host(page);

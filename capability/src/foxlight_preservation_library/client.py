@@ -70,6 +70,61 @@ class CoreClient:
         await self.folders.close()
         await self.http.aclose()
 
+    async def placement(
+        self, action: str, body: dict[str, JsonValue]
+    ) -> dict[str, JsonValue]:
+        """Relay only a managed receipt, approval or status to local Skulk."""
+        fields = {
+            "review": {"copy_id", "manifest_id"},
+            "place": {"review_id", "approve_owner_copy"},
+            "status": {"review_id"},
+        }
+        if action not in fields or set(body) != fields[action]:
+            raise CoreRefused("invalid_control")
+        for key, value in body.items():
+            if key == "approve_owner_copy":
+                if not isinstance(value, bool):
+                    raise CoreRefused("invalid_control")
+            elif not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise CoreRefused("invalid_control")
+        try:
+            async with self.http.stream(
+                "POST", "/store/sovereign/" + action, json=body, timeout=90
+            ) as response:
+                if response.status_code in {404, 405}:
+                    raise CoreRefused("placement_update_required")
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    data.extend(chunk)
+                    if len(data) > 16384:
+                        raise CoreRefused("host_response_too_large")
+                value = cast(JsonValue, json.loads(data))
+                if not isinstance(value, dict):
+                    raise CoreRefused("host_unavailable")
+                if response.status_code != 200:
+                    error = value.get("error")
+                    message = (
+                        error.get("message")
+                        if isinstance(error, dict)
+                        else value.get("detail")
+                    )
+                    if isinstance(message, str) and message in {
+                        "no_compatible_worker",
+                        "needs_vllm_gpu",
+                        "copy_unavailable",
+                        "selection_changed",
+                        "library_unavailable",
+                        "library_not_local",
+                        "review_expired",
+                        "placement_conflict",
+                        "sovereign_disconnected",
+                    }:
+                        raise CoreRefused(message)
+                    raise CoreRefused("placement_refused")
+                return value
+        except (httpx.HTTPError, json.JSONDecodeError, UnicodeError) as error:
+            raise CoreRefused("host_unavailable") from error
+
     async def request(
         self,
         method: str,

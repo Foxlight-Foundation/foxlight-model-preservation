@@ -36,7 +36,7 @@ export function Storage({startAdding=false,locations,defaultId,busy,onDevice,onC
   const close=()=>{reset();setAdding(false);setPath('');setManual(false);setChoosing(false);};
   return <>
     <section className="sk-storage" aria-labelledby="storage-title" inert={adding}>
-      <div className="sk-page-head"><div><h1 id="storage-title">Storage &amp; keys</h1><p>Choose where Preserve saves installed models. Copies you save in Find stay on the model store host. Your signing key stays in protected storage.</p></div>
+      <div className="sk-page-head"><div><h1 id="storage-title">Storage &amp; keys</h1><p>Choose where Sovereign saves models from Preserve and Find. Your signing key stays in protected storage.</p></div>
         <div className="sk-page-actions"><button className="sk-btn sk-outline" disabled={busy||pending} onClick={()=>{reset();setAdding(true);setNotice('');}}><Icon name="plus"/>Add folder or NAS</button>{!locations.some(location=>location.location_id==='device')&&<button className="sk-btn sk-quiet" disabled={busy||pending} onClick={onDevice}><Icon name="device"/>Use the model store host</button>}</div></div>
       {!adding&&alert}
       {notice&&<Callout tone="ok" role="status">{notice}</Callout>}

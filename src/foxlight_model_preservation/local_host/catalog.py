@@ -31,6 +31,7 @@ from ..registry_proof import (
     registry_root_version,
     verify_registry_proof,
 )
+from ..search_rank import MATCH_ORDER, registry_match
 from ..signing import digest, encode_record, strict_json
 from ..storage import atomic_bytes, directory, read_metadata
 from ..transfer import MirrorHTTPError, TransferPolicy, response
@@ -144,6 +145,56 @@ def result_order(
     )
 
 
+def _include_quantizations(
+    page: list[dict[str, JsonValue]],
+    remaining: list[dict[str, JsonValue]],
+    budget: int,
+) -> None:
+    """Expose later ready choices without paging through unrelated models.
+
+    Only signed card IDs and display fields travel with the first matching
+    listing. Keep the original rows, order, offsets and response bound intact.
+    """
+
+    def group(row: dict[str, JsonValue]) -> tuple[str, ...] | None:
+        details = row.get("details")
+        repository = details.get("repository") if isinstance(details, dict) else None
+        if not repository or not row.get("quantization"):
+            return None
+        return (
+            str(repository),
+            str(row["format"]),
+            str(row.get("search_match")),
+            str(row["workloads"]),
+        )
+
+    visible: dict[tuple[str, ...], dict[str, JsonValue]] = {}
+    for row in page:
+        if (key := group(row)) is not None:
+            visible.setdefault(key, row)
+    if not visible:
+        return
+    for row in remaining:
+        if row["download_support"] != "ready":
+            continue
+        key = group(row)
+        if key is None or key not in visible:
+            continue
+        first = visible[key]
+        choice = {
+            k: row[k]
+            for k in ("card_id", "quantization", "size_bytes", "complete_file_map")
+        }
+        size = len(json.dumps(choice, separators=(",", ":"))) + 1
+        if "quantization_choices" not in first:
+            size += len(',"quantization_choices":[]')
+        if size > budget:
+            break
+        budget -= size
+        choices = cast(list[JsonValue], first.setdefault("quantization_choices", []))
+        choices.append(choice)
+
+
 class RegistryCatalog:
     """One optional preset with authenticated updates and retained offline browse."""
 
@@ -167,10 +218,19 @@ class RegistryCatalog:
         with directory(cache, create=True):
             pass
 
+    def refresh_due(self) -> bool:
+        """The accepted pointer is replaced only after a verified catalog update."""
+        with directory(self.cache) as root:
+            try:
+                accepted = safefs.stat_at(root, "accepted.json").st_mtime
+            except FileNotFoundError:
+                return True
+        return time.time() - accepted > 24 * 60 * 60
+
     def refresh(
         self, *, control: OperationControl | None = None
     ) -> dict[str, JsonValue]:
-        """Explicitly update metadata; keep the last accepted snapshot on failure."""
+        """Update metadata; keep the last accepted snapshot on failure."""
         metadata = self.cache / "metadata"
         targets = self.cache / "targets"
         with directory(metadata, create=True) as root:
@@ -449,7 +509,7 @@ class RegistryCatalog:
         licences = self.licences(digest(raw))
         for card in self._cards(raw):
             from .presentation import card_summary, search_words
-            from .selection import check_companions, registry_file_map, registry_recipe
+            from .selection import hub_listing_files, registry_file_map, registry_recipe
 
             # Display the same selected base-origin paths as download review.
             # Unsupported selections remain browsable with their original map.
@@ -481,15 +541,22 @@ class RegistryCatalog:
             )
             if purpose and purpose not in cast(list[str], details.get("purposes", [])):
                 continue
-            haystack = (
-                identity_json(card.model_dump(mode="json")).decode()
-                + " "
-                + identity_json(metadata).decode()
-                + " "
-                + search_words(details)
-            ).casefold()
-            if not all(term in haystack for term in terms):
-                continue
+            match_fields: dict[str, JsonValue] = {}
+            if terms:
+                match = registry_match(
+                    terms,
+                    card,
+                    details,
+                    search_words(details),
+                    metadata.get("capability_claims")
+                    if isinstance(metadata, dict)
+                    else None,
+                )
+                if match is None:
+                    continue
+                match_fields["search_match"] = match[0]
+                if match[1]:
+                    match_fields["matched_component"] = match[1]
             bundle = card.artifact.bundle
             tasks = details.get("workloads", [])
             file_list = "registry"
@@ -498,19 +565,19 @@ class RegistryCatalog:
                 support = "ready"
             except PreservationError as error:
                 support = str(error)
-                # A listing without its own file list is saved from the exact
-                # revision it pins, with Hugging Face's list for that commit.
+                # Missing lists and small Git blobs need a pinned Hub review.
                 if support == "complete_signed_file_map_required" and not card.card.get(
                     "image"
                 ):
                     try:
                         # Declared companions must be in this one repository.
-                        check_companions(card, None)
+                        hub_listing_files(card)
                         support, file_list = "ready", "huggingface"
                     except PreservationError as companion:
                         support = str(companion)
             rows.append(
                 {
+                    **match_fields,
                     "card_id": card.card_id,
                     "name": card.artifact.repository.rsplit("/", 1)[-1].replace(
                         "-", " "
@@ -544,7 +611,12 @@ class RegistryCatalog:
                 }
             )
         browsing = not terms and not purpose
-        rows.sort(key=lambda row: result_order(row, browsing=browsing))
+        rows.sort(
+            key=lambda row: (
+                MATCH_ORDER.index(str(row["search_match"])) if terms else 0,
+                result_order(row, browsing=browsing),
+            )
+        )
         matching_total = len(rows)
         ready_total = sum(row["download_support"] == "ready" for row in rows)
         if ready_only:
@@ -557,6 +629,7 @@ class RegistryCatalog:
                 break
             page.append(row)
             page_bytes += size
+        _include_quantizations(page, rows[offset + len(page) :], 58_000 - page_bytes)
         if not page and rows[offset:]:
             raise PreservationError("metadata_preview_too_large")
         return {

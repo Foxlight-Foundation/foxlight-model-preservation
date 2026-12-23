@@ -654,25 +654,48 @@ def pack(
             raise PreservationError("signed envelope exceeds metadata size limit")
         active.checkpoint()
         with directory(destination, create=True) as target, writer_lock(target):
-            for member in manifest.members:
-                with directory(sources[member.member_id]) as source:
-                    for file in member.files:
-                        copy_verified_object(
-                            source,
-                            file.path,
-                            target,
-                            file,
-                            active,
-                            move=consume,
-                            clone=clone,
-                        )
-            active.phase("checking")
-            for file in unique_objects(manifest):
-                verify_object(target, file, control=active)
+            _stage_objects(
+                manifest, sources, target, active, consume=consume, clone=clone
+            )
             active.phase("publishing")
             publish_envelope(target, manifest_id, envelope)
             active.mark_committed()
         return manifest_id
+
+
+def stage_download(
+    recipe: Recipe, sources: dict[str, Path], target: int, control: OperationControl
+) -> Manifest:
+    """Move private downloads to an unpublished tree and verify its stored bytes."""
+    manifest = _capture_manifest(recipe, sources, control, declared=True)
+    _stage_objects(manifest, sources, target, control, consume=True, clone=False)
+    return manifest
+
+
+def _stage_objects(
+    manifest: Manifest,
+    sources: dict[str, Path],
+    target: int,
+    active: OperationControl,
+    *,
+    consume: bool,
+    clone: bool,
+) -> None:
+    for member in manifest.members:
+        with directory(sources[member.member_id]) as source:
+            for file in member.files:
+                copy_verified_object(
+                    source,
+                    file.path,
+                    target,
+                    file,
+                    active,
+                    move=consume,
+                    clone=clone,
+                )
+    active.phase("checking")
+    for file in unique_objects(manifest):
+        verify_object(target, file, control=active)
 
 
 def _capture_manifest(

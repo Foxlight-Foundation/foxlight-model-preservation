@@ -42,7 +42,8 @@ Existing saved models reopen in **Library**.
 
 1. Choose **Use all sources** to include all the [search sites and peer
    networks](#search-sources), including both trackers. **Choose sources**
-   opens individual settings. Earlier versions show **Browse public models**.
+   starts with all the same options checked. Uncheck any you don’t want,
+   then select **Save choices**. Earlier versions show **Browse public models**.
    Browsing requests signed descriptions and file information from Foxlight. Other publishers
    can provide independent source files or sharing files. Searching the saved
    Foxlight listings happens on your device and works offline. Find also sends
@@ -108,8 +109,8 @@ Under **Also search**, choose which sites may receive your search.
   link specifies an exact revision, Find checks that revision.
 
 Under **Settings → Search sources and privacy** you can choose which
-peer networks may supply files. Peer downloads stay off until you enable
-them individually or select **Use all sources**.
+peer networks may supply files. You can search Pirate Face and OpenFace
+even if you turn their peer downloads off.
 
 - **Sovereign peer downloads** lets Find read peer listings and lets saves
   download matching files from Sovereign peers.
@@ -431,10 +432,10 @@ it there.
 | One-hour public copy | Anyone who can reach the address can download that copy and sees your computer's address | No | **Stop** in Activity; it also ends on its own after one hour |
 | Also mirror to Hugging Face | huggingface.co receives the mirrored model files, `SOVEREIGN_PROVENANCE.md`, and `sovereign-manifest.json` under your account (public or private, as you choose); a token entered in the mirror sheet stays in memory only (a reused Settings token stays in your OS keychain) | No | Opt-in per copy inside **Share**; **Stop** cancels an active upload, and you control or delete the repo on Hugging Face |
 
-Some contacts happen whatever you choose: updating listings contacts
-registry.foxlight.ai, reading community mirror lists shows your address to those
-mirrors, and every download shows your address to the site that sends the
-files. Saving or restoring a model does not turn on public sharing. If you
+After you choose sources, opening **Find** refreshes Foxlight listings older
+than 24 hours from registry.foxlight.ai. **Search saved listings only** pauses
+automatic updates. Reading community mirror lists shows your address to those
+mirrors. Every download shows your address to the site that sends the files. Saving or restoring a model does not turn on public sharing. If you
 already chose to share all eligible models, a new eligible copy can join
 automatically under that choice. Review the selection in **Sharing**.
 

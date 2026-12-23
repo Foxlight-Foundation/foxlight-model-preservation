@@ -1,5 +1,6 @@
 """Independent custody, authenticated discovery and offline recovery journey."""
 
+import os
 import threading
 import time
 import uuid
@@ -459,16 +460,59 @@ def test_signed_catalog_refresh_and_offline_search(
         "foxlight_model_preservation.local_host.catalog.RegistryFetcher", MemoryFetcher
     )
     catalog = RegistryCatalog(tmp_path / "fresh-catalog", anchor=repo.root.to_bytes())
+    assert catalog.refresh_due()
     assert catalog.refresh()["total"] == 1
+    assert not catalog.refresh_due()
+    accepted = catalog.cache / "accepted.json"
+    old = time.time() - 86401
+    os.utime(accepted, (old, old))
+    assert catalog.refresh_due()
+    with monkeypatch.context() as clock:
+        boundary = accepted.stat().st_mtime + 86400
+        clock.setattr(time, "time", lambda: boundary)
+        assert not catalog.refresh_due()
     routes.clear()
     assert catalog.search("synthetic")["total"] == 1
     with pytest.raises(DownloadHTTPError):
         catalog.refresh()
+    assert catalog.refresh_due()
     assert catalog.search()["total"] == 1
     raw, _proof = catalog.snapshot()
     (catalog.cache / "catalogs" / (digest(raw) + ".json")).write_bytes(raw + b" ")
     with pytest.raises(PreservationError):
         catalog.search()
+
+
+def test_find_refresh_respects_first_browse_and_shares_inflight_job(
+    tmp_path, monkeypatch
+):
+    owner = LocalOwner(tmp_path / "owner")
+    release = threading.Event()
+    calls = []
+
+    def update(**kwargs):
+        calls.append(True)
+        assert release.wait(5)
+
+    monkeypatch.setattr(owner.catalog, "refresh", update)
+    automatic = {"if_stale": True}
+    try:
+        assert owner.control("refresh", automatic) == {"started": False}
+        owner.control("browse-sources", {"choice": "custom"})
+        for invalid in ({"if_stale": 1}, {"if_stale": True, "extra": 1}):
+            with pytest.raises(PreservationError, match="invalid_control"):
+                owner.control("refresh", invalid)
+        first = owner.control("refresh", automatic)
+        assert owner.control("refresh", automatic)["job_id"] == first["job_id"]
+        release.set()
+        assert finish(owner, first)["state"] == "succeeded"
+        monkeypatch.setattr(owner.catalog, "refresh_due", lambda: False)
+        assert owner.control("refresh", automatic) == {"started": False}
+        assert finish(owner, owner.control("refresh", {}))["state"] == "succeeded"
+        assert len(calls) == 2
+    finally:
+        release.set()
+        owner.close()
 
 
 def test_missing_companions_or_hashes_refuse_before_download(tmp_path):

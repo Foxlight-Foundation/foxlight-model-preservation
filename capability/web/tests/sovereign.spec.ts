@@ -107,7 +107,7 @@ test('Keep a copy in the review is the confirmation and stays receive-only',asyn
  await page.route('**/api/desktop-start',route=>{submitted=route.request().postDataJSON();return route.fulfill({json:{}});});
  await page.goto('/');
  // Each file version says, in plain words, which apps can open it.
- await expect(page.getByText('For apps such as LM Studio, Ollama and Jan, on most computers.',{exact:true})).toBeVisible();
+ await expect(page.getByText('For Skulk on compatible Windows or Linux computers. Also used by LM Studio, Ollama and Jan.',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Keep a copy',exact:true}).click();
  await expect(page.getByText('example/required-companion',{exact:true})).toBeVisible();
  await expect(page.getByText('Included with this copy · needed for picture inputs',{exact:true})).toBeVisible();
@@ -348,8 +348,77 @@ for(const all of [true,false])test('new Library discloses searches and peer dire
  await expect(page.getByText(/Sharing stays off/)).toBeVisible();
  expect(choices).toEqual([]);expect(updates).toBe(0);
  await page.getByRole('button',{name:all?'Use all sources':'Choose sources',exact:true}).click();
- if(all)await expect(page.getByRole('searchbox',{name:'Search models'})).toBeVisible();
- else await expect(page.getByRole('heading',{name:'Search sources and privacy'})).toBeVisible();
- expect(choices).toEqual([all?'all':'custom']);expect(updates).toBe(all?1:0);
+ if(!all){
+   const options=page.getByRole('checkbox');
+   await expect(options).toHaveCount(8);
+   for(const option of await options.all())await expect(option).toBeChecked();
+   await page.getByRole('checkbox',{name:'OpenFace peer downloads'}).uncheck();
+   await expect(page.getByRole('checkbox',{name:'OpenFace tracker'})).not.toBeChecked();
+   await page.getByRole('button',{name:'Back',exact:true}).click();
+   expect(choices).toEqual([]);expect(updates).toBe(0);
+   await page.getByRole('button',{name:'Choose sources'}).click();
+   await expect(page.getByRole('checkbox',{name:'OpenFace tracker'})).toBeChecked();
+   await page.getByRole('button',{name:'Save choices'}).click();
+ }
+ await expect(page.getByRole('searchbox',{name:'Search models'})).toBeVisible();
+ expect(choices).toEqual(['all']);expect(updates).toBe(1);
  await expect(page.getByRole('button',{name:'Use all sources'})).toHaveCount(0);
+});
+
+for(const managed of [false,true])test('Find checks catalog age once per visit and keeps manual refresh in '+(managed?'Skulk':'standalone'),async({page})=>{
+ const checks:unknown[]=[];
+ const saved={...empty,source_choice_pending:false,hub_search:false,pirate_face_search:false,openface_search:false,sovereign_swarm:false};
+ await page.route('**/api/library*',r=>r.fulfill({json:managed?{locations:[],models:[],jobs:[],copies:[],sovereign_find:'sovereign.find.v1'}:saved}));
+ await page.route('**/api/desktop-find-page',r=>r.fulfill({json:saved}));
+ await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:id,results:[model],total:1,next_offset:null}}));
+ await page.route('**/api/desktop-held-search',r=>r.fulfill({json:{results:[]}}));
+ await page.route('**/api/desktop-refresh',r=>{
+   checks.push(r.request().postDataJSON());
+   return r.fulfill({json:{started:false}});
+ });
+ await page.goto('/');
+ const find=page.getByRole('button',{name:'Find',exact:true});
+ const library=page.getByRole('button',{name:'Library',exact:true});
+ if(managed){
+   await expect(find).toBeVisible();
+   expect(checks).toEqual([]);
+   await find.click();
+ }
+ await expect.poll(()=>checks).toEqual([{if_stale:true}]);
+ const refresh=page.getByRole('button',{name:'Refresh catalog'});
+ await refresh.click();
+ await expect.poll(()=>checks).toEqual([{if_stale:true},{}]);
+ const offline=page.getByRole('checkbox',{name:'Search saved listings only'});
+ await offline.check();
+ await library.click();
+ await find.click();
+ await expect(offline).toBeChecked();
+ await expect(refresh).toHaveCount(0);
+ expect(checks).toHaveLength(2);
+ await offline.uncheck();
+ await expect.poll(()=>checks).toEqual([{if_stale:true},{},{if_stale:true}]);
+});
+
+test('a background catalog refresh keeps the current search usable and updates its results',async({page})=>{
+ let state='running',checks=0;
+ const job={job_id:id,kind:'catalog_refresh',created_at:1,updated_at:1};
+ await page.route('**/api/library*',r=>r.fulfill({json:{...empty,source_choice_pending:false,jobs:checks?[{...job,state}]:[]}}));
+ await page.route('**/api/desktop-refresh',r=>{
+   checks++;
+   return r.fulfill({json:{...job,state}});
+ });
+ await page.route('**/api/desktop-search',r=>{
+   const done=state==='succeeded';
+   const results=[{...model,name:done?'Qwen refreshed':'Qwen saved'}];
+   return r.fulfill({json:{catalog_id:done?card:id,results,total:1,next_offset:null}});
+ });
+ await page.goto('/');
+ await expect(page.getByText('Updating model listings…')).toBeVisible();
+ const search=page.getByRole('searchbox',{name:'Search models',exact:true});
+ await search.fill('Qwen');
+ await expect(page.getByText('Qwen saved',{exact:true}).first()).toBeVisible();
+ state='succeeded';
+ await expect(page.getByText('Qwen refreshed',{exact:true}).first()).toBeVisible();
+ await expect(search).toHaveValue('Qwen');
+ expect(checks).toBe(1);
 });

@@ -76,7 +76,7 @@ from ..operations import (
 )
 from ..pmf import restore_pmf
 from ..pmf_models import PMFManifest
-from ..pmf_preservation import import_preservation
+from ..pmf_preservation import import_preservation, pack_download
 from ..portable_drive import (
     PortableCopyInput,
     export_portable_drive,
@@ -137,11 +137,11 @@ from .selection import (
     NOTICE,
     NOTICE_PATH,
     OriginHTTPError,
-    check_companions,
-    companion_files,
     download_file,
     held_recipe,
+    hub_listing_files,
     hub_recipe,
+    listing_selection,
     registry_file_map,
     registry_recipe,
 )
@@ -225,9 +225,8 @@ class Journal(Record):
 
 # Consecutive origin attempts that add no bytes before mirrors are tried.
 ORIGIN_STALLS = 4
-# Bytes each finishing step reads or writes, in model sizes: checking and
-# signing hashes the files, copies them (hashing as it goes) and checks them
-# again; storing hashes, copies and hashes; the last check reads once.
+# Progress is measured against the selected size. Direct downloads verify the
+# staged objects during signing. Store then publishes the completed directory.
 FINISHING_WORK = {"verify": 1, "sign": 1, "store": 1}
 
 
@@ -1186,8 +1185,7 @@ class LocalOwner:
         """Each stage of a running save: done, active or waiting, with progress.
 
         The download counts kept bytes against the reviewed size. Each later
-        stage reads the whole model more than once (hashing, then copying and
-        hashing again), so its work is a multiple of the model's size.
+        stage reports the bytes processed by its own operation.
         """
         names = self._stage_names.get(job.job_id) or SAVE_STAGES.get(job.kind)
         if names is None or job.state not in {"queued", "running"}:
@@ -2473,7 +2471,20 @@ class LocalOwner:
                     str(body.get("purpose", "")),
                     body.get("ready_only") is True,
                 )
-            if action == "refresh" and not body:
+            if action == "refresh":
+                if body and (set(body) != {"if_stale"} or body["if_stale"] is not True):
+                    raise PreservationError("invalid_control")
+                if body and source_choice.pending(self._root):
+                    return {"started": False}
+                # A second window can open Find before the first job is visible.
+                for job in reversed(self._journal.jobs):
+                    if job.kind == "catalog_refresh" and job.state in {
+                        "queued",
+                        "running",
+                    }:
+                        return self._visible_job(job).model_dump(mode="json")
+                if body and not self.catalog.refresh_due():
+                    return {"started": False}
                 return self._start(
                     self._plan(
                         {
@@ -4289,29 +4300,21 @@ class LocalOwner:
             atomic_bytes(root, job.job_id + ".json", identity_json(receipt))
         trust = self._capture_trust()
         key = load_key(self.home / "capture-key.pem", None)
-        legacy = work / "original"
         recipe = with_owner_card(recipe, sources, selected_files, plan, control)
-        # The downloads are this save's scratch: they move (not copy) into the
-        # signed store and then into the copy, each of which hashes every
-        # object before publishing, so a save needs no second copy on disk.
-        self._begin_stage(job, "sign")
-        identity = pack(
-            recipe, sources, legacy, (key,), control=control.fork(), consume=True
-        )
         destination = self._data() / "copies" / job.job_id
         with directory(destination.parent, create=True):
             pass
-        self._begin_stage(job, "store")
-        conversion = import_preservation(
-            legacy,
-            identity,
-            trust,
+        self._begin_stage(job, "sign")
+        manifest_id = pack_download(
+            recipe,
+            sources,
+            work / "original",
             destination,
             (key,),
+            trust,
             control=control.fork(),
-            consume=True,
+            on_store=lambda: self._begin_stage(job, "store"),
         )
-        manifest_id = conversion.output_identity
         manifest = published_archive_manifest(destination, manifest_id, trust)
         self._record_copy(
             job,
@@ -4398,20 +4401,55 @@ class LocalOwner:
             return {"pirate_face_search": body["enabled"]}
         if action == "pirate-face-search":
             query = body.get("query")
-            if set(body) != {"query"} or not isinstance(query, str) or len(query) > 200:
+            organization = body.get("listing") == "organization"
+            if (
+                set(body) != ({"query", "listing"} if organization else {"query"})
+                or not isinstance(query, str)
+                or len(query) > 200
+            ):
                 raise PreservationError("invalid_control")
             if not self.pirate_face_enabled():
                 raise PreservationError("pirate_face_search_not_enabled")
             require_search_terms(query)
             self._open_check()
+            # Independent requests let either index return first. Names are
+            # discovery hints only, never evidence for a download.
+            if organization:
+                return {
+                    "source": "pirateface",
+                    "results": [],
+                    "organization_repositories": cast(
+                        JsonValue, pirateface_find.organization_repositories(query)
+                    ),
+                }
+            hits = pirateface_find.search(query)
             return {
                 "source": "pirateface",
-                "results": [
-                    item.view()  # pyright: ignore[reportReturnType]
-                    for item in pirateface_find.search(query)
-                ],
+                "results": [cast(JsonValue, item.view()) for item in hits],
             }
         if action == "pirate-face-review":
+            if body.get("discovery") is True:
+                repository = body.get("repository")
+                if set(body) != {"repository", "discovery"} or not isinstance(
+                    repository, str
+                ):
+                    raise PreservationError("invalid_control")
+                if not self.pirate_face_enabled():
+                    raise PreservationError("pirate_face_search_not_enabled")
+                self._open_check()
+                # The publisher's file index is sufficient for hints. No torrent,
+                # Hub request, peer contact or save authorization on this path.
+                entry = pirateface_find.lookup(hub.repository_id(repository))
+                if entry is None or not entry.revision:
+                    return {"repository": repository, "variants": []}
+                return {
+                    "repository": repository,
+                    "revision": entry.revision,
+                    "infohash": entry.infohash,
+                    "variants": cast(
+                        JsonValue, hub.gguf_variants(path for path, _ in entry.hashes)
+                    ),
+                }
             repository, variant = body.get("repository"), body.get("variant")
             if (
                 set(body) - {"variant"} != {"repository"}
@@ -4683,6 +4721,22 @@ class LocalOwner:
             }
         if action == "hub-review":
             repository = body.get("repository")
+            if body.get("discovery") is True:
+                if set(body) != {"repository", "discovery"} or not isinstance(
+                    repository, str
+                ):
+                    raise PreservationError("invalid_control")
+                if not self.hub_search_enabled():
+                    raise PreservationError("hub_search_not_enabled")
+                self._open_check()
+                # Background discovery only reads public file metadata. Leave
+                # credentials, local deduplication and file selection to review.
+                pinned = hub.snapshot(hub.repository_id(repository))
+                return {
+                    "repository": repository,
+                    "revision": pinned.revision,
+                    "variants": cast(JsonValue, pinned.variants()),
+                }
             if set(body) - {"repository", "revision", "variant"} or not isinstance(
                 repository, str
             ):
@@ -4786,11 +4840,17 @@ class LocalOwner:
                 card, proof = self.catalog.select(
                     str(body["catalog_id"]), str(body["card_id"])
                 )
-                if card.artifact.bundle is not None or card.card.get("image"):
+                bundle = card.artifact.bundle
+                if card.card.get("image") or (
+                    bundle is not None
+                    and all(
+                        (f.object_id or "").startswith("sha256:") for f in bundle.files
+                    )
+                ):
                     return None
                 # Unsupported companion declarations are refused before any
                 # request reaches Hugging Face.
-                check_companions(card, None)
+                hub_listing_files(card)
                 metadata = captured_card_metadata(proof, card)
                 # This path retains no card, so the listing's own licence is
                 # carried explicitly; only without one do the catalog and
@@ -4804,29 +4864,9 @@ class LocalOwner:
                 card.artifact.revision,
                 token=self._hub_token(),
             )
-            gguf = card.card.get("gguf_file")
-            files = set(
-                pinned.default_selection(gguf if isinstance(gguf, str) else None)
-            )
-            named = companion_files(card)
-            if any("mmproj" in path.lower() for path in named):
-                # The listing names its projector; no other one is taken.
-                files = {path for path in files if "mmproj" not in path.lower()}
-            available = {item.path for item in pinned.files}
-            files |= {path for path in named if path in available}
-            check_companions(
-                card,
-                {
-                    (pinned.repository, pinned.revision, item.path): ArtifactFile(
-                        path=item.path, size_bytes=item.size_bytes
-                    )
-                    for item in pinned.files
-                    if item.path in files
-                },
-            )
             return self._hub_plan(
                 pinned,
-                sorted(files),
+                listing_selection(card, pinned),
                 licence=licence,
                 listing={
                     "catalog_id": str(body["catalog_id"]),

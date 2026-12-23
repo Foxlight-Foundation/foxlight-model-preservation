@@ -105,10 +105,10 @@ async function fileId(key:string,torrent:string){
   return (torrent?torrent+':':'')+'hub:'+hex;
 }
 
-export async function defaultSaved(files:Copies,review:{repository:string;revision:string;default_files:string[]}){
+export async function defaultSaved(files:Copies,review:{repository:string;revision:string;default_files:string[]},torrent=''){
   if(!files.size)return false;
   const key=fileKey(review.repository,review.revision,review.default_files);
-  return fileId(key,'').then(id=>files.has(id),()=>false);
+  return fileId(key,torrent).then(id=>files.has(id),()=>false);
 }
 
 /** Match only after a review pins the exact files. Never send the Library to a source. */

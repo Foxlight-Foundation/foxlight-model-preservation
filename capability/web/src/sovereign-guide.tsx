@@ -1,22 +1,46 @@
 import {useEffect,useState} from 'react';
 import {api} from './client';
+import {allSources,changeSource,type SourceKey,type Sources} from './browse-sources';
 import {Callout,CopyButton,Details,Icon,Mono,Sheet,Step} from './ui';
 
 interface RecoveryInfo {name:string;manifest_id:string;threshold:number;keys:string[];revoked_keys:string[]}
 
 /** Disclosure before enabling external searches and public receive routes. */
-export function SourceIntro({busy,managed=false,choose}:{busy:boolean;managed?:boolean;choose:(all:boolean)=>void}){
+export function SourceIntro({busy,managed=false,choose}:{busy:boolean;managed?:boolean;choose:(sources:Sources)=>void}){
+  const [draft,setDraft]=useState<Sources|null>(null);
+  function option(key:SourceKey,label:string,available=true){
+    if(!draft)return null;
+    return <label className="sk-check"><input type="checkbox" disabled={busy||!available} checked={draft[key]}
+      onChange={event=>setDraft(changeSource(draft,key,event.target.checked))}/>{label}</label>;
+  }
   return <article className="sk-card">
-    <Icon name="search" size={24}/><h3>Find more models</h3>
-    <p>Search Sovereign and send search words to Hugging Face, OpenFace and Pirate Face.</p>
+    <Icon name="search" size={24}/><h3>{draft?'Choose sources':'Find more models'}</h3>
+    {draft?<p>Uncheck anything you don’t want. You can change these choices later.</p>
+      :<p>Search Sovereign and send search words to Hugging Face, OpenFace and Pirate Face.</p>}
+    {draft&&<div className="sk-list">
+      <strong>Send search words to</strong>
+      {option('hub-consent','Hugging Face')}
+      {option('openface-source','OpenFace')}
+      {option('pirate-face-consent','Pirate Face')}
+      <strong>Downloads</strong>
+      {option('sovereign-swarm','Sovereign peer downloads')}
+      {option('openface-swarm','OpenFace peer downloads')}
+      {option('pirate-face-swarm','Pirate Face downloads')}
+      <strong>Find more peers</strong>
+      {option('openface-tracker','OpenFace tracker',draft['openface-source']&&draft['openface-swarm'])}
+      {option('pirate-face-tracker','Pirate Face tracker',draft['pirate-face-swarm'])}
+    </div>}
+    <p>Find refreshes Foxlight’s catalog when it’s over a day old. Your search words stay out of that request.</p>
     <p>Public peers can see {managed?'the store host’s':'your'} IP address. When downloading, OpenFace and Pirate Face trackers can see that address, the model and transfer progress.</p>
     <p className="sk-hint">Sharing stays off. {managed?'This changes Find for everyone using this store.':'Change sources anytime in Settings.'}</p>
-    <div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>choose(true)}>Use all sources</button>
-    <button className="sk-btn" disabled={busy} onClick={()=>choose(false)}>Choose sources</button></div>
+    <div className="sk-actions">{draft?<><button className="sk-btn sk-solid" disabled={busy} onClick={()=>choose(draft)}>Save choices</button>
+      <button className="sk-btn" disabled={busy} onClick={()=>setDraft(null)}>Back</button></>:<>
+      <button className="sk-btn sk-solid" disabled={busy} onClick={()=>choose(allSources)}>Use all sources</button>
+      <button className="sk-btn" disabled={busy} onClick={()=>setDraft(allSources)}>Choose sources</button></>}</div>
   </article>;
 }
 
-export function NewcomerChoices({busy,onBrowse,onRecover,onReceive,choose}:{choose?:(all:boolean)=>void;busy:boolean;onBrowse:()=>void;onRecover:()=>void;onReceive:()=>void}) {
+export function NewcomerChoices({busy,onBrowse,onRecover,onReceive,choose}:{choose?:(sources:Sources)=>void;busy:boolean;onBrowse:()=>void;onRecover:()=>void;onReceive:()=>void}) {
   return <section className="sk-start" aria-label="Start with Sovereign">
     <div className="sk-start-intro"><h2>What would you like to do?</h2><p>Keep a complete model, including its companion files and original documents. No account or Skulk needed.</p></div>
     <div className="sk-start-options">
