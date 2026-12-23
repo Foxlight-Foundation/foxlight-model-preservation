@@ -659,6 +659,8 @@ class LibraryServer:
                 raise CoreRefused("invalid_page")
             offset = int(parsed.query.removeprefix("offset=") or "0")
             report = (await self.client.library(LibraryCall(offset=offset))).report
+            if self.startup is not None:
+                report["managed_storage"] = True
             self._find_available = report.get("sovereign_find") == "sovereign.find.v1"
             return report
         raise CoreRefused("unknown_control")
@@ -1068,39 +1070,93 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             # _app already checked the peer against the SDK's managed screen
             # policy, the ticket, Host and Origin. Never relay a proxy's request
             # to the private local Core connection as a direct operator.
-            if len(self.headers.get_all("Origin", [])) > 1 or any(
-                name.lower()
-                in {"forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip"}
-                or name.lower().startswith("x-forwarded-")
-                for name in self.headers
-            ):
+            if self._proxied_screen():
                 self._reply(403, b'{"error":"direct_operator_required"}')
                 return
-        if relative == "api/folder-choose":
-            # A managed screen may be served over the LAN. Never open a dialog
-            # on someone else's desktop or return their selection to a peer.
-            peer = ipaddress.ip_address(self.client_address[0])
-            if not peer.is_loopback and peer != ipaddress.ip_address(
-                self.connection.getsockname()[0]
-            ):
+        if relative in {
+            "api/setup",
+            "api/folder-choose",
+            "api/folder-review",
+            "api/folder-setup",
+            "api/storage-default",
+        }:
+            # Recheck on every change. Never trust a screen's earlier permission
+            # or allow a picker to open on a different computer.
+            if app.startup is not None:
+                store = self._storage_host(app)
+                if store is None:
+                    return
+                access = store["storage_access"]
+                if access == "read":
+                    self._reply(403, b'{"error":"storage_host_required"}')
+                    return
+                if relative == "api/folder-choose" and access != "local":
+                    self._reply(409, b'{"error":"folder_picker_not_local"}')
+                    return
+            elif relative == "api/folder-choose" and not self._local_screen():
                 self._reply(409, b'{"error":"folder_picker_not_local"}')
                 return
         self._control(app, relative.removeprefix("api/"), body)
 
+    def _proxied_screen(self) -> bool:
+        return len(self.headers.get_all("Origin", [])) > 1 or any(
+            name.lower()
+            in {"forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip"}
+            or name.lower().startswith("x-forwarded-")
+            for name in self.headers
+        )
+
+    def _local_screen(self) -> bool:
+        peer = ipaddress.ip_address(self.client_address[0])
+        return peer.is_loopback or peer == ipaddress.ip_address(
+            self.connection.getsockname()[0]
+        )
+
+    def _storage_access(self, store: dict[str, JsonValue]) -> str:
+        """Only a direct screen on the storage computer may change its settings."""
+        if store.get("enabled") is not True or not store.get("store_host"):
+            return "read"
+        if self._proxied_screen():
+            return "read"
+        if self._local_screen():
+            return "local" if CoreClient.local_store(store) else "read"
+        # When the capability runs elsewhere the Library computer can still
+        # enter its own mounted path. Never resolve names or infer from headers.
+        url = store.get("dashboard_url")
+        if isinstance(url, str):
+            try:
+                host = ipaddress.ip_address(urlsplit(url).hostname or "")
+                if not host.is_loopback and host == ipaddress.ip_address(
+                    self.client_address[0]
+                ):
+                    return "manual"
+            except ValueError:
+                pass
+        return "read"
+
     def _model_store_host(self, app: LibraryServer) -> None:
         """Name the node that owns the model store, for a page opened elsewhere."""
+        value = self._storage_host(app)
+        if value is not None:
+            self._reply(200, json.dumps(value).encode(), "application/json")
+
+    def _storage_host(self, app: LibraryServer) -> dict[str, JsonValue] | None:
         future = asyncio.run_coroutine_threadsafe(
             app.client.model_store_host(), app.loop
         )
         try:
             value = future.result(timeout=12)
-            self._reply(200, json.dumps(value).encode(), "application/json")
+            value["storage_access"] = (
+                self._storage_access(value) if app.startup is not None else "local"
+            )
+            return value
         except concurrent.futures.TimeoutError:
             _ = future.cancel()
             self._reply(503, b'{"error":"host_unavailable"}')
         except (CoreRefused, ValueError, OSError) as error:
             code = str(error) if isinstance(error, CoreRefused) else "host_unavailable"
             self._reply(409, json.dumps({"error": code}).encode())
+        return None
 
     def _metadata(
         self,

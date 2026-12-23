@@ -74,7 +74,7 @@ function storeError(code:string){
 }
 
 /** Which node keeps this cluster's model store, read from Skulk's settings. */
-interface StoreHost {enabled:boolean; store_host:string|null; dashboard_url:string|null}
+interface StoreHost {storage_access?:'read'|'manual'|'local';enabled:boolean; store_host:string|null; dashboard_url:string|null}
 
 /** Forwarding needs a reachable owner in this cluster, even on a shared drive. */
 function StoreElsewhere({store,retry}:{store:StoreHost|null;retry:()=>void}) {
@@ -88,6 +88,63 @@ function StoreElsewhere({store,retry}:{store:StoreHost|null;retry:()=>void}) {
     </>}
     <button className="sk-btn sk-solid" onClick={retry}>Try again</button>
     {store?.enabled&&name&&store.dashboard_url&&<a className="sk-btn" href={store.dashboard_url} target="_blank" rel="noopener noreferrer">Open Skulk on {name}</a>}
+  </div>;
+}
+
+type ListSection='models'|'jobs'|'shared copies';
+function hasItems(section:ListSection,page:Page){
+  if(section==='models')return Boolean(page.models.length||page.copies.length);
+  if(section==='jobs')return page.jobs.length>0;
+  return Boolean(page.public_copies?.length||page.jobs.some(job=>['http_share','torrent_share','peer_share'].includes(job.kind)));
+}
+
+/** Core's cursor covers several lists. Check the destination before offering Next. */
+function ListPager({section,first,back,forward}:{section:ListSection;first:number|null;back?:(()=>void);forward:(n:number)=>void}){
+  const [cursor,setCursor]=useState(first);
+  const [match,setMatch]=useState<number|null>(null);
+  const [more,setMore]=useState<number|null>(null);
+  const [failed,setFailed]=useState(false);
+  const [attempt,setAttempt]=useState(0);
+  useEffect(()=>{
+    if(cursor==null)return;
+    const startOffset=cursor;
+    const controller=new AbortController();
+    let timer:number|undefined;
+    async function check(start:number){
+      let offset=start;
+      try{
+        // A filtered slice may be empty. Bound the amount of background work.
+        for(let step=0;step<3;step++){
+          const result=await api<Page>(`library?offset=${offset}`,undefined,controller.signal);
+          if(controller.signal.aborted)return;
+          if(hasItems(section,result)){setMatch(offset);setMore(null);return;}
+          if(result.next_offset==null||result.next_offset<=offset){setMatch(null);setMore(null);return;}
+          offset=result.next_offset;
+        }
+        setMatch(null);setMore(offset);
+      }catch{
+        if(!controller.signal.aborted){setMatch(null);setMore(null);setFailed(true);}
+      }finally{
+        // Other lists can keep Core's cursor unchanged across installs and
+        // removals. Recheck even a negative result, without overlapping reads.
+        if(!controller.signal.aborted)timer=window.setTimeout(()=>void refresh(),15000);
+      }
+    }
+    async function refresh(){
+      if(document.hidden){timer=window.setTimeout(()=>void refresh(),15000);return;}
+      setFailed(false);
+      await check(startOffset);
+    }
+    setFailed(false);setMore(null);
+    void check(cursor);
+    return ()=>{controller.abort();window.clearTimeout(timer);};
+  },[cursor,section,attempt]);
+  if(!back&&match==null&&more==null&&!failed)return null;
+  return <div className="sk-pager">
+    {back&&<button className="sk-btn sk-outline" onClick={back}>Previous {section}</button>}
+    {match!=null&&<button className="sk-btn sk-outline" onClick={()=>forward(match)}>Next {section}</button>}
+    {more!=null&&<button className="sk-btn sk-outline" onClick={()=>setCursor(more)}>Check for more {section}</button>}
+    {failed&&<button className="sk-btn sk-outline" onClick={()=>setAttempt(n=>n+1)}>Retry loading more {section}</button>}
   </div>;
 }
 
@@ -109,7 +166,9 @@ function CoreApp() {
   const [loadError,setLoadError] = useState('');
   const [notice,setNotice] = useState('');
   const [retainedOverlay,setRetainedOverlay] = useState(false);
-  const [offset,setOffset] = useState(0);
+  const [history,setHistory]=useState<number[]>([]);
+  const offset=history.at(-1)??0;
+  const [loadedOffset,setLoadedOffset]=useState(0);
   const [theme,toggleTheme] = useTheme();
   const lastRead = useRef(0);
   const navigation = useRef(0);
@@ -119,13 +178,13 @@ function CoreApp() {
       // A managed request can be forwarded to a different computer.
       const locations=result.locations.map(item=>item.location_id==='device'&&item.label==='This device'
         ? {...item,label:'Model Store host'} : item);
-      setPage({...result,locations});setLoadError('');}}
+      setLoadedOffset(offset);setPage({...result,locations});setLoadError('');}}
     catch(err) {if(sequence === lastRead.current) setLoadError(err instanceof Error ? err.message : 'host_unavailable');}
   },[offset]);
   useEffect(() => {void refresh(); const timer=setInterval(() => void refresh(),2000); return () => {clearInterval(timer); lastRead.current++;};},[refresh]);
-  function navigate(next:Area) {navigation.current++;setAddFolder(false);setCleanup(null);setRestoreOpen(false);setPublicImport(false);setPublishCopy(null);setReceiveOpen(false);setResumeJob(undefined);setReview(null);setArea(next);sessionStorage.removeItem('preservation-review-v1');}
+  function navigate(next:Area) {if(next!==area)setHistory([]);navigation.current++;setAddFolder(false);setCleanup(null);setRestoreOpen(false);setPublicImport(false);setPublishCopy(null);setReceiveOpen(false);setResumeJob(undefined);setReview(null);setArea(next);sessionStorage.removeItem('preservation-review-v1');}
   async function effect(action:()=>Promise<void>,isCurrent:()=>boolean=()=>true) {setBusy(true);setError('');try {await action();}catch(err){if(isCurrent())setError(err instanceof Error ? err.message : 'host_unavailable');}finally{setBusy(false);}}
-  async function setup() {await effect(async()=>{await api('setup',{});await refresh();setNotice('Your model store is ready. Choose a model to preserve.');});}
+  async function setup() {await effect(async()=>{await api('setup',{});await refresh();setNotice('Storage is ready. Choose an installed model in Library to back it up.');});}
   async function plan(kind:'preserve'|'check'|'kit_export'|'recover', selection:Model|Copy|Job) {
     const selected=navigation.current;
     await effect(async()=> {
@@ -156,7 +215,41 @@ function CoreApp() {
   const planOnline=review?.plan.location_id==='kit'||available(review?.plan.location_id)||page?.public_copies?.some(copy=>copy.location_id===review?.plan.location_id)===true;
   const online=Boolean(location?.reachable)&&!loadError;
   const count=page?.jobs.filter(active).length??0;
-  const guided=Boolean(page)&&page!.locations.length===0&&area==='library'&&!page!.jobs.some(job=>job.kind==='recover');
+  const integrated=page?.sovereign_find==='sovereign.find.v1';
+  const managedStorage=integrated||page?.managed_storage===true;
+  const [host,setHost]=useState<StoreHost|null>(null);
+  useEffect(()=>{
+    if(!managedStorage)return;
+    const controller=new AbortController();
+    let timer:number|undefined;
+    async function readHost(){
+      try{
+        const result=await api<StoreHost>('model-store-host',undefined,controller.signal);
+        if(!controller.signal.aborted)setHost(result);
+      }catch{if(!controller.signal.aborted)setHost(null);}
+      if(!controller.signal.aborted)timer=window.setTimeout(readHost,30000);
+    }
+    void readHost();
+    return ()=>{controller.abort();window.clearTimeout(timer);};
+  },[managedStorage]);
+  const access=managedStorage?(host?.storage_access??'read'):'local';
+  const canEdit=!loadError&&(access==='local'||access==='manual');
+  const guided=page&&area==='library'&&!page.locations.length&&!defaultId&&!page.jobs.some(job=>job.kind==='recover');
+  const setupView=guided?(canEdit
+    ?<Guided theme={theme} busy={busy} onDevice={()=>void setup()} onFolder={()=>{navigate('storage');setAddFolder(true);}} onFind={()=>navigate('find')}/>
+    :<Empty icon="library" title="Your Library is empty" action={<button className="sk-btn sk-outline" onClick={()=>navigate('find')}>Find a model</button>}>
+      Open Sovereign on {host?.store_host||'the Library host'} to choose where to keep new copies.
+    </Empty>):null;
+
+  // Core uses one offset for installed models, archives and jobs. Find has
+  // separate cursors for saved models, search results and downloads.
+  const section=area==='library'&&!guided?'models'
+    :area==='activity'?'jobs'
+    :area==='sharing'?'shared copies':null;
+  const pager=page&&section&&!review&&offset===loadedOffset&&!loadError&&
+    <ListPager key={`${section}:${offset}:${page.next_offset}`} section={section} first={page.next_offset}
+      back={history.length?()=>setHistory(previous=>previous.slice(0,-1)):undefined}
+      forward={next=>setHistory(previous=>[...previous,next])}/>;
 
   // The same precedence as before decides which reviewed flow is open; it now slides over the area instead of replacing it.
   const sheet:ReactNode = !page ? null : publishCopy ? <Publish key={publishCopy.copy_id} copy={publishCopy} publisher={page.publishing} onBack={()=>navigate('library')} onReview={currentReview} onChange={refresh}/> : receiveOpen ? <Receive i2pAvailable={i2pAvailable} key={resumeJob?.job_id??'new'} resume={resumeJob} onBack={()=>navigate('sharing')} onReview={currentReview}/> : restoreOpen||publicImport ? <UploadKit publicImport={publicImport} uploads={page.uploads??[]} onChange={refresh} onReview={currentReview} onBack={()=>{setRestoreOpen(false);setPublicImport(false);}}/> : cleanup ? <TemporaryFilesReview key={cleanup.job.job_id} job={cleanup.job} report={cleanup.report} busy={busy} onBack={()=>setCleanup(null)} onClear={()=>void clearWork()}/> : review&&(review.plan.kind==='publish'||review.plan.kind==='receive') ? <DeliveryReview key={review.plan.plan_id} plan={review.plan} busy={busy} onBack={()=>navigate(review.plan.kind==='publish'?'library':'sharing')} onStart={(accept,participate,terms)=>void start(accept,false,false,participate,terms)}/> : review&&(review.plan.kind==='mirror_import'||review.plan.sharing) ? <SharingReview key={review.plan.plan_id} plan={review.plan} busy={busy} onBack={()=>{setReview(null);sessionStorage.removeItem('preservation-review-v1');setArea('sharing');}} onStart={(accept,participate)=>void start(accept,false,false,participate)}/> : review ? <ReviewPlan key={review.plan.plan_id} plan={review.plan} busy={busy} online={Boolean(planOnline)} storageLabel={page.locations.find(item=>item.location_id===review.plan.location_id)?.label} back={`Back to ${areas.find(item=>item.id===area)?.label??'Library'}`} onBack={()=>{setReview(null);sessionStorage.removeItem('preservation-review-v1');}} onStart={(accept,code,removed)=>void start(accept,code,removed)}/> : null;
@@ -179,16 +272,16 @@ function CoreApp() {
       <PageBanner/>
       {page&&area==='activity'&&<div className="sk-page-head"><div><h1 id="activity-title">Activity</h1><p>You can close this page. Skulk keeps working.</p></div></div>}
       {page?.sovereign_find==='sovereign.find.v1'&&(area==='find'||area==='library'||area==='activity')&&
-        <Sovereign managed={{area,navigate,defaultId,location,emptyActivity:page.jobs.length===0?<EmptyActivity/>:null}}/>}
+        <Sovereign managed={{area,navigate,defaultId,location,emptyLibrary:setupView,onStorage:canEdit?()=>navigate('storage'):undefined,emptyActivity:page.jobs.length===0?<EmptyActivity/>:null}}/>}
       {!page ? <div className="sk-loading" aria-busy={!(error||loadError)}><SovereignBrand theme={theme} symbol/><p>{(error||loadError)?'Library unavailable.':'Opening your Library…'}</p></div>
       : area==='find' ? page.sovereign_find==='sovereign.find.v1'
         ? <Details summary="Sources you follow"><Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/></Details>
         : <Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/>
-      : area==='library' ? <><div inert={retainedOverlay}>{guided?<Guided theme={theme} busy={busy} onDevice={()=>void setup()} onFolder={()=>{navigate('storage');setAddFolder(true);}} onFind={()=>navigate('find')}/>:<LibraryArea page={page} location={location} online={online} busy={busy} available={available} onStorage={()=>navigate('storage')} onPlan={(kind,selection)=>void plan(kind,selection)} onPublish={openPublish}/>}</div><RetainedLibrary blocked={Boolean(sheet)} onOverlayChange={setRetainedOverlay} onSharing={()=>navigate('sharing')}/></>
-      : area==='storage' ? <Storage startAdding={addFolder} locations={page.locations} defaultId={defaultId} busy={busy} onDevice={()=>void setup()} onChange={refresh}/>
+      : area==='library' ? <><div inert={retainedOverlay}>{guided?(integrated?null:setupView):<LibraryArea page={page} location={location} online={online} busy={busy} available={available} onStorage={()=>navigate('storage')} onPlan={(kind,selection)=>void plan(kind,selection)} onPublish={openPublish}/>}{pager}</div><RetainedLibrary blocked={Boolean(sheet)} onOverlayChange={setRetainedOverlay} onSharing={()=>navigate('sharing')}/></>
+      : area==='storage' ? <Storage host={host?.store_host??null} canEdit={canEdit} manualOnly={access==='manual'} integrated={integrated} offline={Boolean(loadError)} startAdding={addFolder} locations={page.locations} defaultId={defaultId} busy={busy} onDevice={()=>void setup()} onChange={refresh}/>
       : area==='activity' ? <ActivityArea page={page} busy={busy} available={available} onCancel={job=>void cancel(job)} onCheck={job=>void plan('check',job)} onReclaim={job=>void reclaim(job)} onRetry={job=>void retry(job)} onReceive={openReceive} onSharing={()=>navigate('sharing')} onInspect={job=>void inspectWork(job)}/>
       : <Sharing page={page} busy={busy} onReceive={()=>openReceive()} onKit={copy=>void plan('kit_export',copy)} onRestore={copy=>void plan('recover',copy)} onImport={()=>{setPublicImport(true);setReview(null);}} onReview={currentReview} onStop={job=>void cancel(job)}/>}
-      {page&&!review&&(offset>0||page.next_offset!==null)&&<div className="sk-pager">{offset>0&&<button className="sk-btn sk-outline" onClick={()=>setOffset(Math.max(0,offset-4))}>Previous page</button>}{page.next_offset!==null&&<button className="sk-btn sk-outline" onClick={()=>setOffset(page.next_offset!)}>Next page</button>}</div>}
+      {area!=='library'&&pager}
       <footer className="sk-footer"><span><Icon name="lock" size={14}/>Your signing key stays in protected storage.</span><span>Nothing is shared until you review and start it.</span><NoticesLink/></footer>
     </main>
     {sheet}
@@ -215,7 +308,7 @@ function LibraryArea({page,location,online,busy,available,onStorage,onPlan,onPub
   const integrated=page.sovereign_find==='sovereign.find.v1';
   return <section aria-labelledby="library-title">
     <div className="sk-page-head"><div><h1 id="library-title">{integrated?'From Skulk’s Model Store':'Your models'}</h1><p>{integrated?'Back up models installed in Skulk and check the copies you’ve preserved.':'Preserve installed models with everything they need, and keep their copies checked.'}</p></div>
-      <p className="sk-destination"><Icon name={location?.location_id==='device'?'device':'folder'} size={14}/><span>New copies go to {location?.label??'unavailable storage'}</span><button className="sk-link" onClick={onStorage}>Change</button></p></div>
+      <p className="sk-destination"><Icon name={location?.location_id==='device'?'device':'folder'} size={14}/><span>New copies go to {location?.label??'unavailable storage'}</span><button className="sk-link" onClick={onStorage}>View storage</button></p></div>
     {!online&&<Callout tone="warn" role="status">{location?'Your storage is disconnected or has changed. Reconnect it to preserve or check files.':'No private backup storage is selected. Choose Storage before preserving new copies.'}</Callout>}
     {page.models.length===0&&page.copies.length===0&&<Empty icon="package" title={integrated?'No installed models to back up':'No installed models yet'}>{integrated?'Models you can back up appear here when you install them in Skulk.':'Install a model in Skulk’s Model Store, then come back to preserve it. Only installations with a complete supported record can be preserved.'}</Empty>}
     <div className="sk-cards">
