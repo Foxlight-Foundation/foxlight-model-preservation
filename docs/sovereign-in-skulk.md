@@ -84,10 +84,16 @@ listings only** to pause automatic updates in this view.
    model on this cluster. If the registry already uses the same name,
    Skulk shows the separate name it will use. Wait for **Ready in Skulk**.
 
-Direct starts require a compatible Skulk host and a local operator screen on
-the computer hosting the Library. If you are on another computer or have
-an older capability, check **Model Store → From Sovereign** on the host
-for eligible copies. A regular catalog listing can start a separate download.
+With Skulk 2.6 and the updated capability, you can start a saved model from
+another computer in the same cluster, including Windows. Open Sovereign
+directly from Skulk. You can also open **Model Store → From Sovereign** and
+press Play. Skulk sends your selection to the computer that holds your
+Library and chooses a compatible computer to run it. The saved copy stays
+in your Library. Nothing is added to Model Store.
+
+If the Library computer goes offline, reconnect it to the same cluster.
+Use **Check status** if a start was already sent. This checks the original
+request without starting the model again.
 
 **Use this model** reads the selected copy from your Sovereign Library.
 The computer running the model may need temporary disk space for the files.

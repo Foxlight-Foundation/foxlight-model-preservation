@@ -115,6 +115,8 @@ class CoreClient:
                         "selection_changed",
                         "library_unavailable",
                         "library_not_local",
+                        "model_store_host_unreachable",
+                        "start_unconfirmed",
                         "review_expired",
                         "placement_conflict",
                         "sovereign_disconnected",
