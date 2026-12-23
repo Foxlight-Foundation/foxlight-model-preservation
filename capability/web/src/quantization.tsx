@@ -4,11 +4,23 @@ import {Select,type SelectOption} from './select';
 import {useFindLibrary} from './find-library';
 import type {CatalogListing,RegistryWeight} from './catalog-models';
 
+function precision(stem:string){
+  return stem.match(/(?:^|[.\/_-])((?:UD-)?(?:I?Q\d[\w-]*|BF16|F16|F32))$/i)?.[1];
+}
+
+/** Show the selected precision only when every main GGUF file agrees. */
+export function selectedPrecision(files:unknown){
+  if(!Array.isArray(files))return;
+  const weights=files.filter((path):path is string=>typeof path==='string'&&/\.gguf$/i.test(path)&&!/mmproj/i.test(path.split('/').pop()!));
+  const labels=weights.map(path=>precision(path.replace(/(?:-\d{5}-of-\d{5})?\.gguf$/i,'')));
+  return labels.length&&labels.every(label=>label===labels[0])?labels[0]:undefined;
+}
+
 /** Keep the complete path as the value. Only shorten unambiguous GGUF labels. */
 export function weightOptions(paths:string[]):SelectOption[]{
   const labels=paths.map(path=>{
     const stem=path.replace(/(?:-00001-of-\d{5})?\.gguf$/i,'');
-    return stem.match(/(?:^|[.\/_-])((?:UD-)?(?:I?Q\d[\w-]*|BF16|F16|F32))$/i)?.[1]??stem;
+    return precision(stem)??stem;
   });
   const unique=new Set(labels);
   return paths.map((value,i)=>({value,label:unique.size===paths.length?labels[i]:value}));

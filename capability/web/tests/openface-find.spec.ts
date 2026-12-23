@@ -1395,7 +1395,7 @@ for(const scenario of ['first use','files changed','source choices unavailable']
     state.requests.push(r.request().postDataJSON());
     if(!created)return r.fulfill({status:409,json:{error:'library_not_configured'}});
     if(changed)return r.fulfill({status:409,json:{error:'hub_file_changed'}});
-    return r.fulfill({json:{kind:'receive',origin:'hub',name:'Demo Q8',size_bytes:3072,plan_id:first,
+    return r.fulfill({json:{kind:'receive',origin:'hub',name:'Demo',size_bytes:3072,plan_id:first,
       file_count:3,expires_at:Date.now()/1000+600,location_id:location.location_id,free_bytes:drive.free_bytes}});
   });
   await page.reload();
@@ -1428,7 +1428,9 @@ for(const scenario of ['first use','files changed','source choices unavailable']
     await expect(page.getByText(/can’t reach the Model Store computer/)).toBeVisible();
     await expect(page.getByText('No installed models to back up')).toHaveCount(0);
   }else{
-    await expect(sheet).toContainText('Demo Q8');
+    await expect(sheet).toContainText('Demo');
+    await expect(sheet.getByText('Quantization',{exact:true})).toBeVisible();
+    await expect(sheet.getByText('Q8',{exact:true})).toBeVisible();
     await expect(sheet).toContainText('External SSD');
     await expect(start).toBeEnabled();
   }
