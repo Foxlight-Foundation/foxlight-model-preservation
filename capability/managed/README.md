@@ -5,13 +5,13 @@ The capability owns its interface and translates reviewed requests; Core retains
 storage, keys, durable jobs and byte workers. Closing or restarting Library does
 not cancel a Core job. Preserving never starts model inference or sharing.
 
-The 1.1.0 candidate uses the public SDK **1.0.4**, public author
+The 1.1.1 candidate uses the public SDK **1.0.4**, public author
 tools **0.2.5**, owner **0.18.3**, and native kernel **0.7.2**. These are
 immutable published packages. See [the installation guide](../../docs/sovereign-in-skulk.md).
 The managed runtime targets CPython 3.13 on macOS ARM64, glibc Linux x86_64/ARM64
 (glibc 2.34 or newer), and Windows x86_64, with Skulk `>=2.0.3,<3`.
 
-The standalone Core and Library candidates are both 1.1.0. Its base and desktop
+The standalone Library 1.1.1 uses Core 1.1.0. Its base and desktop
 wheel dependencies do not include the SDK, owner, kernel or publisher. SDK and
 publisher acquisition are opt-in groups using exact public asset URLs and
 hash-locked dependencies. The separate `managed/uv.lock` is the managed runtime

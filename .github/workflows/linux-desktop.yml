@@ -6,6 +6,14 @@ on:
         description: Exercise an untagged upgrade without staging any release artifacts
         type: boolean
         default: false
+      candidate_source:
+        description: Reviewed commit for a private caller retaining the tested packages
+        type: string
+        default: ''
+      candidate_library_sha256:
+        description: Expected Library archive for that commit
+        type: string
+        default: ''
   push:
     paths: ['desktop/linux/**', 'desktop/macos/cli/native-cli.py', 'scripts/build_linux.py', 'scripts/build_macos.py', 'scripts/qualify_linux.py', 'scripts/release_linux.py', 'tests/test_linux_publication.py', 'tests/test_linux_desktop.py', '.github/workflows/linux-desktop.yml']
   pull_request:
@@ -26,24 +34,40 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
+      - name: Require both immutable inputs for private qualification
+        if: inputs.candidate_source || inputs.candidate_library_sha256
+        env:
+          SOURCE: ${{ inputs.candidate_source }}
+          LIBRARY: ${{ inputs.candidate_library_sha256 }}
+          PRIVATE: ${{ inputs.test_checkout && github.event.repository.private && github.event_name == 'workflow_dispatch' }}
+        run: |
+          test "$PRIVATE" = true
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$LIBRARY" =~ ^[0-9a-f]{64}$ ]]
       - uses: actions/checkout@v4
         with:
+          repository: ${{ inputs.candidate_source && 'Foxlight-Foundation/foxlight-model-preservation' || github.repository }}
+          ref: ${{ inputs.candidate_source || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
-      - run: python -m pip install uv==0.12.23
+          python-version: ${{ inputs.candidate_source && '3.13.13' || '3.13' }}
+      - run: python -m pip install uv==${{ inputs.candidate_source && '0.13.5' || '0.12.23' }}
       - name: Install native desktop and package-build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-gi python3-pyatspi at-spi2-core gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb dbus-x11 zstd desktop-file-utils
       - name: Build the Library install archive from this checkout
         if: inputs.test_checkout
+        env:
+          SOURCE: ${{ inputs.candidate_source || github.sha }}
+          LIBRARY_SHA256: ${{ inputs.candidate_library_sha256 }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
           uv build --project capability --out-dir /tmp/library
           uv build --wheel --out-dir /tmp/core
-          python scripts/release_install.py --project capability --dist /tmp/library --revision "$GITHUB_SHA" --desktop-core-wheel /tmp/core/*.whl
+          python scripts/release_install.py --project capability --dist /tmp/library --revision "$SOURCE" --desktop-core-wheel /tmp/core/*.whl
           # The checkout lane uses the next private installer identity. Leave
           # the pinned lane and the public release record unchanged.
           python - <<'PY'
@@ -53,10 +77,12 @@ jobs:
           archive, = pathlib.Path('/tmp/library').glob('*-install.zip')
           with zipfile.ZipFile(archive) as z:
               software = json.loads(z.read('INSTALL.json'))
-          assert software['source_revision'] == os.environ['GITHUB_SHA']
-          assert software['version'] == '1.1.0'
-          assert int(lock['revision']) < 26
-          lock.update(version=software['version'], revision='26', library={
+          assert software['source_revision'] == os.environ['SOURCE']
+          if expected := os.environ.get('LIBRARY_SHA256'):
+              assert hashlib.sha256(archive.read_bytes()).hexdigest() == expected
+          assert software['version'] == '1.1.1'
+          assert int(lock['revision']) < 27
+          lock.update(version=software['version'], revision='27', library={
               'url': archive.as_uri(),
               'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
               'source_revision': software['source_revision'],
@@ -121,7 +147,7 @@ jobs:
       - name: Verify the installed upgrade and previous Library
         if: inputs.test_checkout
         run: |
-          test "$(dpkg-query -W -f='${Version}' foxlight-sovereign)" = 1.1.0-26
+          test "$(dpkg-query -W -f='${Version}' foxlight-sovereign)" = 1.1.1-27
           cd /tmp
           sha256sum --quiet -c previous-checksums
           sha256sum sovereign-linux-a/*.deb
@@ -148,6 +174,17 @@ jobs:
           evidence['purge_retains_exact_user_files'] = True
           record.write_text(json.dumps(evidence, indent=2) + '\n')
           PY
+      - name: Retain tested packages only for the private caller
+        if: inputs.test_checkout && inputs.candidate_source && github.event.repository.private && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sovereign-private-linux-${{ matrix.architecture }}
+          if-no-files-found: error
+          path: |
+            /tmp/sovereign-linux-a/*.deb
+            /tmp/sovereign-linux-a/SHA256SUMS
+            /tmp/sovereign-linux-a/package/opt/foxlight/sovereign/build-receipt.json
+            /tmp/sovereign-linux-qualification/qualification.json
       - name: Stage one flat candidate inventory for release intake
         if: always() && !inputs.test_checkout
         run: |
