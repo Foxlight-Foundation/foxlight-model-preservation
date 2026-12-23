@@ -152,14 +152,14 @@ function openFaceSummary(review:Review){
 }
 const needsOriginAck=(review:{origin?:string;details?:unknown}|null)=>Boolean(review&&(review.origin==='mirror'||review.origin==='openface'||review.origin==='pirateface')&&(review.details as {origin_check?:string}|undefined)?.origin_check!=='matches');
 type ManagedArea='find'|'library'|'activity';
-interface ManagedView {area:ManagedArea;defaultId:string|null;location?:Location;emptyActivity:ReactNode;emptyLibrary:ReactNode;onStorage?:(()=>void);navigate:(next:ManagedArea)=>void}
+interface ManagedView {onSetup:()=>void;computer?:string|null;area:ManagedArea;defaultId:string|null;location?:Location;emptyActivity:ReactNode;emptyLibrary:ReactNode;onStorage?:(()=>void);navigate:(next:ManagedArea)=>void}
 function readLibrary(offset:number,managed:boolean){
   return managed?api<LocalPage>('desktop-find-page',{offset}):api<LocalPage>(`library?offset=${offset}`);
 }
 export function Sovereign({managed}:{managed?:ManagedView}) {
   const embedded=Boolean(managed);
-  const downloadAddress=embedded?'the model store host’s internet address':'your internet address';
-  const peerAddress=embedded?'the model store host’s address':'this computer’s address';
+  const downloadAddress=embedded?'your Library computer’s internet address':'your internet address';
+  const peerAddress=embedded?'your Library computer’s address':'this computer’s address';
   const computeTarget=embedded?'your cluster':'this computer';
   const [localArea,setArea]=useState<Area>('find'),[page,setPage]=useState<LocalPage|null>(null),[results,setResults]=useState<(Results&{scope:string})|null>(null);
   const area=managed?.area??localArea;
@@ -285,7 +285,10 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
       setPreflight(null);
       return true;
     }catch(err){
-      if(checking.current===controller)setPreflight({error:err instanceof Error&&err.message||'host_unavailable'});
+      if(checking.current===controller){
+        if(managed&&err instanceof Error&&err.message==='library_not_configured')managed.onSetup();
+        else setPreflight({error:err instanceof Error&&err.message||'host_unavailable'});
+      }
       return false;
     }finally{
       window.clearTimeout(timer);
@@ -293,19 +296,19 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
     }
   }
   async function reviewBackup(copyId:string,destinationId:string){const current=epoch.current;const value=await api<Review>('desktop-plan',{kind:'backup',copy_id:copyId,destination_id:destinationId});if(live.current&&current===epoch.current){setReview(value);setConfirmed(false);pending.current={plan:value.plan_id,operation:requestId()};}}
-  // Older store hosts can only download to their internal drive. Never silently
+  // Older Library hosts can only download to their internal drive. Never silently
   // substitute it for the folder shown in Storage, even when it has enough room.
   const saving=review?.kind==='receive';
   const storageBlock=!saving||!managed?undefined:
     managed.defaultId&&managed.defaultId!=='device'&&!review.location_id
-      ?'This version of Skulk can only download to its internal drive. Update Skulk on the Model Store host to save to your selected folder.'
+      ?'This version of Skulk can only download to its internal drive. Update Skulk on your Library computer to save to your selected folder.'
     :review.location_id&&review.location_id!==(managed.defaultId??'device')
       ?'Your Library location changed. Close this review and choose Keep a copy again.'
     :managed.defaultId&&managed.defaultId!=='device'&&!managed.location?.reachable
       ?'Your Library folder is unavailable. Reconnect it or choose another folder in Storage, then review again.'
     :undefined;
   const destination=!saving||storageBlock?undefined:managed
-    ?managed.location?.label||'Model Store host'
+    ?managed.location?.label||managed.computer||'Built-in storage'
     :page?.library?.path||'This device';
   async function start(){if(!review||storageBlock||insufficientWorkingSpace(review)||(needsConfirmation(review)&&!confirmed)||termsPending(review.terms,termsFor===review.plan_id)||(needsOriginAck(review)&&originAckFor!==review.plan_id))return;const selected=review,current=epoch.current;if(pending.current?.plan!==selected.plan_id)pending.current={plan:selected.plan_id,operation:requestId()};const operation=pending.current.operation;await effect(async()=>{await api('desktop-start',{plan_id:selected.plan_id,operation_id:operation,confirmed:true,...acceptedTerms(selected.terms,termsFor===selected.plan_id),...(needsOriginAck(selected)?{accept_unconfirmed_origin:true}:{})});if(live.current&&current===epoch.current){navigate('activity');setNotice(selected.kind==='receive'
         ?(embedded&&managed?.defaultId&&managed.defaultId!=='device'
@@ -477,7 +480,7 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
       </Callout>:<Loading label="Checking files and storage…"/>}
       <p className="sk-hint">No download has started.</p>
     </Sheet>}
-    {review&&<Sheet kicker={review.kind==='receive'?'Review before saving':'Private recovery'}  title={kinds[review.kind]??review.kind} subtitle={`${review.name} · ${bytes(review.size_bytes)}`} back="Back" onClose={()=>{epoch.current++;setReview(null);setConfirmed(false);}} footer={<><span className="sk-foot-note">{review.expires_at*1000<=Date.now()?'This review expired. Close and review again.':`${bytes(review.size_bytes)} · ${storageBlock?'download unavailable':review.kind==='backup'?'private at your selected folder':saving&&(managed?.location&&managed.defaultId!=='device'||!managed&&page?.library?.path)?'private in your Library':embedded?'private on your model store host':'private on this device'}`}</span><button className="sk-btn sk-solid" disabled={busy||(needsConfirmation(review)&&!confirmed)||termsPending(review.terms,termsFor===review.plan_id)||(needsOriginAck(review)&&originAckFor!==review.plan_id)||(review.kind==='kit_import'&&!review.threshold)||Boolean(storageBlock)||insufficientWorkingSpace(review)||review.expires_at*1000<=Date.now()} onClick={()=>void start()}>{busy?'Starting…':review.kind==='receive'?(typeof page?.openface_swarm==='boolean'?'Start download':'Keep a copy'):review.kind==='kit_import'?'Import verified copy':review.kind==='restore'?'Restore files':review.kind==='backup'?'Save verified backup':'Create recovery kit'}</button></>}>
+    {review&&<Sheet kicker={review.kind==='receive'?'Review before saving':'Private recovery'}  title={kinds[review.kind]??review.kind} subtitle={`${review.name} · ${bytes(review.size_bytes)}`} back="Back" onClose={()=>{epoch.current++;setReview(null);setConfirmed(false);}} footer={<><span className="sk-foot-note">{review.expires_at*1000<=Date.now()?'This review expired. Close and review again.':`${bytes(review.size_bytes)} · ${storageBlock?'download unavailable':review.kind==='backup'?'private at your selected folder':saving&&(managed?.location&&managed.defaultId!=='device'||!managed&&page?.library?.path)?'private in your Library':embedded?'private in your Library':'private on this device'}`}</span><button className="sk-btn sk-solid" disabled={busy||(needsConfirmation(review)&&!confirmed)||termsPending(review.terms,termsFor===review.plan_id)||(needsOriginAck(review)&&originAckFor!==review.plan_id)||(review.kind==='kit_import'&&!review.threshold)||Boolean(storageBlock)||insufficientWorkingSpace(review)||review.expires_at*1000<=Date.now()} onClick={()=>void start()}>{busy?'Starting…':review.kind==='receive'?(typeof page?.openface_swarm==='boolean'?'Start download':'Keep a copy'):review.kind==='kit_import'?'Import verified copy':review.kind==='restore'?'Restore files':review.kind==='backup'?'Save verified backup':'Create recovery kit'}</button></>}>
       <Step n={1} title={review.name}>{review.details&&<ModelInformation details={review.details}/>}<Row k={review.kind==='receive'?'Download size':'Size'}>{bytes(review.size_bytes)}</Row><WorkingSpaceReview value={review} destination={destination} blocked={storageBlock}/>{review.file_count!=null&&<Row k="Files">{review.file_count}</Row>}{review.projector_included&&<Row k="Image companion">Included with this copy · needed for picture inputs</Row>}{review.members&&<ul className="sk-members">{review.members.map((member,index)=><li key={index}><Icon name="check" size={14}/><span>{member}</span></li>)}</ul>}{review.member_count&&<Row k="Model and companion components">{review.member_count}</Row>}{review.card_id&&<Details summary="Verification details"><p>This fingerprint identifies the exact signed listing. Sovereign checks the files against it automatically. It doesn’t rate the model or tell you whether it runs on {computeTarget}.</p><Mono value={review.card_id} label="original signed card"/></Details>}{review.manifest_id&&(review.kind==='backup'?<Details summary="Verification details"><Mono value={review.manifest_id} label="exact archive"/></Details>:<Mono value={review.manifest_id} label="exact archive"/>)}</Step>
       {review.kind==='backup'&&<Step n={2} title="Backup destination"><Row k="Folder name">{review.destination_label}</Row><p className="sk-mono">{review.destination_path}</p>{review.same_filesystem&&<Callout tone="warn">This is on your Library’s filesystem. Choose another drive for protection against losing this device.</Callout>}<p>A complete kit is read back and checked before the backup succeeds. Disconnected or replaced folders stop the job. No older kit is overwritten or deleted.</p></Step>}
       <Step n={review.kind==='backup'?3:2} title={review.kind==='kit_import'?'Who made it is not proven':review.kind==='receive'?'File checks and privacy':'Provenance and privacy'}>{review.kind==='receive'?<><p>{review.origin==='mirror'?`This copy is listed by ${keptFrom(review.details as {mirrors?:string[];computers?:number}|undefined)}. ${({matches:'Its files match Hugging Face at the version it names.',differs:'Its files differ from what Hugging Face has at the version it names, so it may have been changed or re-uploaded.',unconfirmed:'Hugging Face couldn’t confirm where it came from, so it matches only the copy the mirrors keep.'} as Record<string,string>)[(review.details as {origin_check?:string}|undefined)?.origin_check??'unconfirmed']} Sovereign checks every file against its fingerprint and keeps it under your own key. It doesn’t check whether the model runs on ${computeTarget}.`:review.origin==='openface'?openFaceSummary(review):review.origin==='pirateface'?`This copy comes from the Pirate Face swarm. Hugging Face no longer has this model, so nothing independent can confirm where it came from. Sovereign checks every file against the fingerprint Pirate Face recorded from Hugging Face and keeps it under your own key. Peers in the swarm can see ${peerAddress}. Sovereign only downloads from them.`:review.origin==='local'?'This copy comes from a folder on this computer. Sovereign hashes every selected file, keeps your original folder untouched, and stores a verified copy under your own key. Nothing is uploaded unless you turned on sharing.':review.origin==='hub'?`This copy is pinned to one exact version. Sovereign will try Hugging Face first and check each file. Keeping a copy doesn’t guarantee it will run on ${computeTarget}.`:`Foxlight’s registry signed this listing. Sovereign checks every downloaded file against it and keeps the model’s original documents with your copy. It doesn’t check whether the model runs on ${computeTarget}.`}</p>{!!review.peer_sources?.length&&review.origin!=='pirateface'&&<p>If needed, Sovereign can ask {review.peer_sources.map(name=>name==='sovereign'?'Sovereign peers':name==='openface'?'OpenFace peers':'Pirate Face peers').join(' and ')} for the same files. Peers can see {peerAddress}. Every file must still match the fingerprints you reviewed.</p>}{review.archiveRequest&&needsOriginAck(review)&&page?.openface_swarm===false&&<Callout>

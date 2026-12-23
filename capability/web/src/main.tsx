@@ -10,6 +10,7 @@ import {UploadKit,ReviewPlan} from './recovery';
 import {Sharing,SharingReview,SharingSession} from './sharing';
 import {Publish,Receive,DeliveryReview} from './delivery';
 import {Storage} from './storage';
+import {LibrarySetup,needsHost,type LibraryHost} from './library-host';
 import {Find} from './discovery';
 import {useI2PAvailability} from './i2p';
 import {RetainedLibrary} from './retained-recovery';
@@ -38,7 +39,7 @@ export function jobStatus(job:Job):[Tone,string] {
 
 /** Choose the actual host before mounting any Core-specific controls. */
 function App() {
-  const [host,setHost]=useState<'sovereign'|'core'|null>(null),[failure,setFailure]=useState(''),[store,setStore]=useState<StoreHost|null>(null);
+  const [host,setHost]=useState<'sovereign'|'core'|null>(null),[failure,setFailure]=useState('');
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     let live=true;
@@ -48,47 +49,16 @@ function App() {
       if(!live)return;
       const code=error instanceof Error?error.message:'host_unavailable';
       setFailure(code);
-      if(storeError(code))void api<StoreHost>('model-store-host').then(value=>{
-        if(live)setStore(value);
-      }).catch(()=>{});
     });
     return()=>{live=false;};
   },[attempt]);
-  function retry(){setFailure('');setStore(null);setAttempt(n=>n+1);}
+  function retry(){setFailure('');setAttempt(n=>n+1);}
   if(host==='sovereign')return <Sovereign/>;
   if(host==='core')return <CoreApp/>;
-  if(failure==='preservation_requires_posix_store')return <main className="sk-main">
-    <div className="sk-empty" role="alert">
-      <h2>This model store is on Windows</h2>
-      <p>You can use Sovereign here when a Mac or Linux computer in this cluster hosts the model store.</p>
-      <p>Choose that computer in Skulk Settings, or use the standalone Sovereign app on Windows.</p>
-      <button className="sk-btn sk-solid" onClick={retry}>Try again</button>
-    </div>
-  </main>;
-  if(storeError(failure))return <main className="sk-main"><StoreElsewhere store={store} retry={retry}/></main>;
-  return <main className="sk-main"><p role={failure?'alert':'status'}>{failure?errorText(failure):'Opening your Library…'}</p></main>;
-}
-
-function storeError(code:string){
-  return code==='configure_model_store_on_this_host'||code==='model_store_host_unreachable';
-}
-
-/** Which node keeps this cluster's model store, read from Skulk's settings. */
-interface StoreHost {storage_access?:'read'|'manual'|'local';enabled:boolean; store_host:string|null; dashboard_url:string|null}
-
-/** Forwarding needs a reachable owner in this cluster, even on a shared drive. */
-function StoreElsewhere({store,retry}:{store:StoreHost|null;retry:()=>void}) {
-  const name=store?.store_host;
-  return <div className="sk-empty" role="alert">
-    {store?.enabled===false?<><h2>No model store is set up yet</h2>
-      <p>Turn on Model Store in Skulk Settings and choose a computer in this cluster.</p></>:<>
-      <h2>{name?<>Can’t reach the model store on {name}</>:<>Can’t reach the model store</>}</h2>
-      <p>Make sure Skulk is running on {name||'the computer with your model store'} and both computers are in the same cluster.</p>
-      <p>If your store is in another cluster, open Sovereign there or choose a store in this cluster in Skulk Settings.</p>
-    </>}
-    <button className="sk-btn sk-solid" onClick={retry}>Try again</button>
-    {store?.enabled&&name&&store.dashboard_url&&<a className="sk-btn" href={store.dashboard_url} target="_blank" rel="noopener noreferrer">Open Skulk on {name}</a>}
-  </div>;
+  if(needsHost(failure))return <LibrarySetup failure={failure} retry={retry}/>;
+  return <main className="sk-main">{failure?<div className="sk-empty" role="alert">
+    <p>{errorText(failure)}</p><button className="sk-btn sk-solid" onClick={retry}>Try again</button>
+  </div>:<p role="status">Opening your Library…</p>}</main>;
 }
 
 type ListSection='models'|'jobs'|'shared copies';
@@ -177,7 +147,7 @@ function CoreApp() {
     try {const result = await api<Page>(`library?offset=${offset}`); if(sequence === lastRead.current) {
       // A managed request can be forwarded to a different computer.
       const locations=result.locations.map(item=>item.location_id==='device'&&item.label==='This device'
-        ? {...item,label:'Model Store host'} : item);
+        ? {...item,label:'Internal drive'} : item);
       setLoadedOffset(offset);setPage({...result,locations});setLoadError('');}}
     catch(err) {if(sequence === lastRead.current) setLoadError(err instanceof Error ? err.message : 'host_unavailable');}
   },[offset]);
@@ -217,28 +187,30 @@ function CoreApp() {
   const count=page?.jobs.filter(active).length??0;
   const integrated=page?.sovereign_find==='sovereign.find.v1';
   const managedStorage=integrated||page?.managed_storage===true;
-  const [host,setHost]=useState<StoreHost|null>(null);
+  const [host,setHost]=useState<LibraryHost|null>(null);
+  const [setupNeeded,setSetupNeeded]=useState(false);
+  const [hostRead,setHostRead]=useState(0);
   useEffect(()=>{
     if(!managedStorage)return;
     const controller=new AbortController();
     let timer:number|undefined;
     async function readHost(){
       try{
-        const result=await api<StoreHost>('model-store-host',undefined,controller.signal);
+        const result=await api<LibraryHost>('library-host',undefined,controller.signal);
         if(!controller.signal.aborted)setHost(result);
       }catch{if(!controller.signal.aborted)setHost(null);}
       if(!controller.signal.aborted)timer=window.setTimeout(readHost,30000);
     }
     void readHost();
     return ()=>{controller.abort();window.clearTimeout(timer);};
-  },[managedStorage]);
-  const access=managedStorage?(host?.storage_access??'read'):'local';
+  },[managedStorage,hostRead]);
+  const access=managedStorage?(host?.state==='ready'?host.storage_access:'read'):'local';
   const canEdit=!loadError&&(access==='local'||access==='manual');
   const guided=page&&area==='library'&&!page.locations.length&&!defaultId&&!page.jobs.some(job=>job.kind==='recover');
-  const setupView=guided?(canEdit
+  const setupView=guided?(host?.install_id&&canEdit?<Empty icon="library" title="Your Library is empty" action={<button className="sk-btn sk-outline" onClick={()=>navigate('find')}>Find a model</button>}>Your copies will be saved on {host.name}.</Empty>:canEdit
     ?<Guided theme={theme} busy={busy} onDevice={()=>void setup()} onFolder={()=>{navigate('storage');setAddFolder(true);}} onFind={()=>navigate('find')}/>
     :<Empty icon="library" title="Your Library is empty" action={<button className="sk-btn sk-outline" onClick={()=>navigate('find')}>Find a model</button>}>
-      Open Sovereign on {host?.store_host||'the Library host'} to choose where to keep new copies.
+      Use a browser on {host?.name||'the Library computer'} to choose a folder for new copies.
     </Empty>):null;
 
   // Core uses one offset for installed models, archives and jobs. Find has
@@ -252,8 +224,10 @@ function CoreApp() {
       forward={next=>setHistory(previous=>[...previous,next])}/>;
 
   // The same precedence as before decides which reviewed flow is open; it now slides over the area instead of replacing it.
-  const sheet:ReactNode = !page ? null : publishCopy ? <Publish key={publishCopy.copy_id} copy={publishCopy} publisher={page.publishing} onBack={()=>navigate('library')} onReview={currentReview} onChange={refresh}/> : receiveOpen ? <Receive i2pAvailable={i2pAvailable} key={resumeJob?.job_id??'new'} resume={resumeJob} onBack={()=>navigate('sharing')} onReview={currentReview}/> : restoreOpen||publicImport ? <UploadKit publicImport={publicImport} uploads={page.uploads??[]} onChange={refresh} onReview={currentReview} onBack={()=>{setRestoreOpen(false);setPublicImport(false);}}/> : cleanup ? <TemporaryFilesReview key={cleanup.job.job_id} job={cleanup.job} report={cleanup.report} busy={busy} onBack={()=>setCleanup(null)} onClear={()=>void clearWork()}/> : review&&(review.plan.kind==='publish'||review.plan.kind==='receive') ? <DeliveryReview key={review.plan.plan_id} plan={review.plan} busy={busy} onBack={()=>navigate(review.plan.kind==='publish'?'library':'sharing')} onStart={(accept,participate,terms)=>void start(accept,false,false,participate,terms)}/> : review&&(review.plan.kind==='mirror_import'||review.plan.sharing) ? <SharingReview key={review.plan.plan_id} plan={review.plan} busy={busy} onBack={()=>{setReview(null);sessionStorage.removeItem('preservation-review-v1');setArea('sharing');}} onStart={(accept,participate)=>void start(accept,false,false,participate)}/> : review ? <ReviewPlan key={review.plan.plan_id} plan={review.plan} busy={busy} online={Boolean(planOnline)} storageLabel={page.locations.find(item=>item.location_id===review.plan.location_id)?.label} back={`Back to ${areas.find(item=>item.id===area)?.label??'Library'}`} onBack={()=>{setReview(null);sessionStorage.removeItem('preservation-review-v1');}} onStart={(accept,code,removed)=>void start(accept,code,removed)}/> : null;
+  const sheet:ReactNode = !page ? null : publishCopy ? <Publish key={publishCopy.copy_id} copy={publishCopy} publisher={page.publishing} onBack={()=>navigate('library')} onReview={currentReview} onChange={async()=>{setHostRead(i=>i+1);await refresh();}}/> : receiveOpen ? <Receive i2pAvailable={i2pAvailable} key={resumeJob?.job_id??'new'} resume={resumeJob} onBack={()=>navigate('sharing')} onReview={currentReview}/> : restoreOpen||publicImport ? <UploadKit publicImport={publicImport} uploads={page.uploads??[]} onChange={refresh} onReview={currentReview} onBack={()=>{setRestoreOpen(false);setPublicImport(false);}}/> : cleanup ? <TemporaryFilesReview key={cleanup.job.job_id} job={cleanup.job} report={cleanup.report} busy={busy} onBack={()=>setCleanup(null)} onClear={()=>void clearWork()}/> : review&&(review.plan.kind==='publish'||review.plan.kind==='receive') ? <DeliveryReview key={review.plan.plan_id} plan={review.plan} busy={busy} onBack={()=>navigate(review.plan.kind==='publish'?'library':'sharing')} onStart={(accept,participate,terms)=>void start(accept,false,false,participate,terms)}/> : review&&(review.plan.kind==='mirror_import'||review.plan.sharing) ? <SharingReview key={review.plan.plan_id} plan={review.plan} busy={busy} onBack={()=>{setReview(null);sessionStorage.removeItem('preservation-review-v1');setArea('sharing');}} onStart={(accept,participate)=>void start(accept,false,false,participate)}/> : review ? <ReviewPlan key={review.plan.plan_id} plan={review.plan} busy={busy} online={Boolean(planOnline)} storageLabel={page.locations.find(item=>item.location_id===review.plan.location_id)?.label} back={`Back to ${areas.find(item=>item.id===area)?.label??'Library'}`} onBack={()=>{setReview(null);sessionStorage.removeItem('preservation-review-v1');}} onStart={(accept,code,removed)=>void start(accept,code,removed)}/> : null;
 
+  if(setupNeeded||needsHost(loadError))return <LibrarySetup failure={loadError||'library_not_configured'}
+    retry={()=>{setSetupNeeded(false);setLoadError('');setHost(null);setHostRead(i=>i+1);void refresh();}}/>;
   const banner = <>{(error||loadError) && <div className="sk-banner" data-tone="bad" role="alert"><Icon name="alert"/><span>{errorText(error||loadError)}</span><button className="sk-btn sk-quiet sk-sm" onClick={()=>void refresh()}><Icon name="refresh" size={14}/>Refresh</button></div>}
     {notice && <div className="sk-banner" data-tone="ok" role="status"><Icon name="check"/><span>{notice}</span><button className="sk-icon-btn sk-sm" aria-label="Dismiss message" onClick={()=>setNotice('')}><Icon name="close" size={14}/></button></div>}</>;
 
@@ -272,13 +246,13 @@ function CoreApp() {
       <PageBanner/>
       {page&&area==='activity'&&<div className="sk-page-head"><div><h1 id="activity-title">Activity</h1><p>You can close this page. Skulk keeps working.</p></div></div>}
       {page?.sovereign_find==='sovereign.find.v1'&&(area==='find'||area==='library'||area==='activity')&&
-        <Sovereign managed={{area,navigate,defaultId,location,emptyLibrary:setupView,onStorage:canEdit?()=>navigate('storage'):undefined,emptyActivity:page.jobs.length===0?<EmptyActivity/>:null}}/>}
+        <Sovereign managed={{area,navigate,onSetup:()=>setSetupNeeded(true),defaultId,location,computer:host?.name,emptyLibrary:setupView,onStorage:canEdit?()=>navigate('storage'):undefined,emptyActivity:page.jobs.length===0?<EmptyActivity/>:null}}/>}
       {!page ? <div className="sk-loading" aria-busy={!(error||loadError)}><SovereignBrand theme={theme} symbol/><p>{(error||loadError)?'Library unavailable.':'Opening your Library…'}</p></div>
       : area==='find' ? page.sovereign_find==='sovereign.find.v1'
-        ? <Details summary="Sources you follow"><Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/></Details>
-        : <Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={refresh}/>
+        ? <Details summary="Sources you follow"><Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={async()=>{setHostRead(i=>i+1);await refresh();}}/></Details>
+        : <Find i2pAvailable={i2pAvailable} onReview={currentReview} uploads={page.uploads??[]} onChange={async()=>{setHostRead(i=>i+1);await refresh();}}/>
       : area==='library' ? <><div inert={retainedOverlay}>{guided?(integrated?null:setupView):<LibraryArea page={page} location={location} online={online} busy={busy} available={available} onStorage={()=>navigate('storage')} onPlan={(kind,selection)=>void plan(kind,selection)} onPublish={openPublish}/>}{pager}</div><RetainedLibrary blocked={Boolean(sheet)} onOverlayChange={setRetainedOverlay} onSharing={()=>navigate('sharing')}/></>
-      : area==='storage' ? <Storage host={host?.store_host??null} canEdit={canEdit} manualOnly={access==='manual'} integrated={integrated} offline={Boolean(loadError)} startAdding={addFolder} locations={page.locations} defaultId={defaultId} busy={busy} onDevice={()=>void setup()} onChange={refresh}/>
+      : area==='storage' ? <Storage placement={host} host={host?.name??null} canEdit={canEdit} manualOnly={access==='manual'} integrated={integrated} offline={Boolean(loadError)} startAdding={addFolder} locations={page.locations} defaultId={defaultId} busy={busy} onDevice={()=>void setup()} onChange={async()=>{setHostRead(i=>i+1);await refresh();}}/>
       : area==='activity' ? <ActivityArea page={page} busy={busy} available={available} onCancel={job=>void cancel(job)} onCheck={job=>void plan('check',job)} onReclaim={job=>void reclaim(job)} onRetry={job=>void retry(job)} onReceive={openReceive} onSharing={()=>navigate('sharing')} onInspect={job=>void inspectWork(job)}/>
       : <Sharing page={page} busy={busy} onReceive={()=>openReceive()} onKit={copy=>void plan('kit_export',copy)} onRestore={copy=>void plan('recover',copy)} onImport={()=>{setPublicImport(true);setReview(null);}} onReview={currentReview} onStop={job=>void cancel(job)}/>}
       {area!=='library'&&pager}
@@ -291,9 +265,9 @@ function CoreApp() {
 /** First run: two clear storage choices, plus finding a shared model. */
 function Guided({theme,busy,onDevice,onFolder,onFind}:{theme:'night'|'noon';busy:boolean;onDevice:()=>void;onFolder:()=>void;onFind:()=>void}) {
   return <section className="sk-guided" aria-labelledby="guided-title">
-    <div className="sk-guided-hero"><span className="sk-guided-mark"><SovereignBrand theme={theme} symbol/></span><p className="sk-label">Get started · step 1 of 2</p><h1 id="guided-title">Keep your models within reach.</h1><p className="sk-lede">Preserve a verified copy of any installed model, together with the files it needs to work. First, choose where copies live.</p></div>
+    <div className="sk-guided-hero"><span className="sk-guided-mark"><SovereignBrand theme={theme} symbol/></span><p className="sk-label">Set up your Library</p><h1 id="guided-title">Keep your models within reach.</h1><p className="sk-lede">Preserve a verified copy of any installed model, together with the files it needs to work. First, choose where copies live.</p></div>
     <div className="sk-choices">
-      <button className="sk-choice" disabled={busy} aria-labelledby="choice-device" aria-describedby="choice-device-note" onClick={onDevice}><span className="sk-choice-icon"><Icon name="device" size={22}/></span><span className="sk-choice-title" id="choice-device">Use the model store host</span><span className="sk-choice-note" id="choice-device-note">Skulk creates private storage and a protected signing key on the computer that hosts your model store.</span><span className="sk-choice-go">{busy?'Preparing…':'Set up in one step'}<Icon name="arrow" size={14}/></span></button>
+      <button className="sk-choice" disabled={busy} aria-labelledby="choice-device" aria-describedby="choice-device-note" onClick={onDevice}><span className="sk-choice-icon"><Icon name="device" size={22}/></span><span className="sk-choice-title" id="choice-device">Use built-in storage</span><span className="sk-choice-note" id="choice-device-note">Save copies on the Library computer’s internal drive.</span><span className="sk-choice-go">{busy?'Preparing…':'Set up in one step'}<Icon name="arrow" size={14}/></span></button>
       <button className="sk-choice" aria-labelledby="choice-folder" aria-describedby="choice-folder-note" onClick={onFolder}><span className="sk-choice-icon"><Icon name="folder" size={22}/></span><span className="sk-choice-title" id="choice-folder">Use a folder or NAS</span><span className="sk-choice-note" id="choice-folder-note">Pick a dedicated folder on a connected drive. You review it before anything is created.</span><span className="sk-choice-go">Choose a folder<Icon name="storage" size={14}/></span></button>
     </div>
     <p className="sk-guided-note"><Icon name="lock" size={14}/>Setup never hosts or shares anything.</p>

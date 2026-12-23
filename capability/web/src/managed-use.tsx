@@ -11,7 +11,9 @@ const messages:Record<string,string>={
   no_compatible_worker:'None of the connected computers can run this version right now.',
   direct_operator_required:'Open Sovereign directly from Skulk to use this copy.',
   library_not_local:'Skulk can’t reach your Library. Check that its computer is online and running the latest Skulk.',
-  model_store_host_unreachable:'Skulk can’t reach your Library. Check that its computer is online and connected to this cluster.',
+  library_host_changed:'Your Library changed. Open the model again to check this copy.',
+  library_host_unreachable:'Your Library computer is offline. Reconnect it and try again.',
+  model_store_host_unreachable:'Skulk can’t reach the Model Store. Reconnect its computer, then check whether the model started.',
   library_unavailable:'Reconnect your Library drive and check your storage location.',
   copy_unavailable:'Skulk couldn’t verify this saved copy for use. Open its verification details in Library.',
   placement_conflict:'Skulk couldn’t match this copy safely. Check the Model Store connection and any existing installation.',
@@ -22,6 +24,11 @@ const messages:Record<string,string>={
   unreachable:'Skulk can’t reach your Library. Reconnect its computer, then check whether the model started.',
   unknown:'Skulk hasn’t confirmed the start. Check its status before you try again.',
 };
+
+function startFailure(code:string){
+  if(code==='library_host_unreachable')return 'unreachable';
+  return Object.hasOwn(messages,code)?code:'unknown';
+}
 
 /** A review can only refer to this receipt. Only a deliberate click can place it. */
 export function ManagedUseSheet({copy,onClose}:{copy:Receipt;onClose:()=>void}){
@@ -54,7 +61,7 @@ export function ManagedUseSheet({copy,onClose}:{copy:Receipt;onClose:()=>void}){
         if(result.state==='ready'){setState('ready');return;}
         setReason('failed');setState('failed');
       }catch(error){
-        if(!abort.signal.aborted){setReason(error instanceof Error&&error.message==='model_store_host_unreachable'?'unreachable':'unknown');setState('failed');}
+        if(!abort.signal.aborted){setReason(error instanceof Error?startFailure(error.message):'unknown');setState('failed');}
       }
     }
     timer=window.setTimeout(observe,1200);
@@ -70,17 +77,18 @@ export function ManagedUseSheet({copy,onClose}:{copy:Receipt;onClose:()=>void}){
       setReason('failed');setState('failed');
     }catch(error){
       const code=error instanceof Error?error.message:'';
-      setReason(code==='model_store_host_unreachable'?'unreachable':Object.hasOwn(messages,code)?code:'unknown');setState('failed');
+      setReason(startFailure(code));setState('failed');
     }
   }
+  const checkStatus=Boolean(review)&&['unknown','unreachable','model_store_host_unreachable'].includes(reason);
   const owner=review?.requires_owner_approval;
   return <Sheet title={copy.name} kicker="Use in Skulk" back="Close model review" onClose={onClose}
     footer={<>
       {state==='review'&&<button className="sk-btn sk-solid" onClick={()=>void start()}>{owner?'Approve and start':'Use in Skulk'}</button>}
       {state==='failed'&&<button className="sk-btn sk-outline" onClick={()=>{
-        if((reason==='unknown'||reason==='unreachable')&&review){setState('starting');return;}
+        if(checkStatus){setState('starting');return;}
         setReview(undefined);setState('checking');setAttempt(n=>n+1);
-      }}>{(reason==='unknown'||reason==='unreachable')?'Check status':'Check again'}</button>}
+      }}>{checkStatus?'Check status':'Check again'}</button>}
       {state!=='review'&&<button className="sk-btn sk-solid" onClick={onClose}>{state==='ready'?'Done':'Close'}</button>}
     </>}>
     <Row k="Saved copy">{bytes(copy.size_bytes)} · Sovereign Library</Row>

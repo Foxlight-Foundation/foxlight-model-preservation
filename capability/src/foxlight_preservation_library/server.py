@@ -36,6 +36,7 @@ from .contracts import (
     SharingReferenceInput,
 )
 from .discovery import discovery_control
+from .library_host import LibraryPlacement, library_control
 from .managed_openface import SCHEMA as OPENFACE_SCHEMA
 from .managed_openface import managed_openface
 from .mirrors import mirror_control, prepared_mirror_kit
@@ -91,6 +92,8 @@ STATIC_ASSET_LIMIT: Final = 2 * 1024 * 1024
 # the real outcome rather than reporting a failure while the check continues.
 CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     "folder-choose": 630,
+    "library-choose": 630,
+    "library-create": 35,
     "desktop-folder-choose": 610,
     "desktop-library-folder-choose": 610,
     "desktop-adopt-folder-choose": 610,
@@ -279,6 +282,17 @@ class LibraryServer:
         self, action: str, body: dict[str, JsonValue]
     ) -> dict[str, JsonValue]:
         """Allow exact UI controls; only explicit folder review accepts a host path."""
+        if action in {
+            "library-drives",
+            "library-review",
+            "library-choose",
+            "library-create",
+        }:
+            if self.startup is None:
+                raise CoreRefused("direct_operator_required")
+            return await library_control(
+                self.client.http, self.client.folders, action, body
+            )
         if action in {"managed-use-review", "managed-use-place", "managed-use-status"}:
             if not self._find_available:
                 raise CoreRefused("placement_update_required")
@@ -828,11 +842,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if re.fullmatch(r"api/download/[0-9a-f]{64}", relative):
             self._download(app, relative.rsplit("/", 1)[1])
             return
-        if relative.startswith("api/library"):
+        if relative == "api/library" or relative.startswith("api/library?"):
             self._control(app, relative.removeprefix("api/"), {})
             return
-        if relative == "api/model-store-host":
-            self._model_store_host(app)
+        if relative == "api/library-host":
+            self._library_host(app)
             return
         name = relative or "index.html"
         if (
@@ -883,6 +897,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/peer-read",
                         "api/core-features",
                         "api/desktop-find-page",
+                        "api/library-drives",
+                        "api/library-review",
+                        "api/library-choose",
+                        "api/library-create",
                         "api/managed-use-review",
                         "api/managed-use-place",
                         "api/managed-use-status",
@@ -1066,13 +1084,33 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 app, "POST", "public-copies/" + invitation[1] + "/invitation", body
             )
             return
-        if relative.startswith("api/managed-use-"):
+        if relative.startswith(("api/library-", "api/managed-use-")):
             # _app already checked the peer against the SDK's managed screen
             # policy, the ticket, Host and Origin. Never relay a proxy's request
             # to the private local Core connection as a direct operator.
             if self._proxied_screen():
                 self._reply(403, b'{"error":"direct_operator_required"}')
                 return
+        if relative.startswith("api/library-"):
+            if app.startup is None:
+                self._reply(403, b'{"error":"direct_operator_required"}')
+                return
+            if relative == "api/library-choose" and not self._local_screen():
+                self._reply(409, b'{"error":"folder_picker_not_local"}')
+                return
+            if relative == "api/library-create":
+                current = self._storage_host(app)
+                if current is None:
+                    return
+                if current["revision"] != body.get("expected_revision"):
+                    self._reply(409, b'{"error":"library_host_changed"}')
+                    return
+                if current["state"] != "unconfigured" and (
+                    current["storage_access"] == "read"
+                    or current["install_id"] != body.get("install_id")
+                ):
+                    self._reply(403, b'{"error":"storage_host_required"}')
+                    return
         if relative in {
             "api/setup",
             "api/folder-choose",
@@ -1112,44 +1150,63 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.connection.getsockname()[0]
         )
 
-    def _storage_access(self, store: dict[str, JsonValue]) -> str:
-        """Only a direct screen on the storage computer may change its settings."""
-        if store.get("enabled") is not True or not store.get("store_host"):
+    def _storage_access(self, placement: LibraryPlacement) -> str:
+        """Only a direct screen on the Library computer may change its settings."""
+        host = placement.host
+        if placement.state != "ready" or not host or self._proxied_screen():
             return "read"
-        if self._proxied_screen():
-            return "read"
-        if self._local_screen():
-            return "local" if CoreClient.local_store(store) else "read"
-        # When the capability runs elsewhere the Library computer can still
-        # enter its own mounted path. Never resolve names or infer from headers.
-        url = store.get("dashboard_url")
-        if isinstance(url, str):
+        if host.this_node:
+            return "local" if self._local_screen() else "read"
+        if not self._local_screen() and host.dashboard_url:
             try:
-                host = ipaddress.ip_address(urlsplit(url).hostname or "")
-                if not host.is_loopback and host == ipaddress.ip_address(
-                    self.client_address[0]
+                url = urlsplit(host.dashboard_url)
+                address = ipaddress.ip_address(url.hostname or "")
+                if (
+                    url.scheme in {"http", "https"}
+                    and url.username is None
+                    and not address.is_loopback
+                    and address == ipaddress.ip_address(self.client_address[0])
                 ):
                     return "manual"
             except ValueError:
                 pass
         return "read"
 
-    def _model_store_host(self, app: LibraryServer) -> None:
-        """Name the node that owns the model store, for a page opened elsewhere."""
+    def _library_host(self, app: LibraryServer) -> None:
+        """Expose only this Library's state and the controls allowed on this screen."""
         value = self._storage_host(app)
         if value is not None:
             self._reply(200, json.dumps(value).encode(), "application/json")
 
     def _storage_host(self, app: LibraryServer) -> dict[str, JsonValue] | None:
-        future = asyncio.run_coroutine_threadsafe(
-            app.client.model_store_host(), app.loop
-        )
+        future = asyncio.run_coroutine_threadsafe(app.client.library_host(), app.loop)
         try:
-            value = future.result(timeout=12)
-            value["storage_access"] = (
-                self._storage_access(value) if app.startup is not None else "local"
-            )
-            return value
+            placement = future.result(timeout=12)
+            access = self._storage_access(placement)
+            return {
+                "state": placement.state,
+                "revision": placement.revision,
+                "name": placement.host.name if placement.host else None,
+                "storage_access": access,
+                "can_choose": app.startup is not None
+                and not self._proxied_screen()
+                and placement.state == "unconfigured",
+                "install_id": placement.host.install_id if placement.host else None,
+                "computers": [
+                    {
+                        **c.model_dump(
+                            mode="json", exclude={"this_node", "dashboard_url"}
+                        ),
+                        "can_pick": c.this_node
+                        and self._local_screen()
+                        and not self._proxied_screen(),
+                    }
+                    for c in placement.computers
+                ],
+                "other_libraries": [
+                    c.model_dump(mode="json") for c in placement.other_libraries
+                ],
+            }
         except concurrent.futures.TimeoutError:
             _ = future.cancel()
             self._reply(503, b'{"error":"host_unavailable"}')

@@ -42,6 +42,8 @@ class Settings(Contract):
     skulk_api_url: str = Field(
         default="http://127.0.0.1:52415",
         max_length=256,
+        # Keep the original SDK settings schema byte compatible. This URL
+        # always identifies local Core, which now resolves the Library owner.
         description="Local Skulk Core authority on the model-store-owning host.",
     )
 
@@ -202,7 +204,7 @@ class CopyResult(Contract):
     member_count: int | None = Field(default=None, ge=1)
 
 
-BUNDLE_VERSION = "1.1.2"
+BUNDLE_VERSION = "1.1.3"
 """Managed bundle version checked against the managed runtime recipe."""
 
 

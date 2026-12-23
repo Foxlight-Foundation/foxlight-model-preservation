@@ -6,6 +6,11 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Managed Sovereign 1.1.3 can choose a computer and drive for the Library
+  independently of Skulk’s Model Store on compatible Skulk 2.6 builds.
+  Storage shows that destination across the cluster. The standalone app
+  continues to manage its Library independently.
+
 - In Sovereign, **Sharing → OpenFace** shows the models you choose to share
   there. Check for an exact match, review the files and stop one or all
   OpenFace shares without deleting your backups. Requires a matching standalone

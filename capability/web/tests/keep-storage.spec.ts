@@ -31,7 +31,7 @@ async function review(page:Page,locationId?:string,free=40999964672,managed=true
 
 test('Keep a copy on an older host never silently uses internal storage',async({page})=>{
   const {dialog,starts,start}=await review(page);
-  await expect(dialog).toContainText('Update Skulk on the Model Store host');
+  await expect(dialog).toContainText('Update Skulk on your Library computer');
   await expect(dialog).not.toContainText('38.2 GB');
   await expect(start).toBeDisabled();
   expect(starts).toEqual([]);

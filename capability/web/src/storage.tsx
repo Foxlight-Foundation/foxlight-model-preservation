@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {DriveSetup,type LibraryHost} from './library-host';
 import {api,bytes,errorText,type Location} from './client';
 import {Callout,Consent,Details,Empty,Icon,Mono,Pill,Row,Sheet,Step} from './ui';
 
@@ -35,7 +36,7 @@ function BuiltInStorage({host,offline}:{host:string|null;offline:boolean}) {
         :summary.available?<Pill tone="ok">Connected</Pill>:<Pill tone="bad">Unavailable</Pill>}
     </div>
     <div className="sk-summary">
-      <Row k="Computer">{host||'Model Store host'}</Row>
+      <Row k="Computer">{host||'Library computer'}</Row>
       {!unknown&&summary&&<Row k="Saved from Find">{summary.count} {summary.count===1?'model':'models'}</Row>}
     </div>
     {(unknown||summary?.available===false)&&<Callout tone="warn">Sovereign can’t confirm access to your Library. Check the connection to {host||'the host computer'}.</Callout>}
@@ -43,7 +44,9 @@ function BuiltInStorage({host,offline}:{host:string|null;offline:boolean}) {
 }
 
 /** Operator-only storage setup; paths are never saved in browser state or copy controls. */
-export function Storage({host,canEdit,manualOnly,integrated,offline,startAdding=false,locations,defaultId,busy,onDevice,onChange}:{host:string|null;canEdit:boolean;manualOnly:boolean;integrated:boolean;offline:boolean;startAdding?:boolean;locations:Location[];defaultId:string|null;busy:boolean;onDevice:()=>void;onChange:()=>Promise<void>}) {
+export function Storage({placement,host,canEdit,manualOnly,integrated,offline,startAdding=false,locations,defaultId,busy,onDevice,onChange}:{placement?:LibraryHost|null;host:string|null;canEdit:boolean;manualOnly:boolean;integrated:boolean;offline:boolean;startAdding?:boolean;locations:Location[];defaultId:string|null;busy:boolean;onDevice:()=>void;onChange:()=>Promise<void>}) {
+  const [attempt,setAttempt]=useState(0);
+  const driveList=placement?.state==='ready'&&placement.install_id;
   const builtIn=integrated&&!locations.length&&!defaultId;
   const [adding,setAdding]=useState(startAdding),[path,setPath]=useState(''),[label,setLabel]=useState('My backup');
   const [review,setReview]=useState<FolderReview|null>(null),[accepted,setAccepted]=useState(false);
@@ -79,10 +82,17 @@ export function Storage({host,canEdit,manualOnly,integrated,offline,startAdding=
   },[host,canEdit,manualOnly]);
   const alert=error&&<Callout tone="bad" role="alert">{errorText(error)}</Callout>;
   const close=()=>{reset();setAdding(false);setPath('');setManual(false);setChoosing(false);};
+  if(canEdit&&adding&&driveList)return <>
+    <button type="button" className="sk-btn sk-quiet" onClick={close}>Back to storage</button>
+    <DriveSetup key={JSON.stringify([placement.install_id,placement.revision,attempt])}
+      host={{...placement,computers:placement.computers.filter(c=>c.install_id===placement.install_id)}}
+      retry={()=>setAttempt(a=>a+1)}
+      done={()=>{close();void onChange();setNotice('Storage is ready for new copies. Your existing copies stay where they are.');}}/>
+  </>;
   return <>
     <section className="sk-storage" aria-labelledby="storage-title" inert={adding&&canEdit}>
-      <div className="sk-page-head"><div><h1 id="storage-title">Storage &amp; keys</h1><p>{!canEdit?<>To change storage, open Sovereign on <strong>{host||'the Library host'}</strong>.</>:builtIn?'Choose where to save new copies and back up installed models.':'Choose where Sovereign saves models from Preserve and Find.'}</p></div>
-        {canEdit&&<div className="sk-page-actions"><button className="sk-btn sk-outline" disabled={busy||pending} onClick={()=>{reset();setAdding(true);setNotice('');}}><Icon name="plus"/>Add folder or NAS</button>{!locations.some(location=>location.location_id==='device')&&<button className="sk-btn sk-quiet" disabled={busy||pending} onClick={onDevice}><Icon name="device"/>{builtIn?'Set up Preserve here':'Use the model store host'}</button>}</div>}</div>
+      <div className="sk-page-head"><div><h1 id="storage-title">Storage &amp; keys</h1><p>{!canEdit?<>To change storage, open Sovereign in a browser on <strong>{host||'the Library computer'}</strong>.</>:builtIn?'Choose where to save new copies and back up installed models.':'Choose where Sovereign saves models from Preserve and Find.'}</p></div>
+        {canEdit&&<div className="sk-page-actions"><button className="sk-btn sk-outline" disabled={busy||pending} onClick={()=>{reset();setAdding(true);setNotice('');}}><Icon name="plus"/>{driveList?'Add storage':'Add folder or NAS'}</button>{!driveList&&!locations.some(location=>location.location_id==='device')&&<button className="sk-btn sk-quiet" disabled={busy||pending} onClick={onDevice}><Icon name="device"/>{builtIn?'Set up Preserve here':'Use built-in storage'}</button>}</div>}</div>
       {!adding&&alert}
       {notice&&<Callout tone="ok" role="status">{notice}</Callout>}
       {!integrated&&locations.length===0&&<Empty icon="storage" title="No storage yet">Set up storage before preserving an installed model. Restoring a recovery kit needs no storage setup.</Empty>}

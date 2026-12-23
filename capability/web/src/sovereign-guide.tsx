@@ -31,7 +31,7 @@ export function SourceIntro({busy,managed=false,choose}:{busy:boolean;managed?:b
       {option('pirate-face-tracker','Pirate Face tracker',draft['pirate-face-swarm'])}
     </div>}
     <p>Find refreshes Foxlight’s catalog when it’s over a day old. Your search words stay out of that request.</p>
-    <p>Public peers can see {managed?'the store host’s':'your'} IP address. When downloading, OpenFace and Pirate Face trackers can see that address, the model and transfer progress.</p>
+    <p>Public peers can see {managed?'the Library computer’s':'your'} IP address. When downloading, OpenFace and Pirate Face trackers can see that address, the model and transfer progress.</p>
     <p className="sk-hint">Sharing stays off. {managed?'This changes Find for everyone using this store.':'Change sources anytime in Settings.'}</p>
     <div className="sk-actions">{draft?<><button className="sk-btn sk-solid" disabled={busy} onClick={()=>choose(draft)}>Save choices</button>
       <button className="sk-btn" disabled={busy} onClick={()=>setDraft(null)}>Back</button></>:<>

@@ -1026,8 +1026,8 @@ test('managed Find accepts a pinned link before registry setup and preserves cat
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await keep.click();
   await expect(page.getByRole('button',{name:'Start download'})).toBeDisabled();
-  await expect(page.getByText('The site hosting the files can see the model store host’s internet address',{exact:false})).toBeVisible();
-  await expect(page.getByText('private on your model store host',{exact:false})).toBeVisible();
+  await expect(page.getByText('The site hosting the files can see your Library computer’s internet address',{exact:false})).toBeVisible();
+  await expect(page.getByText('private in your Library',{exact:false})).toBeVisible();
   await expect(page.getByText('private on this device',{exact:false})).toHaveCount(0);
   expect(state.requests).toEqual([{kind:'receive',origin:'openface',selection_id:second,expected_source:state.source}]);
   await page.keyboard.press('Escape');
@@ -1334,14 +1334,17 @@ test('a genuine choice on Pirate Face keeps shards, never enables peers on selec
   expect(state.starts).toBe(0);
 });
 
-test('managed Use this model keeps the original review when the Library computer disconnects',async({page})=>{
+for(const [code,message] of [
+  ['library_host_unreachable','Skulk can’t reach your Library'],
+  ['model_store_host_unreachable','Skulk can’t reach the Model Store'],
+])test('managed Use this model keeps the original review after '+code,async({page})=>{
   await managedFind(page,true,true,false,true);
   const actions:string[]=[];
   await page.route('**/api/managed-use-*',route=>{
     const action=route.request().url().split('managed-use-').at(-1)!;
     actions.push(action);
     if(action==='review')return route.fulfill({json:{review_id:first,model_id:repo,requires_owner_approval:true}});
-    if(action==='place')return route.fulfill({status:409,json:{error:'model_store_host_unreachable'}});
+    if(action==='place')return route.fulfill({status:409,json:{error:code}});
     expect(route.request().postDataJSON()).toEqual({review_id:first});
     return route.fulfill({json:{state:'ready'}});
   });
@@ -1349,7 +1352,7 @@ test('managed Use this model keeps the original review when the Library computer
   await page.getByRole('button',{name:'Use this model',exact:true}).click();
   const sheet=page.getByRole('dialog');
   await sheet.getByRole('button',{name:'Approve and start'}).click();
-  await expect(sheet).toContainText('Skulk can’t reach your Library');
+  await expect(sheet).toContainText(message);
   await sheet.getByRole('button',{name:'Check status'}).click();
   await expect(sheet).toContainText('Ready in Skulk.');
   expect(actions).toEqual(['review','place','status']);

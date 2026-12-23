@@ -19,7 +19,7 @@ async function managed(page:Page, count=5, configured=false){
       return route.fulfill({json:{sovereign_find:'sovereign.find.v1',locations:state.configured?[device,nas]:[],
         default_location_id:state.configured?nas.location_id:null,models,copies:[],jobs:[],next_offset:offset===0?4:null}});
     }
-    if(action==='model-store-host')return route.fulfill({json:{enabled:true,store_host:'studio',storage_access:state.access,dashboard_url:null}});
+    if(action==='library-host')return route.fulfill({json:{state:'ready',name:'studio',storage_access:state.access,revision:3,candidates:[]}});
     if(action==='desktop-find-page')return route.fulfill(state.fail?{status:503,json:{error:'host_unavailable'}}:
       {json:{library:{available:state.available},copy_count:count,copies,jobs:[],next_offset:null}});
     if(action==='desktop-copy-search'){
@@ -102,9 +102,9 @@ for(const configured of [false,true])test('remote storage is visible and read-on
   await expect(page.locator('.sk-saved')).toHaveCount(5);
   await expect(page.getByRole('button',{name:'Back up installed models'})).toHaveCount(0);
   await page.getByRole('button',{name:'Storage',exact:true}).click();
-  await expect(page.getByText('To change storage, open Sovereign on studio.')).toBeVisible();
+  await expect(page.getByText('To change storage, open Sovereign in a browser on studio.')).toBeVisible();
   await expect(page.locator('.sk-storage')).toContainText(configured?'Studio NAS':'Built-in storage');
-  await expect(page.getByRole('button',{name:/Add folder or NAS|Use for new copies|Set up Preserve|Use the model store host/})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:/Add folder or NAS|Use for new copies|Set up Preserve|Use built-in storage/})).toHaveCount(0);
   await expect(page.locator('.sk-pager button')).toHaveCount(0);
   expect(writes).toEqual([]);
 });
@@ -113,7 +113,7 @@ test('remote first use offers Find and names the computer for setup',async({page
   const {state,writes}=await managed(page,0);
   state.access='read';
   await page.goto('/');
-  await expect(page.getByText(/Open Sovereign on studio/)).toBeVisible();
+  await expect(page.getByText(/Use a browser on studio/)).toBeVisible();
   await expect(page.getByRole('button',{name:'Find a model'})).toBeVisible();
   await expect(page.locator('.sk-guided')).toHaveCount(0);
   expect(writes).toEqual([]);
@@ -142,7 +142,7 @@ test('a change of permission discards an unfinished storage selection',async({pa
   await page.getByLabel('Storage name').fill('Old drive');
   state.access='read';
   await page.clock.fastForward(31000);
-  await expect(page.getByText('To change storage, open Sovereign on studio.')).toBeVisible();
+  await expect(page.getByText('To change storage, open Sovereign in a browser on studio.')).toBeVisible();
   await expect(page.getByLabel('Folder path')).toHaveCount(0);
   state.access='manual';
   await page.clock.fastForward(31000);
