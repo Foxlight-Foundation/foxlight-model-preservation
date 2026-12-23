@@ -705,6 +705,7 @@ async def test_server_allows_large_review_responses_and_surfaces_put_refusals(
     server = LibraryServer(None, client, asyncio.get_running_loop())
     server.start()
     try:
+        repositories = [f"publisher/model-version-{i:04d}" for i in range(2500)]
         big_files = [
             {"path": f"shard-{i:04d}.safetensors", "size": 1024} for i in range(4000)
         ]
@@ -714,6 +715,8 @@ async def test_server_allows_large_review_responses_and_surfaces_put_refusals(
             lambda action, _body: (
                 {"files": big_files}
                 if action == "hub-review"
+                else {"organization_repositories": repositories}
+                if action == "pirate-face-search"
                 else {"blob": "x" * 150_000}
             ),
         )
@@ -730,6 +733,15 @@ async def test_server_allows_large_review_responses_and_surfaces_put_refusals(
             )
             assert ok.status_code == 200
             assert len(ok.json()["files"]) == 4000
+
+            listing = await browser.post(
+                server.url + "api/desktop-pirate-face-search",
+                json={"query": "publisher", "listing": "organization"},
+                headers={"X-Preservation-Action": "operator"},
+            )
+            assert listing.status_code == 200
+            assert len(listing.content) > 65536
+            assert listing.json()["organization_repositories"] == repositories
 
             too_big = await browser.post(
                 server.url + "api/desktop-search",

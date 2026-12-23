@@ -69,6 +69,7 @@ LARGE_CONTROL_ACTIONS: Final[frozenset[str]] = frozenset(
         "desktop-adopt-discover",
         "desktop-adopt-review",
         "desktop-hub-review",
+        "desktop-pirate-face-search",
         "desktop-pirate-face-review",
         "desktop-openface-link",
         "desktop-openface-review",
