@@ -170,7 +170,7 @@ async def test_review_and_create_through_operator_screen(monkeypatch) -> None:
     from skulk_capability_sdk.contracts import Startup
 
     from foxlight_preservation_library.contracts import build_manifest
-    from foxlight_preservation_library.server import LibraryServer
+    from foxlight_preservation_library.server import CONTROL_TIMEOUTS, LibraryServer
 
     owner = status()["host"] | {"install_id": "id?&=", "name": "Studio"}
     local = status(local=True)["host"] | {"name": "Office"}
@@ -212,9 +212,13 @@ async def test_review_and_create_through_operator_screen(monkeypatch) -> None:
         body = json.loads(req.content)
         effects.append((path, body))
         if path == "/review":
+            assert req.extensions["timeout"]["read"] == 10
             assert body == target | {"drive_id": "external"}
             return httpx.Response(200, json=review)
         assert path == "/create" and body == confirmed
+        assert (
+            req.extensions["timeout"]["read"] == 30 < CONTROL_TIMEOUTS["library-create"]
+        )
         state.update(state="ready", revision=4, host=owner)
         return httpx.Response(200, json=state)
 

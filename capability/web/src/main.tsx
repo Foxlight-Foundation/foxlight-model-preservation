@@ -235,7 +235,6 @@ function CoreApp() {
   const setupInFind=area==='find'&&integrated&&(setupNeeded||loadError==='library_not_configured');
   const firstRun=page?.library_state==='unconfigured'&&area!=='find';
   const setupScreen=(firstRun||setupNeeded||needsHost(loadError))&&<LibrarySetup failure={loadError||'library_not_configured'}
-    onBrowse={firstRun&&integrated&&!loadError?()=>navigate('find'):undefined}
     retry={async()=>{
       // Read the new destination before requesting a review with its space and location.
       await refresh();

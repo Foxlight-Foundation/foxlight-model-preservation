@@ -57,6 +57,16 @@ async function withDrives(page:Page){
   });
   return writes;
 }
+test('Library setup comes first even if this host supports Find before storage',async({page})=>{
+  const writes=await withDrives(page);
+  await page.route('**/api/library?*',r=>r.fulfill({json:{sovereign_find:'sovereign.find.v1',
+    library_state:'unconfigured',locations:[],models:[],jobs:[],copies:[],next_offset:null}}));
+  await page.goto('/');
+  await expect(page.getByRole('button',{name:'Create Library'})).toBeVisible();
+  await expect(page.getByRole('button',{name:/^(Browse models first|Find)$/})).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
 test('a stale drive choice must be reviewed again and is never replayed',async({page})=>{
   const writes=await withDrives(page);
   await page.route('**/api/library-create',r=>{

@@ -16,6 +16,7 @@ Revision = Annotated[int, Field(ge=0, le=2**53 - 1)]
 Name = Annotated[str, Field(min_length=1, max_length=256)]
 Size = Annotated[int, Field(ge=0)]
 _HOST = "/store/sovereign/host"
+LIBRARY_CREATE_TIMEOUT = 30.0
 
 
 class Target(Contract):
@@ -110,6 +111,7 @@ async def _request[T: Contract](
             _HOST + suffix,
             params=params,
             json=body,
+            timeout=LIBRARY_CREATE_TIMEOUT if suffix == "/create" else http.timeout,
         ) as response:
             if response.status_code in {404, 405}:
                 raise CoreRefused("library_host_update_required")

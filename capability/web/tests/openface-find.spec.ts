@@ -1358,7 +1358,7 @@ for(const [code,message] of [
   expect(actions).toEqual(['review','place','status']);
 });
 
-for(const scenario of ['first use','files changed','source choices unavailable'])test('Library setup resumes the exact Find quantization once, '+scenario,async({page})=>{
+for(const scenario of ['existing session','files changed','source choices unavailable'])test('Library setup resumes the exact Find quantization once, '+scenario,async({page})=>{
   const changed=scenario==='files changed';
   const {state}=await managedFind(page);
   const computer={name:'Studio',install_id:'studio',can_hold:true,online:true,can_pick:false};
@@ -1380,7 +1380,7 @@ for(const scenario of ['first use','files changed','source choices unavailable']
     return r.fulfill({json:{created:true}});
   });
   await page.route('**/api/library?*',r=>r.fulfill({json:{sovereign_find:'sovereign.find.v1',
-    library_state:created||changed?'ready':'unconfigured',model_store:created?'unreachable':null,
+    library_state:created||changed?'ready':undefined,model_store:created?'unreachable':null,
     locations:created?[location]:[],default_location_id:created?location.location_id:null,
     models:[],jobs:[],copies:[],next_offset:null}}));
   if(scenario==='source choices unavailable')await page.route('**/api/desktop-find-page',r=>created?
@@ -1399,7 +1399,7 @@ for(const scenario of ['first use','files changed','source choices unavailable']
       file_count:3,expires_at:Date.now()/1000+600,location_id:location.location_id,free_bytes:drive.free_bytes}});
   });
   await page.reload();
-  await page.getByRole('button',{name:changed?'Find':'Browse models first',exact:true}).click();
+  await page.getByRole('button',{name:'Find',exact:true}).click();
   const search=page.getByRole('searchbox',{name:'Search models'});
   await search.fill('demo');
   const card=page.getByRole('article',{name:repo,exact:true});

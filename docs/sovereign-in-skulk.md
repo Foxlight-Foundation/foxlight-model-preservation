@@ -45,11 +45,10 @@ destination. Changing Skulk's Model Store leaves your Library in place.
    its free space and choose **Create Library**. Sovereign creates a
    **Sovereign Library** folder there. **Choose a folder** is available
    when the browser and capability are both on that computer.
-   You can also select **Browse models first**. When you choose **Keep a copy**,
-   create the Library to return to the review for your selected model and
-   quantization. The download starts only when you confirm.
 5. Open **Find** to get a model, or select an installed model to preserve.
-   Review the selection and destination before you confirm. You can follow
+   If setup interrupts **Keep a copy**, creating the Library takes you back
+   to the same model and quantization for review in that tab. Check the
+   destination and choose **Start download** when ready. You can follow
    the work in **Activity**.
 
 Installing and enabling Sovereign does not start a model download, preserve

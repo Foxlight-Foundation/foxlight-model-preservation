@@ -36,7 +36,7 @@ from .contracts import (
     SharingReferenceInput,
 )
 from .discovery import discovery_control
-from .library_host import LibraryPlacement, library_control
+from .library_host import LIBRARY_CREATE_TIMEOUT, LibraryPlacement, library_control
 from .managed_openface import SCHEMA as OPENFACE_SCHEMA
 from .managed_openface import managed_openface
 from .mirrors import mirror_control, prepared_mirror_kit
@@ -93,7 +93,7 @@ STATIC_ASSET_LIMIT: Final = 2 * 1024 * 1024
 CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     "folder-choose": 630,
     "library-choose": 630,
-    "library-create": 35,
+    "library-create": LIBRARY_CREATE_TIMEOUT + 5,
     "desktop-folder-choose": 610,
     "desktop-library-folder-choose": 610,
     "desktop-adopt-folder-choose": 610,
