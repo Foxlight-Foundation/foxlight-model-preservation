@@ -6,6 +6,11 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Managed Sovereign 1.1.5 and the standalone Library preview explain when
+  a copy needs a base model before saving it. Adapter-only copies keep
+  their Library controls without offering to start them on their own.
+  Find checks for an exact saved selection again before downloading.
+
 - Managed Sovereign 1.1.4 shows only saved copies in the Library on Skulk 2.6.
   Scroll to load more in Library, Activity and Sharing. Previously preserved
   copies remain available. Mirror recovery lives under Sharing.

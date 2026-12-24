@@ -3,6 +3,7 @@ import {Select} from './select';
 
 /** Descriptions are captured claims, independent of integrity and runtime trust. */
 export interface ModelDetails {
+  adapter_kind?:string;library?:string|null;
   description?:string|null;publisher?:string|null;repository?:string|null;base_model?:string|null;
   format?:string|null;quantization?:string|null;workloads?:string[];capabilities?:string[];purposes?:string[];
   context_length?:number|null;languages?:string[];license?:string|null;attribution?:string|null;license_notice?:string|null;runtime_requirements?:string[];
@@ -70,7 +71,7 @@ export function PurposeFilter({id,value,onChange}:{id:string;value:string;onChan
   return <div className="sk-field sk-purpose"><span id={`${id}-label`}>What would you like to do?</span><Select id={id} label="What would you like to do?" value={value} onChange={onChange} options={[{value:'',label:'All model types'},...Object.entries(purposes).map(([key,item])=>({value:key,label:item.label}))]}/></div>;
 }
 /** Human-readable model context, with technical attributes kept available. */
-export function ModelInformation({details,tasks=[],format,quantization,installed=false}:{details?:ModelDetails;tasks?:string[];format?:string;quantization?:string;installed?:boolean}) {
+export function ModelInformation({details,tasks=[],format,quantization,installed=false,adapter=false}:{adapter?:boolean;details?:ModelDetails;tasks?:string[];format?:string;quantization?:string;installed?:boolean}) {
   const fromListing=details?.metadata_source==='source-listing';
   const ids=modelPurposes(details,tasks),known=!['unavailable','partial'].includes(details?.metadata_status??'');
   const workloads=details?.workloads??tasks;
@@ -78,14 +79,17 @@ export function ModelInformation({details,tasks=[],format,quantization,installed
   const inputs=(details?.input_modalities??[]).filter(item=>Object.hasOwn(modalityLabels,item)),outputs=(details?.output_modalities??[]).filter(item=>Object.hasOwn(modalityLabels,item));
   const sources=(details?.claim_sources??[]).filter(item=>Object.hasOwn(sourceLabels,item)),notes=details?.artifact_notes??[];
   return <div className="sk-model-info">
+    {!adapter&&<>
     <div className="sk-purpose-tags">{ids.length?ids.map(id=><span className="sk-tag" key={id}>{purposes[id].label}</span>):<span className="sk-hint">Purpose not described</span>}<Help label="About model descriptions">{fromListing?'These descriptions come from this source’s listing. They do not amend the signed model card or establish registry trust.':'These uses come from the captured model card and structured source information. Additional automated review notes are labeled separately. These descriptions are not tests of quality, safety or compatibility with your device. A signature authenticates the saved information; it does not prove every claim.'}</Help></div>
     <p className="sk-model-description">{description||(installed?'No readable description is available for this installation.':fromListing?'This source has not supplied a readable description. Review its signed model details before downloading.':'This copy has no readable description yet. Its original documents stay with the archive.')}</p>
     {Boolean(inputs.length||outputs.length)&&<div className="sk-model-io" aria-label="Model inputs and outputs">{inputs.length>0&&<span><strong>Works with:</strong> {inputs.map(item=>modalityLabels[item]).join(', ')}</span>}{outputs.length>0&&<span><strong>Produces:</strong> {outputs.map(item=>modalityLabels[item]).join(', ')}</span>}<Help label="About model inputs and outputs">These are input and output types declared in the captured metadata. Understanding a picture and creating a picture are different capabilities. A compatible model app and any required companion files are still needed.</Help></div>}
     {notes.includes('vision-companion-unlisted')?<p className="sk-capability-note" data-tone="live"><span>Image companion not listed · text only unless you add it</span><Help label="About image companion files" title="Companion file">An extra file some models need for a task. Image understanding is reported, but this model reads pictures only with its image companion (an image projector), which is not listed with this download. Without it, a saved copy is for text only. Review the complete download before saving it for use with pictures; a file being available at the original host does not mean it comes with this download.</Help></p>:notes.includes('vision-files-unconfirmed')&&<p className="sk-capability-note">Image understanding is reported. This listing does not confirm which files are needed for picture inputs.</p>}
     {notes.includes('artifact-incomplete')&&<p className="sk-capability-note">Some reported capabilities are marked incomplete for this file version. Review their required files before relying on those capabilities.</p>}
+    </>}
     {details?.attribution&&<p className="sk-meta">Model attribution: {details.attribution}</p>}
     {details?.license_notice&&<p className="sk-hint">License note: {details.license_notice}</p>}
-    <Details summary="About this model">
+    <Details summary={adapter?"About this adapter":"About this model"}>
+      {adapter&&details?.description&&<p>{details.description}</p>}
       {!known&&<p>{installed?'Some installed model details could not be read. Preserve still checks the complete installed record.':fromListing?'Some source details are unavailable. Review the signed model details before downloading.':'Some saved model details could not be read. Your copy is kept; restoring and exporting still perform their usual verification.'}</p>}
       <Row k="Model source">{details?.repository||details?.publisher||'Not listed in the saved metadata'}</Row>
       {details?.base_model&&<Row k="Based on">{details.base_model}</Row>}

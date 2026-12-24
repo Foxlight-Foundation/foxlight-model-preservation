@@ -3,7 +3,7 @@ const web = new URL('../',import.meta.url);
 const target = new URL('public/',web);
 mkdirSync(target,{recursive:true});
 let notices='Third-party notices for the compiled Model Preservation Library interface.\n\n';
-for(const name of ['react','react-dom','scheduler']) {
+for(const name of ['react','react-dom','scheduler','@noble/hashes']) {
   const base=new URL(`node_modules/${name}/`,web);
   const pkg=JSON.parse(readFileSync(new URL('package.json',base),'utf8'));
   notices+=`${name} ${pkg.version}\n${readFileSync(new URL('LICENSE',base),'utf8')}\n\n`;

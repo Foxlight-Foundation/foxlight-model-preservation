@@ -22,7 +22,7 @@ export function FileQuantization({initialPath,askConsent=false,review,busy,onPla
   useEffect(()=>()=>{sequence.current++;},[]);
   const {repository,revision,infohash}=review;
   const paths=selection?.weights.default_files??[];
-  const {checking,openSaved}=useSavedFiles(selection?.weights??null,new Set(paths),infohash);
+  const {openSaved}=useSavedFiles(selection?.weights??null,new Set(paths),infohash);
   const options=weightOptions(review.variants);
   const size=selection?.weights.files.reduce((sum,file)=>sum+(paths.includes(file.path)?file.size_bytes:0),0);
   const label=options.find(option=>option.value===selection?.path)?.label;
@@ -61,7 +61,7 @@ export function FileQuantization({initialPath,askConsent=false,review,busy,onPla
         <button className="sk-btn sk-quiet" disabled={busy} onClick={()=>setConsent(false)}>Cancel</button>
       </div>
     </div>:<QuantizationAction options={options} initiallyOpen={!initialPath} value={selection?.path??''}
-      summary={[label,size?bytes(size):null].filter(Boolean).join(' · ')} onChange={pick} busy={busy||checking||loading}
+      summary={[label,size?bytes(size):null].filter(Boolean).join(' · ')} onChange={pick} busy={busy||loading}
       open={openSaved} keep={keep}/>}
 
   </>;

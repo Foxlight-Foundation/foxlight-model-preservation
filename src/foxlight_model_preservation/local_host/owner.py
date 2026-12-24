@@ -124,6 +124,8 @@ from .openface import OpenFaceDiscovery
 from .openface_sharing import control as openface_sharing_control
 from .presentation import (
     PURPOSE_WORDS,
+    adapter_base,
+    adapter_only,
     captured_card_metadata,
     card_license,
     card_summary,
@@ -4606,6 +4608,12 @@ class LocalOwner:
             download=(recipe, selected_files),
         )
 
+    @staticmethod
+    def _adapter_summary(pinned: hub.HubSnapshot) -> dict[str, JsonValue]:
+        if not adapter_only(item.path for item in pinned.files):
+            return {}
+        return {"adapter": True, "base_model": adapter_base(pinned.base_model)}
+
     def _hub_control(
         self, action: str, body: dict[str, JsonValue]
     ) -> dict[str, JsonValue] | None:
@@ -4736,6 +4744,7 @@ class LocalOwner:
                     "repository": repository,
                     "revision": pinned.revision,
                     "variants": cast(JsonValue, pinned.variants()),
+                    **self._adapter_summary(pinned),
                 }
             if set(body) - {"repository", "revision", "variant"} or not isinstance(
                 repository, str
@@ -4754,6 +4763,7 @@ class LocalOwner:
                 dict[str, JsonValue],
                 {
                     **pinned.view(),
+                    **self._adapter_summary(pinned),
                     "default_files": pinned.default_selection(variant),
                     "dedup": self._dedup_preview(pinned.files),
                 },
@@ -5294,6 +5304,7 @@ class LocalOwner:
                     "license": licence,
                     "task": pinned.task,
                     "library": pinned.library,
+                    **self._adapter_summary(pinned),
                     "gated": pinned.gated,
                     "file_list": "huggingface",
                 },

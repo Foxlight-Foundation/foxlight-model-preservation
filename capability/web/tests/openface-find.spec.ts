@@ -1441,3 +1441,125 @@ for(const scenario of ['existing session','files changed','source choices unavai
     await expect.poll(()=>state.started).toEqual([{plan_id:first,operation_id:expect.any(String),confirmed:true}]);
   }
 });
+
+for(const managed of [false,true]){
+  const mode=managed?'managed':'standalone';
+  const adapterRepo='example/Tiny-LoRA';
+  const paths=['adapter_model.safetensors','adapter_config.json'];
+  const files='hub:'+createHash('sha256').update(JSON.stringify({files:[...paths].sort(),repository:adapterRepo,revision})).digest('hex');
+  const adapter={...savedArchive,name:adapterRepo,saved_selection:{files},
+    details:{repository:adapterRepo,format:'huggingface',metadata_source:'portable-archive',
+      ...(!managed&&{adapter_kind:'lora',base_model:'example/Tiny'})}};
+  async function adapterFixture(page:Page,saved:boolean,full=false){
+    // On a remote HTTP dashboard crypto.subtle is absent.
+    await page.addInitScript(()=>Object.defineProperty(window.crypto,'subtle',{value:undefined}));
+    const state=managed?(await managedFind(page,false,true,false,true)).state:await fixture(page,{downloads:false});
+    const copies=saved?[full?{...adapter,details:{repository:adapterRepo,format:'huggingface',metadata_source:'portable-archive'}}:adapter]:[];
+    const home=()=>({copies,copy_count:copies.length,library:{available:true},jobs:[],next_offset:null,hub_search:true,openface_swarm:false});
+    if(managed)await page.route('**/api/desktop-find-page',r=>r.fulfill({json:home()}));
+    else await page.route('**/api/library*',r=>r.fulfill({json:{host_kind:'sovereign',...home()}}));
+    await page.route('**/api/desktop-copy-search',r=>{
+      const {query}=r.request().postDataJSON();
+      const rows=copies.filter(copy=>!query||copy.name.includes(query)||query.includes('adapter_model.safetensors')||(full&&query.includes('"path":"config.json"')));
+      return r.fulfill({json:{results:rows,stored_total:copies.length,total:rows.length,next_offset:null}});
+    });
+    await page.route('**/api/desktop-held-search',r=>r.fulfill({json:{results:[]}}));
+    await page.route('**/api/desktop-hub-search',r=>r.fulfill({json:{results:[{repository:adapterRepo,name:'Tiny-LoRA',owner:'example',library:'peft',gated:false}]}}));
+    await page.route('**/api/desktop-hub-review',r=>r.fulfill({json:{
+      repository:adapterRepo,revision,library:'peft',variants:[],files:paths.map(path=>({path,size_bytes:1024})),default_files:paths,
+    }}));
+    await page.route('**/api/desktop-plan',r=>{
+      state.plans++;
+      return r.fulfill({json:{kind:'receive',origin:'hub',repository:adapterRepo,revision,name:adapterRepo,size_bytes:2048,
+        location_id:managed?'folder_nas':undefined,files:Object.fromEntries(paths.map(path=>[path,[1024,first]])),plan_id:first,file_count:2,expires_at:Date.now()/1000+600,
+        details:{library:'peft',...(!managed&&{base_model:'example/Tiny'})}}});
+    });
+    await page.goto('/');
+    return {state,copies};
+  }
+
+  test(mode+' a full model with LoRA in the name keeps its launch action',async({page})=>{
+    await adapterFixture(page,true,true);
+    const card=page.locator('.sk-saved').filter({hasText:adapterRepo});
+    await expect(card.getByRole('button',{name:'Use this model'})).toBeVisible();
+    await expect(card).not.toContainText('can’t run on its own');
+  });
+
+  test(mode+' adapter confirmation retries a failed Library check and allows a different revision',async({page})=>{
+    const {state,copies}=await adapterFixture(page,false);
+    await page.getByRole('button',{name:'Find',exact:true}).click();
+    await page.getByRole('searchbox',{name:'Search models',exact:true}).fill('tiny');
+    await page.getByRole('article',{name:adapterRepo}).getByRole('button',{name:'Keep a copy'}).click();
+    const sheet=page.getByRole('dialog');
+    const start=sheet.getByRole('button',{name:'Start download'});
+    await expect(start).toBeVisible();
+    copies.push({...adapter,saved_selection:{files:'hub:'+'a'.repeat(64)}});
+    await page.route('**/api/desktop-copy-search',r=>r.fulfill({status:503,json:{error:'host_unavailable'}}),{times:1});
+    await start.click();
+    await expect(sheet).toContainText('No download started');
+    expect(state.starts).toBe(0);
+    await start.click();
+    await expect.poll(()=>state.starts).toBe(1);
+  });
+
+  test(mode+' adapter Library card explains the dependency and keeps recovery actions',async({page})=>{
+    await adapterFixture(page,true);
+    const card=page.locator('.sk-saved').filter({hasText:adapterRepo});
+    await expect(card).toContainText('LoRA adapter');
+    await expect(card).toContainText('can’t run on its own');
+    await expect(card.getByRole('button',{name:'Use this model'})).toHaveCount(0);
+    await expect(card.getByText('Verification details')).toBeVisible();
+    if(!managed){
+      await expect(card.getByRole('button',{name:'Find base model'})).toBeVisible();
+      await expect(card.getByRole('button',{name:'Back up'})).toBeVisible();
+      await expect(card.getByRole('button',{name:'Restore files'})).toBeVisible();
+    }
+  });
+
+  test(mode+' adapter Find explains the dependency before saving and catches a concurrent completed save',async({page})=>{
+    const {state,copies}=await adapterFixture(page,false);
+    await page.getByRole('button',{name:'Find',exact:true}).click();
+    await page.getByRole('searchbox',{name:'Search models',exact:true}).fill('tiny');
+    const card=page.getByRole('article',{name:adapterRepo});
+    await expect(card).toContainText('LoRA adapter');
+    await card.getByRole('button',{name:'Keep a copy'}).click();
+    const sheet=page.getByRole('dialog');
+    await expect(sheet).toContainText('can’t run on its own');
+    if(!managed)await expect(sheet).toContainText('example/Tiny');
+    copies.push(adapter);
+    await sheet.getByRole('button',{name:'Start download'}).click();
+    await expect(page.getByText('You already have this copy.')).toBeVisible();
+    await expect(page.locator('.sk-saved')).toHaveCount(1);
+    expect(state.starts).toBe(0);
+  });
+
+  test(mode+' adapter exact selection opens from HTTP Find without another plan',async({page})=>{
+    const {state}=await adapterFixture(page,true);
+    await page.getByRole('button',{name:'Find',exact:true}).click();
+    await page.getByRole('searchbox',{name:'Search models',exact:true}).fill('tiny');
+    const card=page.getByRole('article',{name:adapterRepo});
+    await expect(card.getByText(/A version is in your Library/)).toBeVisible();
+    await card.getByRole('button',{name:'Keep a copy'}).click();
+    await card.getByRole('button',{name:'Open in Library'}).click();
+    await expect(page.locator('.sk-saved')).toHaveCount(1);
+    expect(state.plans).toBe(0);
+    expect(state.starts).toBe(0);
+  });
+}
+
+test('an OpenFace archive with adapter files explains the dependency before download',async({page})=>{
+  const state=await fixture(page,{enabled:true,otherSources:false,downloads:false});
+  await page.route('**/api/desktop-openface-search',route=>route.fulfill({json:{results:[row()],next_offset:null}}));
+  await page.route('**/api/desktop-plan',route=>route.fulfill({json:{
+    kind:'receive',origin:'openface',plan_id:first,selection_id:first,name:repo,repository:repo,revision,
+    size_bytes:2048,file_count:2,details:{origin_check:'matches'},expires_at:Date.now()/1000+600,
+    files:['adapter_config.json','adapter_model.safetensors'].map(path=>[repo,revision,path,1024,'sha256:'+second]),
+  }}));
+  await page.goto('/');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  await page.getByRole('button',{name:'Keep a copy',exact:true}).click();
+  const sheet=page.getByRole('dialog');
+  await expect(sheet).toContainText('can’t run on its own');
+  await expect(sheet.getByRole('button',{name:'Start download'})).toBeEnabled();
+  expect(state.starts).toBe(0);
+});

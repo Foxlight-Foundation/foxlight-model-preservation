@@ -1,3 +1,4 @@
+import {sha256} from '@noble/hashes/sha2.js';
 import {createContext,useContext,useEffect,useMemo,useState,type ReactNode} from 'react';
 import {api} from './client';
 import type {ModelDetails} from './model-info';
@@ -99,16 +100,47 @@ function fileKey(repository:string,revision:string,paths:Iterable<string>){
   return JSON.stringify({files,repository,revision});
 }
 
-async function fileId(key:string,torrent:string){
-  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key));
-  const hex=Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+function fileId(key:string,torrent:string){
+  // The capability can run over a private HTTP address without Web Crypto.
+  const hash=sha256(new TextEncoder().encode(key));
+  const hex=Array.from(hash,byte=>byte.toString(16).padStart(2,'0')).join('');
   return (torrent?torrent+':':'')+'hub:'+hex;
 }
 
-export async function defaultSaved(files:Copies,review:{repository:string;revision:string;default_files:string[]},torrent=''){
+/** Check the current host again at confirmation, including saves made on
+ * another computer since Find loaded. Never match on the repository alone. */
+export async function existingSelection(input:Record<string,unknown>,signal?:AbortSignal){
+  const {repository,revision,files,origin}=input;
+  if(input.kind!=='receive')return;
+  let matches:(copy:SavedCopy)=>boolean;
+  if(typeof repository==='string'&&typeof revision==='string'&&Array.isArray(files)&&files.length&&
+    files.every(path=>typeof path==='string')&&(origin==='hub'||origin==='pirateface')){
+    if(origin==='pirateface'&&!input.infohash)return;
+    const id=fileId(fileKey(repository,revision,files),origin==='pirateface'?String(input.infohash):'');
+    matches=copy=>copy.saved_selection?.files===id;
+  }else if(origin==='openface'&&typeof input.selection_id==='string'&&input.selection_id){
+    matches=copy=>copy.saved_selection?.openface===input.selection_id;
+  }else if(origin==='mirror'&&typeof input.manifest==='string'&&input.manifest){
+    matches=copy=>copy.manifest_id===input.manifest;
+  }else if(typeof input.catalog_id==='string'&&typeof input.card_id==='string'&&input.card_id){
+    matches=copy=>copy.saved_selection?.catalog_id===input.catalog_id&&copy.saved_selection?.card_id===input.card_id;
+  }else return;
+  let offset=0;
+  while(!signal?.aborted){
+    const page=await api<{results:SavedCopy[];next_offset:number|null}>('desktop-copy-search',{
+      query:typeof repository==='string'?repository:'',purpose:'',offset
+    },signal).catch(()=>{throw new Error('copy_lookup_failed');});
+    const found=page.results.find(matches);
+    if(found||page.next_offset===null)return found;
+    if(!(page.next_offset>offset))throw new Error('copy_lookup_failed');
+    offset=page.next_offset;
+  }
+}
+
+export function defaultSaved(files:Copies,review:{repository:string;revision:string;default_files:string[]},torrent=''){
   if(!files.size)return false;
   const key=fileKey(review.repository,review.revision,review.default_files);
-  return fileId(key,torrent).then(id=>files.has(id),()=>false);
+  return files.has(fileId(key,torrent));
 }
 
 /** Match only after a review pins the exact files. Never send the Library to a source. */
@@ -116,17 +148,9 @@ export function useSavedFiles(review:{repository:string;revision?:string|null}|n
   const {files,open}=useFindLibrary();
   const key=useMemo(()=>files.size&&review?.revision&&selected.size
     ?fileKey(review.repository,review.revision,selected):null,[files.size,review,selected]);
-  const [result,setResult]=useState<{key:string;torrent:string;id?:string}|null>(null);
-  useEffect(()=>{
-    if(!key)return;
-    let active=true;
-    void fileId(key,torrent).then(id=>{if(active)setResult({key,torrent,id});},
-      ()=>{if(active)setResult({key,torrent});});
-    return()=>{active=false;};
-  },[key,torrent]);
-  const current=result?.key===key&&result.torrent===torrent?result:null;
-  const copy=current?.id?files.get(current.id):undefined;
-  return {checking:Boolean(key&&!current),openSaved:copy?()=>open(copy):undefined};
+  const id=useMemo(()=>key?fileId(key,torrent):null,[key,torrent]);
+  const copy=id?files.get(id):undefined;
+  return {openSaved:copy?()=>open(copy):undefined};
 }
 
 /** A repository alone never identifies a particular copy. */

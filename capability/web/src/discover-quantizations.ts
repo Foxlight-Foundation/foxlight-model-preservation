@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {api} from './client';
 
 type Provider='hub'|'pirate-face';
-export interface Options {repository:string;revision:string;variants:string[];infohash?:string}
+export interface Options {adapter?:boolean;base_model?:string|null;repository:string;revision:string;variants:string[];infohash?:string}
 interface Work {priority:number;read:()=>Promise<void>}
 const queue=new Set<Work>();
 let active=0;

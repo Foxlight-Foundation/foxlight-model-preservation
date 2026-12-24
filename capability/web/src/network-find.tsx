@@ -1,3 +1,4 @@
+import {AdapterNote,adapterHint} from './adapters';
 import {useQuantizations,type Options} from './discover-quantizations';
 import {QuantizationAction,weightOptions,RegistryAction,RegistryPicks} from './quantization';
 import {FileQuantization,type Weights} from './file-quantization';
@@ -313,7 +314,7 @@ function KeepResult({discover,directPirate,group,catalog,source,busy,swarm,pirat
           if(!selected&&variants&&variants.length>1){
             setChoice({kind:'quantization',review:{repository,revision,infohash,variants,files,default_files}});return;
           }
-          const saved=await defaultSaved(library.files,{repository,revision,default_files},infohash);
+          const saved=defaultSaved(library.files,{repository,revision,default_files},infohash);
           if(request!==current.current)return;
           if(saved||!pirateSwarm){
             if(selected&&variants)setChoice({kind:'quantization',review:{repository,revision,infohash,variants,files,default_files},selected,consent:!saved});
@@ -328,7 +329,7 @@ function KeepResult({discover,directPirate,group,catalog,source,busy,swarm,pirat
       if(request!==current.current)return;
       if(selected&&(review.repository!==repository||review.revision!==pinned?.revision||!review.default_files.includes(selected)))throw new Error('hub_file_changed');
       if(!selected&&review.variants.length>1){setChoice({kind:'quantization',review});return;}
-      const showFiles=!review.default_files.length||await defaultSaved(library.files,review);
+      const showFiles=!review.default_files.length||defaultSaved(library.files,review);
       if(request!==current.current)return;
       if(showFiles){
         setChoice(selected?{kind:'quantization',review,selected}:{kind:'hub',review});return;
@@ -366,6 +367,8 @@ function KeepResult({discover,directPirate,group,catalog,source,busy,swarm,pirat
   return <article ref={discovery.ref} className="sk-card sk-result" data-find-id={group.key} aria-label={repository||group.name}>
     <div className="sk-model-head"><Monogram text={initials(group.name)}/><div className="sk-model-title"><h3>{group.name}</h3><p className="sk-meta sk-wrap">{repository||'Origin not stated'}</p><SavedVersion group={group} listed={listed.length>0}/></div></div>
     <p className="sk-hint sk-wrap">{names.join(' · ')}</p>
+    {(options?.adapter||adapterHint(repository||group.name,hub[0]?.library))&&
+      <AdapterNote name={repository||group.name} hint={!options?.adapter&&hub[0]?.library!=='peft'} base={options?.base_model}/>}
     {!registry&&group.listings.length===1&&!hub.length&&!held.length&&<p className="sk-meta sk-wrap">
       {[group.listings[0].format.toUpperCase(),group.listings[0].quantization,group.listings[0].size_bytes?bytes(group.listings[0].size_bytes):null].filter(Boolean).join(' · ')}
     </p>}

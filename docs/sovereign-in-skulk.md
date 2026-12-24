@@ -17,7 +17,7 @@ Installed tests on Mac and Linux covered file operations. The Windows
 capability checks covered installation, settings and restart. For standalone
 Windows installation, see [the signed MSI guide](windows-distribution.md).
 
-## Choosing a Library in the 1.1.4 candidate
+## Choosing a Library in the 1.1.5 candidate
 
 This flow requires a Skulk 2.6 build with independent Library placement.
 Earlier builds use the Model Store computer for the managed Library.

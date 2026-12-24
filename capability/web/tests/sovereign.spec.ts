@@ -117,7 +117,7 @@ test('Keep a copy in the review is the confirmation and stays receive-only',asyn
  const start=page.getByRole('dialog').getByRole('button',{name:'Keep a copy',exact:true});await expect(start).toBeEnabled();
  expect(submitted).toBeNull();await start.click();
  await expect(page.getByRole('heading',{name:'Activity',exact:true})).toBeVisible();
- expect(submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true});
+ await expect.poll(()=>submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true});
 });
 test('a missing signed companion stays browsable with an explained disabled action',async({page})=>{
  let plans=0;
@@ -190,7 +190,7 @@ test('a model under use-restricted terms is kept only after I accept these terms
  await page.screenshot({path:shot('terms-acceptance',info)});
  await accept.getByRole('checkbox',{name:'I accept the Llama 3.1 Community License.'}).check();
  await start.click();
- expect(submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true,accepted_terms:['llama3.1']});
+ await expect.poll(()=>submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true,accepted_terms:['llama3.1']});
 });
 test('plain permissive terms are shown but ask for no acceptance',async({page})=>{
  let submitted:Record<string,unknown>|null=null;
@@ -203,7 +203,7 @@ test('plain permissive terms are shown but ask for no acceptance',async({page})=
  await expect(page.getByLabel('Licence terms').getByRole('checkbox')).toHaveCount(0);
  await expect(page.getByText('Needs your acceptance',{exact:true})).toHaveCount(0);
  await page.getByRole('dialog').getByRole('button',{name:'Keep a copy',exact:true}).click();
- expect(submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true});
+ await expect.poll(()=>submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true});
 });
 
 test('getting listings for the first time shows a loader, not a silent wait',async({page})=>{

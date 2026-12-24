@@ -9,7 +9,7 @@ The managed capability and standalone Library are versioned independently.
 The managed manifest follows the version in `managed/pyproject.toml`. The
 standalone wheel follows `capability/pyproject.toml`.
 
-The 1.1.4 candidate uses the public SDK **1.0.4**, public author
+The 1.1.5 candidate uses the public SDK **1.0.4**, public author
 tools **0.2.5**, owner **0.18.3**, and native kernel **0.7.2**. These are
 immutable published packages. See [the installation guide](../../docs/sovereign-in-skulk.md).
 The managed runtime targets CPython 3.13 on macOS ARM64, glibc Linux x86_64/ARM64

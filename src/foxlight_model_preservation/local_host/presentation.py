@@ -89,6 +89,7 @@ def _bounded(summary: dict[str, JsonValue]) -> dict[str, JsonValue]:
         "metadata_source",
         # The licence decides whether terms must be accepted: never drop it.
         "license",
+        "adapter_kind",
         "purposes",
         "feature_ids",
         "input_modalities",
@@ -267,6 +268,29 @@ def search_words(summary: dict[str, JsonValue]) -> str:
     )
 
 
+def adapter_only(paths: Iterable[str]) -> bool:
+    """Identify a root PEFT adapter without standalone model weights."""
+    names = {path.lower() for path in paths}
+    weights = {
+        name for name in names if name.endswith((".safetensors", ".bin", ".gguf"))
+    }
+    return (
+        "adapter_config.json" in names
+        and "config.json" not in names
+        and bool(weights)
+        and weights <= {"adapter_model.safetensors", "adapter_model.bin"}
+    )
+
+
+def adapter_base(value: object) -> str | None:
+    """Only display a repository ID, never a training machine's local path."""
+    if isinstance(value, str) and re.fullmatch(
+        r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", value
+    ):
+        return value
+    return None
+
+
 def manifest_summary(manifest: PMFManifest) -> dict[str, JsonValue]:
     """Describe common PMF metadata even when no ecosystem profile is understood."""
     member = next(
@@ -316,6 +340,28 @@ def copy_metadata(
         manifest = verify_pmf_manifest(envelope, trust, manifest_id)
         summary = manifest_summary(manifest)
         searchable = manifest.model_dump_json()
+        if len(manifest.members) == 1:
+            files = {item.path: item for item in manifest.members[0].files}
+            config = files.get("adapter_config.json")
+            if config and adapter_only(files):
+                summary["adapter_kind"] = "adapter"
+                # Bounded metadata only. Keep the adapter warning even if the
+                # original training configuration is malformed or unavailable.
+                if config.size <= 64 * 1024:
+                    try:
+                        with open_file(root, object_path(config.sha256)) as stream:
+                            raw = stream.read(config.size + 1)
+                        if len(raw) == config.size and digest(raw) == config.sha256:
+                            parsed = strict_json(raw)
+                            if isinstance(parsed, dict):
+                                if parsed.get("peft_type") == "LORA":
+                                    summary["adapter_kind"] = "lora"
+                                summary["base_model"] = adapter_base(
+                                    parsed.get("base_model_name_or_path")
+                                )
+                    except (ValueError, OSError, RecursionError):
+                        pass
+                return _bounded(summary), searchable
         for profile in manifest.profiles:
             if (
                 profile.profile_id != "skulk.retained-card.v1"
