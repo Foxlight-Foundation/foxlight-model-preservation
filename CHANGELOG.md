@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Folders on a macOS network share can be set up as a Library. The share's
+  64-bit file numbers no longer exceed what the state files can keep.
+
+- Sharing on Windows finds a port even when the system has reserved a block of
+  neighbouring ones, as Hyper-V does.
+
 - Core can separately review and approve exact OpenFace mappings of files
   already held by a mirror, with native piece checks and no missing-file
   downloads. Matching Pirate Face mappings share one upload handle and
