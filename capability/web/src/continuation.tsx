@@ -6,7 +6,7 @@ interface Tail<T> {key:string;pages:T[];failed:boolean}
 /** The first batch remains live. Only append while this list is near the viewport. */
 export function useContinuation<T extends Slice>(
   key:string, first:number|null|undefined, read:(offset:number,signal:AbortSignal)=>Promise<T>,
-  label:string,
+  label:string, needsRefresh?:(page:T)=>boolean,
 ){
   const [tail,setTail]=useState<Tail<T>>({key,pages:[],failed:false});
   const edge=useRef<HTMLDivElement>(null);
@@ -42,6 +42,29 @@ export function useContinuation<T extends Slice>(
     observer.observe(element);
     return ()=>{controller.abort();observer.disconnect();};
   },[key,offset,failed]);
+  // Keep loaded jobs live even if the first page's IDs and cursor never change.
+  // Only read batches with active jobs. Never prefetch the rest of the history.
+  useEffect(()=>{
+    if(first==null||tail.key!==key||!needsRefresh||!tail.pages.some(needsRefresh))return;
+    const controller=new AbortController();
+    const {signal}=controller;
+    const loaded=tail.pages;
+    async function refresh(){
+      const updated=await Promise.all(loaded.map(async(batch,index)=>{
+        const cursor=index===0?first:loaded[index-1].next_offset;
+        if(cursor==null||!needsRefresh?.(batch))return batch;
+        try{
+          const value=await latest.current(cursor,signal);
+          // Keep the original cursor chain until the head changes.
+          return {...value,next_offset:batch.next_offset};
+        }catch{return batch;} // Retain the current card and retry on the next tick.
+      }));
+      if(!signal.aborted)setTail(current=>current.key===key&&current.pages===loaded?
+        {...current,pages:updated}:current);
+    }
+    const timer=setTimeout(()=>void refresh(),2000);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  },[key,first,tail.key,tail.pages,needsRefresh]);
   const sentinel=offset==null?null:failed?
     <div className="sk-pager" role="alert">Couldn’t load more {label}.
       <button className="sk-btn sk-outline" onClick={()=>setTail(current=>({...current,failed:false}))}>Try again</button>

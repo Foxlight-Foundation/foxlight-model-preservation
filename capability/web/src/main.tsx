@@ -71,6 +71,7 @@ function nextSlice(page:Page,area:Area){
   return relevant?page.next_offset:null;
 }
 
+const hasActiveJobs=(page:Page)=>page.jobs.some(active);
 function usePreservationList(head:Page|null,area:Area,paused:boolean){
   const key=JSON.stringify([area,head?.library_state,head?.locations.map(l=>l.location_id),
     head?.copies.map(c=>c.copy_id),head?.public_copies?.map(c=>c.copy_id),
@@ -79,7 +80,7 @@ function usePreservationList(head:Page|null,area:Area,paused:boolean){
     async(offset,signal)=>{
       const value=await api<Page>(`library?offset=${offset}`,undefined,signal);
       return {...value,next_offset:nextSlice(value,area)};
-    },area==='activity'?'activity':'copies');
+    },area==='activity'?'activity':'copies',hasActiveJobs);
   if(!head||!pages.length)return {page:head,sentinel};
   const all=[head,...pages];
   const page={...head,

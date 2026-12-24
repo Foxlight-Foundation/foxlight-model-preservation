@@ -281,3 +281,27 @@ test('mirror recovery is still available from Sharing without mixing holdings in
   await page.getByRole('button',{name:'Sharing',exact:true}).click();
   await expect(page.getByRole('article',{name:/MirrorOnly/})).toBeVisible();
 });
+
+for(const find of [true,false])test('loaded Activity batches update when an older job finishes in '+(find?'Find':'preservation'),async({page})=>{
+  const {writes}=await managed(page);
+  let finished=false;
+  await page.route(find?'**/api/desktop-find-page':'**/api/library?offset=*',route=>{
+    const offset=find?route.request().postDataJSON().offset:Number(new URL(route.request().url()).searchParams.get('offset'));
+    const jobs=Array.from({length:12},(_,i)=>({
+      job_id:String(i).padStart(32,'0'),kind:find?'receive':'check',name:'example/Job-'+i,model_id:'example/Job-'+i,
+      stage:'check',state:i===11&&!finished?'running':'succeeded',created_at:1,updated_at:1,bytes_hashed:0,bytes_copied:0,
+    })).slice(offset,offset+4);
+    return route.fulfill({json:{sovereign_find:'sovereign.find.v1',locations:[device],models:[],copies:[],jobs,next_offset:offset<8?offset+4:null}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'Activity',exact:true}).click();
+  const cards=page.locator('.sk-job');
+  for(const index of [3,7,11])await cards.nth(index).scrollIntoViewIfNeeded();
+  const last=cards.filter({hasText:'example/Job-11'});
+  await expect(last).toContainText('example/Job-11');
+  await expect(last).not.toContainText(/done/i);
+  finished=true;
+  await expect(last).toContainText(/done/i,{timeout:8000});
+  await expect(cards).toHaveCount(12);
+  expect(writes).toEqual([]);
+});

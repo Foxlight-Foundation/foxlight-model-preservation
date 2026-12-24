@@ -155,6 +155,7 @@ function openFaceSummary(review:Review){
 const needsOriginAck=(review:{origin?:string;details?:unknown}|null)=>Boolean(review&&(review.origin==='mirror'||review.origin==='openface'||review.origin==='pirateface')&&(review.details as {origin_check?:string}|undefined)?.origin_check!=='matches');
 type ManagedArea='find'|'library'|'activity';
 interface ManagedView {settingUp:boolean;unconfigured:boolean;onSetup:()=>void;computer?:string|null;area:ManagedArea;defaultId:string|null;location?:Location;emptyActivity:ReactNode;emptyLibrary:ReactNode;navigate:(next:ManagedArea)=>void}
+const hasRunningJobs=(page:LocalPage)=>page.jobs.some(running);
 function readLibrary(offset:number,managed:boolean){
   return managed?api<LocalPage>('desktop-find-page',{offset}):api<LocalPage>(`library?offset=${offset}`);
 }
@@ -380,7 +381,7 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
   const activityTail=useContinuation<LocalPage>(
     JSON.stringify([area,page?.jobs.map(j=>j.job_id),page?.next_offset]),
     embedded&&area==='activity'?page?.next_offset:null,
-    (offset,signal)=>api<LocalPage>('desktop-find-page',{offset},signal),'activity');
+    (offset,signal)=>api<LocalPage>('desktop-find-page',{offset},signal),'activity',hasRunningJobs);
   const jobs=distinct([...(page?.jobs??[]),...activityTail.pages.flatMap(batch=>batch.jobs)],j=>j.job_id);
   const active=jobs.filter(running),copies=page?.copies??[];
   // Asked once, on the newest finished save, while sharing is off.
