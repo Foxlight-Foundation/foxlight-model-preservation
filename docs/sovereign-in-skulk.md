@@ -1,9 +1,9 @@
 # Use Sovereign in Skulk
 
 Sovereign adds a model library, guided preservation and recovery, sharing
-controls and an Activity view to Skulk. This is the managed application:
-Skulk Core owns its model storage and durable jobs; the capability owns its
-interface and submits only the actions you review.
+controls and an Activity view to Skulk. The Sovereign Library keeps the
+copies you save. Skulk's Model Store manages models for inference. Each can
+live on its own computer and drive.
 
 ## Before you install
 
@@ -17,26 +17,20 @@ Installed tests on Mac and Linux covered file operations. The Windows
 capability checks covered installation, settings and restart. For standalone
 Windows installation, see [the signed MSI guide](windows-distribution.md).
 
-For managed preservation, use a Mac or Linux computer as the store owner.
-The Windows capability can open on a different computer in that cluster
-when the host supports forwarding. Windows cannot own the managed
-preservation journal. For a Windows-only setup, use the
-[standalone app](windows-distribution.md). Changing the store setting
-does not move a Library. Keep your previous store and backups available.
+## Choosing a Library in the 1.1.6 candidate
 
-Skulk's plugin service must be ready on the computer where you install
-Sovereign. On hosts with preservation forwarding, you can open it on another
-computer in the same cluster as your model store. Skulk forwards requests to
-the store owner, where the files and signing key stay. On older hosts open
-Sovereign on the store owner itself.
+This flow requires a Skulk 2.6 build with independent Library placement.
+Earlier builds use the Model Store computer for the managed Library.
 
-If Sovereign can't reach the store, make sure Skulk is running on the store
-computer and both computers belong to the same cluster. A shared network
-drive alone does not connect two clusters. Open Sovereign in the cluster
-that owns the store or choose a local cluster store in Skulk Settings.
-Choose **Try again** to reload the Library. This does not repeat a write.
-You need enough storage for your copies. You can preserve files without a GPU
-or a running model.
+Install Sovereign on any supported computer in the cluster. A Mac or Linux
+computer running Skulk can hold the Library, even if the capability runs
+elsewhere. You can open Sovereign from Windows and use the same Library.
+For a Windows-only setup, use the [standalone app](windows-distribution.md).
+
+Connect the external drive or mount the network share on the computer
+where you want the Library. Skulk must be able to create a private folder
+there. If you already have a Library, check **Storage** for its computer and
+destination. Changing Skulk's Model Store leaves your Library in place.
 
 ## Install and open
 
@@ -47,14 +41,20 @@ or a running model.
 3. Open the **Sovereign** application surface. Keep the default local Skulk API
    address unless this host uses a different local API port. The configuration
    accepts only a loopback HTTP address.
-4. Check where new copies will go. With Sovereign 1.1 on Skulk 2.6, choose
-   **Use the model store host** to keep them on the computer that runs
-   the store. That can be this computer or another one in your cluster.
-   Check the available space there. Changing the destination leaves earlier
-   copies where they are.
-5. Open **Find** to get a model, or select an installed model to preserve.
-   Review the selection and destination before you confirm. You can follow
+4. For a new Library, select a drive under the computer you want. Check
+   its free space and choose **Create Library**. Sovereign creates a
+   **Sovereign Library** folder there. **Choose a folder** is available
+   when the browser and capability are both on that computer.
+5. Open **Find** and choose **Keep a copy** on a model you want.
+   If setup interrupts **Keep a copy**, creating the Library takes you back
+   to the same model and quantization for review in that tab. Check the
+   destination and choose **Start download** when ready. You can follow
    the work in **Activity**.
+
+**Your Library** shows copies saved in Sovereign. Installing a model in
+Skulk alone does not add it to this list. Older copies saved with **Preserve**
+remain available. Scroll to load more copies, activity or sharing entries.
+To recover a retained mirror copy, open **Sharing**.
 
 Installing and enabling Sovereign does not start a model download, preserve
 anything, publish model files or start sharing. Those are separate reviewed
@@ -77,8 +77,8 @@ listings only** to pause automatic updates in this view.
 2. Choose **Keep a copy**. Use **Versions and files** to change the selection.
    Check the size and terms, then choose **Start download** when ready.
    If you already have that exact selection, choose **Open in Library**.
-3. When Activity shows the save is complete, open **Library**. Under
-   **Saved from Find**, choose **Use this model** on the copy you want.
+3. When Activity shows the save is complete, open **Library** and
+   choose **Use this model** on the copy you want.
 4. Check the model name. Choose **Use in Skulk** for a matching registry
    copy or **Approve and start** to add a Library-signed copy as a custom
    model on this cluster. If the registry already uses the same name,
@@ -100,10 +100,9 @@ The computer running the model may need temporary disk space for the files.
 Keep the Library drive connected. If a computer with a compatible engine
 is unavailable, connect one or use **Find other versions**.
 
-When the store is remote, the host uses its connection to save new copies
-in your selected Sovereign folder. Check that folder in **Storage** if a
-save stops. If the host belongs to a different cluster, open Sovereign in
-the cluster that owns the store. Keep the local API setting on this computer.
+The Library computer downloads new copies to your selected Sovereign
+folder. Check that folder in **Storage** if a save stops. Keep the local
+API setting on the computer running the capability.
 
 ## Keep a recovery kit
 
@@ -135,17 +134,27 @@ access to your archive.
 
 To check what you are sharing, open **Sharing**. Use **Stop sharing** for
 one offer or **Stop all on OpenFace** to withdraw every OpenFace offer.
-If the store is unreachable, reconnect and check the sharing status again.
-Keep the model store host available until it confirms the change. Your
+If the Library is unreachable, reconnect and check the sharing status again.
+Keep the Library computer available until it confirms the change. Your
 saved copies stay in the Library.
+
+## Storage and disconnections
+
+Open **Storage** on any computer to see where copies go. On the Library
+computer, choose **Add storage** to select another drive for new copies.
+Earlier copies stay where they are. **Keep a copy** uses the selected destination.
+
+If the computer is offline, start Skulk there and check that both computers
+belong to the same cluster. If the drive is unavailable, reconnect it and
+check **Storage**. Refreshing checks the current location without repeating
+a download or choosing a different drive.
 
 ## If setup is not ready
 
 - **Plugin service is absent:** finish the normal Plugins service setup on this host.
 - **Core API is unavailable:** check Skulk is running locally and the configured
   loopback API port is correct. Do not enter a remote machine address.
-- **No model to preserve:** choose a locally installed model, follow a reviewed
-  source, or inspect an existing recovery kit; installation does not download models.
+- **Empty Library** — Choose **Find a model** to save your first copy, or open a recovery kit.
 - **Not enough archive space:** choose an appropriate local/mounted destination
   and review the required bytes. Installing Sovereign does not reserve storage.
 - **Work was interrupted:** inspect Activity and the retained outcome before a

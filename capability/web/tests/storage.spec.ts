@@ -69,7 +69,7 @@ test('offline default never falls back and does not block copies on other storag
   expect(planned).toEqual({kind:'check',location_id:'device',copy_id:copy.copy_id});
   await page.getByRole('button',{name:'Storage',exact:true}).click();
   await page.getByRole('button',{name:'Use for new copies',exact:true}).click();
-  await expect(page.getByText('Private · Destination for new copies',{exact:true})).toBeVisible();
+  await expect(page.getByText('Sovereign Library · New copies go here',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Library',exact:true}).click();
   await expect(page.getByRole('button',{name:'Preserve',exact:true})).toBeEnabled();
 });
@@ -104,7 +104,7 @@ test('unavailable native chooser keeps manual folder entry available',async({pag
   await page.goto('/');
   await page.getByRole('button',{name:'Use a folder or NAS'}).click();
   await page.getByRole('button',{name:'Choose folder',exact:true}).click();
-  await expect(page.getByText(/Open Sovereign on the computer with your model store/)).toBeVisible();
+  await expect(page.getByText(/Open Sovereign on your Library computer/)).toBeVisible();
   await page.getByLabel('Folder path').fill('/mnt/mydrive/private');
   await expect(page.getByRole('button',{name:'Review storage'})).toBeEnabled();
 });

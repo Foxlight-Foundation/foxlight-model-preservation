@@ -16,9 +16,9 @@ export function WorkingSpaceReview({value,destination,blocked}:{value:WorkingSpa
     {destination&&<Row k="Save to">{destination}</Row>}
     {value.required_free_bytes!=null&&<>
       <Row k="Free space needed while saving">{bytes(value.required_free_bytes)}</Row>
-      <Row k="Free space in this Library">{value.free_bytes==null?'Unknown':bytes(value.free_bytes)}</Row>
+      <Row k="Free on the Library drive">{value.free_bytes==null?'Unknown':bytes(value.free_bytes)}</Row>
       {insufficientWorkingSpace(value)
-        ?<Callout tone="warn">There isn’t enough space in this Library. Free up space here or choose a smaller model, then review again. No download has started.</Callout>
+        ?<Callout tone="warn">There isn’t enough space on the Library drive. Free up {bytes(value.required_free_bytes-(value.free_bytes??0))} more or choose a smaller model. No download has started.</Callout>
         :<p className="sk-hint">The download and the saved copy use the same Library space. You only need room for one copy and a little extra while saving.</p>}
     </>}
   </>;

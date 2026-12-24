@@ -50,6 +50,7 @@ class FakeHub:
             "pytorch_model.bin": (b"same weights again", True),
             "README.md": (b"# tiny\n", False),
         }
+        self.config: dict[str, object] = {}
         self.raw_override: dict[str, bytes] = {}
         self.requests: list[str] = []
         hub_state = self
@@ -91,6 +92,7 @@ class FakeHub:
                         "gated": False,
                         "pipeline_tag": "text-generation",
                         "library_name": "transformers",
+                        "config": hub_state.config,
                         "cardData": {"license": "apache-2.0"},
                         "siblings": [
                             _sibling(name, data, lfs=lfs)
@@ -893,3 +895,117 @@ def test_mixed_listing_uses_only_signed_paths(tmp_path, monkeypatch, mismatch):
             assert review["listing"]["card_id"] == card.card_id
     finally:
         owner.close()
+
+
+def test_draft_only_from_pinned_and_saved_config(
+    tmp_path: Path, fake_hub: FakeHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve_origin(monkeypatch, fake_hub)
+    fake_hub.config = {"architectures": ["DFlash2DraftModel"]}
+    fake_hub.files["config.json"] = (json.dumps(fake_hub.config).encode(), False)
+    owner = LocalOwner(tmp_path / "owner")
+    try:
+        hint = owner.control("hub-review", {"repository": REPO, "discovery": True})
+        assert hint["draft_only"] is True
+        review = owner.control("hub-review", {"repository": REPO})
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "receive",
+                "origin": "hub",
+                "repository": REPO,
+                "revision": REVISION,
+                "files": review["default_files"],
+            },
+        )
+        assert plan["details"]["draft_only"] is True
+        job = _finish(
+            owner,
+            owner.control(
+                "start",
+                {
+                    "plan_id": plan["plan_id"],
+                    "operation_id": str(uuid.uuid4()),
+                    "confirmed": True,
+                },
+            ),
+        )
+        assert job["state"] == "succeeded"
+    finally:
+        owner.close()
+    fake_hub.requests.clear()
+    owner = LocalOwner(tmp_path / "owner")
+    try:
+        saved = owner.control("copy-search", {"query": "draft"})
+        assert saved["results"][0]["details"]["draft_only"] is True
+        assert not fake_hub.requests
+    finally:
+        owner.close()
+
+
+def test_adapter_save_describes_base_and_supports_existing_managed_search(
+    tmp_path: Path, fake_hub: FakeHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve_origin(monkeypatch, fake_hub)
+    fake_hub.files = {
+        "adapter_config.json": (
+            b'{"peft_type":"LORA","base_model_name_or_path":"Example/Base"}',
+            False,
+        ),
+        "adapter_model.safetensors": (WEIGHTS, True),
+    }
+    owner = LocalOwner(tmp_path / "adapter")
+    try:
+        hint = owner.control("hub-review", {"repository": REPO, "discovery": True})
+        assert hint["adapter"] is True
+        review = owner.control("hub-review", {"repository": REPO})
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "receive",
+                "origin": "hub",
+                "repository": REPO,
+                "revision": REVISION,
+                "files": review["default_files"],
+            },
+        )
+        assert plan["details"]["adapter"] is True
+        job = _finish(
+            owner,
+            owner.control(
+                "start",
+                {
+                    "plan_id": plan["plan_id"],
+                    "operation_id": str(uuid.uuid4()),
+                    "confirmed": True,
+                },
+            ),
+        )
+        assert job["state"] == "succeeded"
+        query = '"path":"adapter_config.json" "path":"adapter_model.'
+        row = owner.control("copy-search", {"query": query})["results"][0]
+        assert row["details"]["adapter_kind"] == "lora"
+        assert row["details"]["base_model"] == "Example/Base"
+        assert (
+            owner.control("copy-search", {"query": '"path":"config.json"'})["total"]
+            == 0
+        )
+        assert row["saved_selection"]["files"].startswith("hub:")
+    finally:
+        owner.close()
+
+
+def test_adapter_classification_does_not_hide_models_or_expose_private_paths() -> None:
+    from foxlight_model_preservation.local_host.presentation import (
+        adapter_base,
+        adapter_only,
+    )
+
+    paths = ["adapter_config.json", "adapter_model.bin"]
+    assert adapter_only(paths)
+    assert not adapter_only([*paths, "model.safetensors"])
+    assert not adapter_only([*paths, "weights.gguf"])
+    assert not adapter_only([*paths, "config.json"])
+    assert adapter_base("/home/user/my-model") is None
+    assert adapter_base("../model") is None
+    assert adapter_base("Example/Base-1") == "Example/Base-1"

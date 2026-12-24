@@ -6,6 +6,28 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Sovereign 1.1.6 preview keeps your place in Find when you visit Activity.
+  Stop a search without losing results, track an active save on its model,
+  and return to the exact copy in Library. Find tools explain their actions
+  on hover or keyboard focus.
+- Both interfaces show available space on the Library drive, describe model
+  uses in more detail and identify confirmed DFlash2 drafts. The Skulk
+  capability explains which copies can be shared.
+
+- Managed Sovereign 1.1.5 and the standalone Library preview explain when
+  a copy needs a base model before saving it. Adapter-only copies keep
+  their Library controls without offering to start them on their own.
+  Find checks for an exact saved selection again before downloading.
+
+- Managed Sovereign 1.1.4 shows only saved copies in the Library on Skulk 2.6.
+  Scroll to load more in Library, Activity and Sharing. Previously preserved
+  copies remain available. Mirror recovery lives under Sharing.
+
+- Managed Sovereign 1.1.3 can choose a computer and drive for the Library
+  independently of Skulk’s Model Store on compatible Skulk 2.6 builds.
+  Storage shows that destination across the cluster. The standalone app
+  continues to manage its Library independently.
+
 - In Sovereign, **Sharing → OpenFace** shows the models you choose to share
   there. Check for an exact match, review the files and stop one or all
   OpenFace shares without deleting your backups. Requires a matching standalone

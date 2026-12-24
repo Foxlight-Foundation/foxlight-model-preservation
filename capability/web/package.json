@@ -1,7 +1,7 @@
 {
   "name": "foxlight-preservation-library-ui",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.1.6",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -11,6 +11,7 @@
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@noble/hashes": "2.0.1",
     "react": "^19.2.4",
     "react-dom": "^19.2.4"
   },

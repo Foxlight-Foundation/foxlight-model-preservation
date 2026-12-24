@@ -42,7 +42,10 @@ class Settings(Contract):
     skulk_api_url: str = Field(
         default="http://127.0.0.1:52415",
         max_length=256,
-        description="Local Skulk Core authority on the model-store-owning host.",
+        description=(
+            "Skulk address on this computer. Skulk connects to your Sovereign "
+            "Library automatically, even when it’s on another computer."
+        ),
     )
 
     @field_validator("skulk_api_url")
@@ -202,7 +205,7 @@ class CopyResult(Contract):
     member_count: int | None = Field(default=None, ge=1)
 
 
-BUNDLE_VERSION = "1.1.2"
+BUNDLE_VERSION = "1.1.6"
 """Managed bundle version checked against the managed runtime recipe."""
 
 

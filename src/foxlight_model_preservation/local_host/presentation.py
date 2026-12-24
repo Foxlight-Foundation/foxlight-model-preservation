@@ -80,15 +80,41 @@ def _strings(value: JsonValue, *, max_items: int | None = 8) -> list[str]:
     ]
 
 
+# Public evidence for this exact conversion, separate from local runtime
+# support and from claims attached to the signed artifact. No network lookup.
+# https://huggingface.co/mlx-community/GLM-4.7-Flash-4bit
+# https://huggingface.co/zai-org/GLM-4.7-Flash (SWE-bench Verified)
+def upstream_coding(repository: object) -> str | None:
+    """Return the evaluated parent when the specific derivative is documented."""
+    if repository == "mlx-community/GLM-4.7-Flash-4bit":
+        return "zai-org/GLM-4.7-Flash"
+    return None
+
+
 def _bounded(summary: dict[str, JsonValue]) -> dict[str, JsonValue]:
     # Search returns up to 24 cards inside the existing 64 KiB control limit.
     # Excerpts may be omitted; the complete original metadata remains archived.
+    parent = upstream_coding(summary.get("repository"))
+    purposes = _strings(summary.get("purposes"))
+    if (
+        parent
+        and "chat" in purposes
+        and not (summary.get("adapter_kind") or summary.get("draft_only"))
+    ):
+        summary = {
+            **summary,
+            "upstream_coding": parent,
+            "purposes": cast(JsonValue, list(dict.fromkeys([*purposes, "coding"]))),
+        }
     result: dict[str, JsonValue] = {}
     for key in (
         "metadata_status",
         "metadata_source",
         # The licence decides whether terms must be accepted: never drop it.
         "license",
+        "adapter_kind",
+        "draft_only",
+        "upstream_coding",
         "purposes",
         "feature_ids",
         "input_modalities",
@@ -111,6 +137,8 @@ def _bounded(summary: dict[str, JsonValue]) -> dict[str, JsonValue]:
         "analysis_notes",
     ):
         value = summary.get(key)
+        if key in {"draft_only", "upstream_coding"} and not value:
+            continue
         if len(json.dumps({**result, key: value}, separators=(",", ":"))) <= 1536:
             result[key] = value
     return result
@@ -267,6 +295,29 @@ def search_words(summary: dict[str, JsonValue]) -> str:
     )
 
 
+def adapter_only(paths: Iterable[str]) -> bool:
+    """Identify a root PEFT adapter without standalone model weights."""
+    names = {path.lower() for path in paths}
+    weights = {
+        name for name in names if name.endswith((".safetensors", ".bin", ".gguf"))
+    }
+    return (
+        "adapter_config.json" in names
+        and "config.json" not in names
+        and bool(weights)
+        and weights <= {"adapter_model.safetensors", "adapter_model.bin"}
+    )
+
+
+def adapter_base(value: object) -> str | None:
+    """Only display a repository ID, never a training machine's local path."""
+    if isinstance(value, str) and re.fullmatch(
+        r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", value
+    ):
+        return value
+    return None
+
+
 def manifest_summary(manifest: PMFManifest) -> dict[str, JsonValue]:
     """Describe common PMF metadata even when no ecosystem profile is understood."""
     member = next(
@@ -316,6 +367,53 @@ def copy_metadata(
         manifest = verify_pmf_manifest(envelope, trust, manifest_id)
         summary = manifest_summary(manifest)
         searchable = manifest.model_dump_json()
+        if len(manifest.members) == 1:
+            files = {item.path: item for item in manifest.members[0].files}
+            # Re-read the signed member’s small configuration for older saves.
+            # A repository name alone cannot establish a draft-only artifact.
+            model_config = files.get("config.json")
+            if (
+                model_config
+                and model_config.size <= 64 * 1024
+                and not any(path.lower().endswith(".gguf") for path in files)
+            ):
+                try:
+                    with open_file(root, object_path(model_config.sha256)) as stream:
+                        raw = stream.read(model_config.size + 1)
+                    if (
+                        len(raw) == model_config.size
+                        and digest(raw) == model_config.sha256
+                    ):
+                        config_data = strict_json(raw)
+                        if isinstance(config_data, dict) and config_data.get(
+                            "architectures"
+                        ) == ["DFlash2DraftModel"]:
+                            summary["draft_only"] = True
+                            return _bounded(
+                                summary
+                            ), searchable + " DFlash2 draft model"
+                except (ValueError, OSError, RecursionError, PreservationError):
+                    pass
+            config = files.get("adapter_config.json")
+            if config and adapter_only(files):
+                summary["adapter_kind"] = "adapter"
+                # Bounded metadata only. Keep the adapter warning even if the
+                # original training configuration is malformed or unavailable.
+                if config.size <= 64 * 1024:
+                    try:
+                        with open_file(root, object_path(config.sha256)) as stream:
+                            raw = stream.read(config.size + 1)
+                        if len(raw) == config.size and digest(raw) == config.sha256:
+                            parsed = strict_json(raw)
+                            if isinstance(parsed, dict):
+                                if parsed.get("peft_type") == "LORA":
+                                    summary["adapter_kind"] = "lora"
+                                summary["base_model"] = adapter_base(
+                                    parsed.get("base_model_name_or_path")
+                                )
+                    except (ValueError, OSError, RecursionError):
+                        pass
+                return _bounded(summary), searchable
         for profile in manifest.profiles:
             if (
                 profile.profile_id != "skulk.retained-card.v1"

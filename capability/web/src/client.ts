@@ -4,7 +4,7 @@ export interface Location {location_id:string; label:string; purpose:'private'|'
 export interface Model {model_id:string; generation_id:string; size_bytes:number; verification:string;details?:ModelDetails}
 export interface Copy {copy_id:string; model_id:string; location_id:string; manifest_id:string; audience:'private'|'public'; size_bytes:number; checked_at:number; member_count:number; publisher_key_ids?:string[]}
 export interface Job {job_id:string; operation_id:string; plan_id:string; kind:string; model_id:string; state:string; stage:string; created_at:number; bytes_copied:number; bytes_hashed:number; expected_manifest_id:string|null; copy_id:string|null; error_code:string|null; location_id?:string|null; sharing_policy?:{peer_private?:boolean;public_network:boolean;duration_seconds:number;upload_limit_bytes:number;upload_rate_bytes:number;advertised_url:string|null}|null; sharing?:{handoff_sha256?:string|null;ready:boolean;listen_port:number;charged_bytes:number;accounting:string;connected_peers:number;metainfo_sha256?:string|null}|null}
-export interface Page {managed_storage?:boolean;sovereign_find?:string; default_location_id?:string|null; locations:Location[]; models:Model[]; copies:Copy[]; jobs:Job[]; uploads?:Upload[]; public_copies?:Copy[]; publishing?:Location|null; bittorrent_available?:boolean; temporary_work_jobs?:string[]; next_offset:number|null;copy_details?:Record<string,ModelDetails>}
+export interface Page {library_state?:'unconfigured'|'ready';model_store?:'connected'|'unreachable'|'not_configured'|null;managed_storage?:boolean;sovereign_find?:string; default_location_id?:string|null; locations:Location[]; models:Model[]; copies:Copy[]; jobs:Job[]; uploads?:Upload[]; public_copies?:Copy[]; publishing?:Location|null; bittorrent_available?:boolean; temporary_work_jobs?:string[]; next_offset:number|null;copy_details?:Record<string,ModelDetails>}
 export interface Plan {terms?:import('./terms').TermsReview;archive_format?:'preservation-v1'|'pmf-v0.1';plan_id:string; kind:'preserve'|'check'|'kit_export'|'recover'|'mirror_import'|'http_share'|'torrent_share'|'peer_share'|'publish'|'receive'; receiving?:ReceivingPolicy|null; resume_job_id?:string|null; model_id:string; location_id:string; size_bytes:number; members:string[]; member_count:number; expires_at:number; upload_id?:string|null; historical?:boolean; existing_companions?:string[]; deleted_aliases?:string[]; publisher_key_ids?:string[]; requires_owner_acceptance?:boolean; requires_code_permission?:boolean; publication?:string|null; file_coverage?:string|null;manifest_id?:string|null;sharing?:{peer_private?:boolean;public_network:boolean;listen_port:number;duration_seconds:number;upload_rate_bytes:number;upload_limit_bytes:number;advertised_url:string|null}|null}
 
 /** Remote Skulk dashboards can have getRandomValues without randomUUID. */
@@ -26,8 +26,24 @@ export async function api<T>(action:string, body?:unknown, signal?:AbortSignal):
   return value as T;
 }
 
-/** Human sizes describe observations rather than invented progress percentages. */
-export function bytes(value:number):string {if (!Number.isFinite(value) || value < 0) return '0 B'; return value < 1024 ? `${value} B` : value < 1024**2 ? `${(value/1024).toFixed(1)} KB` : value < 1024**3 ? `${(value/1024**2).toFixed(1)} MB` : value < 1024**4 ? `${(value/1024**3).toFixed(1)} GB` : `${(value/1024**4).toFixed(1)} TB`;}
+/** Match decimal drive capacities. Admission always compares the original byte counts. */
+export function bytes(value:number):string {
+  return sizeLabel(value,1000);
+}
+
+/** Existing upload controls measure each budget unit in multiples of 1024. */
+export function budgetBytes(value:number):string {
+  return sizeLabel(value,1024);
+}
+
+function sizeLabel(value:number,base:number){
+  if(!Number.isFinite(value)||value<0)return 'Unknown';
+  const units=['B','KB','MB','GB','TB','PB'];
+  let unit=0;
+  while(value>=base&&unit<units.length-1){value/=base;unit++;}
+  return value.toFixed(unit?1:0)+' '+units[unit];
+}
+
 
 /** Stable codes are translated here; raw exceptions never become product copy. */
 export function errorText(code:string):string {
@@ -81,8 +97,19 @@ export function errorText(code:string):string {
     discovery_outcome_uncertain:'The metadata worker stopped without a confirmed receipt. Your cached listings are retained; inspect their status before a new update.',
     discovery_deadline_exceeded:'This metadata attempt reached its time limit and stopped. Cached listings remain available; choose a new refresh to try again.',
     core_restarted:'Core restarted. Metadata work was interrupted and will not replay. Your accepted cache remains available.',
+    library_not_configured:'Choose a computer for your Sovereign Library first.',
+    library_already_configured:'A Library is already set up. Refresh to see the current location.',
+    library_host_changed:'The Library choice changed. Check the current location before continuing.',
+    library_drive_unavailable:'This drive is unavailable. Reconnect it and refresh the drive list.',
+    library_drive_unsupported:'This drive can’t hold a Library. Choose another drive.',
+    model_store_unreachable:'Skulk can’t reach the Model Store. Reconnect its computer and try again.',
+    library_host_unsupported:'That computer can’t host your Library. Choose another online Mac or Linux computer.',
+    library_host_unreachable:'Your Library computer is offline. Reconnect it and try again.',
+    library_host_conflict:'More than one Library was found. No location has been changed.',
+    library_host_update_required:'Update Skulk to choose a computer for your Sovereign Library.',
+    preservation_requires_posix_store:'Update Skulk to choose a Mac or Linux computer for your Library.',
     storage_host_required:'Open Sovereign on the computer that hosts your Library to change storage.',
-    folder_picker_not_local:'Open Sovereign on the computer with your model store to choose a folder, or enter a path on that computer.',
+    folder_picker_not_local:'Open Sovereign on your Library computer to choose a folder, or enter a path there.',
     folder_picker_unavailable:'The folder chooser isn’t available here. You can enter the folder path instead.',
     folder_picker_busy:'A folder chooser is already open. Finish that selection first.',
     folder_picker_timed_out:'The folder chooser timed out. Choose a folder again.',
@@ -90,7 +117,7 @@ export function errorText(code:string):string {
     storage_review_expired:'This storage review expired or changed. Review the folder again.',
     storage_review_changed:'The folder or its mounted parent changed after review. Reconnect it and review again.',
     storage_folder_not_empty:'This folder already contains files. If it holds a Sovereign Library, keep it intact. This setup can’t reconnect it. For a new Library, choose a different, empty folder.',
-    storage_private_folder_required:'Choose a dedicated folder owned by the Core user with owner-only permissions. Shared storage permissions were left unchanged.',
+    storage_private_folder_required:'This folder can’t keep your Library private. Choose another folder or drive.',
     storage_overlaps_core:'Choose storage outside Core state, Model Store and custom-card folders.',
     storage_setup_incomplete:'Storage setup needs to finish. Review the same enrolled folder again; your files were kept.',
     storage_location_limit:'This Core already has 16 private destinations.',
@@ -115,8 +142,8 @@ export function errorText(code:string):string {
     recovery_index_unreadable:'The model index is unavailable or damaged. Your files were kept. Repair the index before clearing unused restore files.',
     recovery_job_not_stopped:'This restore is still active. Stop it and wait for confirmation before clearing temporary files.',
     recovery_cleanup_identity_changed:'These temporary files changed. They were kept for inspection.',
-    core_upgrade_required:'This Core build does not include this preservation operation. Update Core on the model-store host, then reopen Model Preservation.',
-    operation_not_available_in_this_host_version:'This operation requires an updated Core build on the model-store host.',
+    core_upgrade_required:'This Core build does not include this preservation operation. Update Skulk on your Library computer, then reopen Sovereign.',
+    operation_not_available_in_this_host_version:'This operation requires an updated version of Skulk on your Library computer.',
     existing_model_conflict:'An existing model uses one of these names. Your installation is kept. Restore on an empty Core or resolve the conflict first.',
     removed_model_conflict:'A model in this kit was deliberately removed on this Core. Restore on a fresh Core or explicitly reintroduce it through the installation workflow.',
     unsupported_pmf_profile:'This PMF archive needs a compatible Skulk profile. Keep the kit; standalone PMF tools can recover all captured files and documents without Skulk.',
@@ -129,11 +156,11 @@ export function errorText(code:string):string {
     insufficient_space:'There is not enough free space for the private snapshot and archive. Free storage on the Core host and the selected archive, then review a new plan.',
     host_restart_before_publication:'Skulk restarted before this job could publish. Review a new plan to try again.',
     uncertain_history_needs_reconciliation:'Several interrupted jobs need review. Check their outcomes in Activity before preserving more models.',
-    configure_model_store_on_this_host:'Choose a model store in this cluster in Skulk Settings and try again.',
+    configure_model_store_on_this_host:'Update Skulk to choose a computer for your Sovereign Library.',
     model_store_host_unreachable:'Make sure Skulk is running on the computer with your model store and both computers are in the same cluster. Then try again.',
     store_configuration_changed_restart_required:'The model-store configuration changed. Restart Skulk on this host before continuing.',
     archive_not_configured:'Choose a Library folder in Storage, then review again.',
-    archive_unavailable:'This storage is disconnected. Reconnect it to continue.',
+    archive_unavailable:'Sovereign can’t reach your Library. Reconnect the drive or network share, then try again.',
     archive_identity_changed:'This storage has changed. Reconnect the original archive before continuing.',
     installed_selection_changed:'This installation changed. Refresh the Library and review a new plan.',
     store_busy_try_again:'The store is busy with another transfer. Try reviewing this plan again shortly.',

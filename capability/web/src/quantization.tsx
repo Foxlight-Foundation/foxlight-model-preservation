@@ -1,22 +1,35 @@
 import {createContext,useContext,useMemo,useState,type ReactNode} from 'react';
+import {useSave} from './find-session';
 import {bytes} from './client';
 import {Select,type SelectOption} from './select';
 import {useFindLibrary} from './find-library';
 import type {CatalogListing,RegistryWeight} from './catalog-models';
 
+function precision(stem:string){
+  return stem.match(/(?:^|[.\/_-])((?:UD-)?(?:I?Q\d[\w-]*|BF16|F16|F32))$/i)?.[1];
+}
+
+/** Show the selected precision only when every main GGUF file agrees. */
+export function selectedPrecision(files:unknown){
+  if(!Array.isArray(files))return;
+  const weights=files.filter((path):path is string=>typeof path==='string'&&/\.gguf$/i.test(path)&&!/mmproj/i.test(path.split('/').pop()!));
+  const labels=weights.map(path=>precision(path.replace(/(?:-\d{5}-of-\d{5})?\.gguf$/i,'')));
+  return labels.length&&labels.every(label=>label===labels[0])?labels[0]:undefined;
+}
+
 /** Keep the complete path as the value. Only shorten unambiguous GGUF labels. */
 export function weightOptions(paths:string[]):SelectOption[]{
   const labels=paths.map(path=>{
     const stem=path.replace(/(?:-00001-of-\d{5})?\.gguf$/i,'');
-    return stem.match(/(?:^|[.\/_-])((?:UD-)?(?:I?Q\d[\w-]*|BF16|F16|F32))$/i)?.[1]??stem;
+    return precision(stem)??stem;
   });
   const unique=new Set(labels);
   return paths.map((value,i)=>({value,label:unique.size===paths.length?labels[i]:value}));
 }
 
 /** A choice never starts a download. The same action becomes Keep or Open. */
-export function QuantizationAction({options,value,onChange,busy,open,keep,summary,versions=false,initiallyOpen=false}:{
-  options:SelectOption[];value:string;onChange:(key:string)=>void;busy:boolean;open?:()=>void;keep:()=>void;
+export function QuantizationAction({saving,options,value,onChange,busy,open,keep,summary,versions=false,initiallyOpen=false}:{
+  saving?:ReactNode;options:SelectOption[];value:string;onChange:(key:string)=>void;busy:boolean;open?:()=>void;keep:()=>void;
   summary?:string;versions?:boolean;initiallyOpen?:boolean;
 }){
   const selected=options.find(item=>item.value===value);
@@ -24,7 +37,7 @@ export function QuantizationAction({options,value,onChange,busy,open,keep,summar
   return <>
     <p className="sk-meta sk-wrap">{selected?summary??selected.label:options.length+' '+noun+'s available'}</p>
     <div className="sk-actions">
-      {selected&&<button className="sk-btn sk-solid" disabled={busy||selected.disabled} onClick={open??keep}>{open?'Open in Library':'Keep a copy'}</button>}
+      {saving??(selected&&<button className="sk-btn sk-solid" disabled={busy||selected.disabled} onClick={open??keep}>{open?'Open in Library':'Keep a copy'}</button>)}
       {options.length>1&&<Select label={versions?'Version':'Quantization'} action={selected?'Change':'Choose '+(versions?'a version':noun)}
         value={value} initiallyOpen={initiallyOpen} options={options} disabled={busy} onChange={onChange}/>}
     </div>
@@ -72,7 +85,8 @@ export function RegistryAction({models,catalog,busy,onReview}:{
       item.size_bytes?bytes(item.size_bytes):null,saved(item)?'In your Library':null].filter(Boolean).join(' · '),
     disabled:!saved(item)&&!usable(item),
   }));
-  return <QuantizationAction options={options} versions={versions} value={selected?.card_id??''}
+  const saving=useSave(input=>!!selected&&input.catalog_id===catalog&&input.card_id===selected.card_id);
+  return <QuantizationAction saving={copy?null:saving} options={options} versions={versions} value={selected?.card_id??''}
     onChange={id=>{picks?.set(repo,id);setPicked(id);}}
     busy={busy} open={copy?()=>library.open(copy):undefined} keep={()=>{if(selected)onReview(selected);}}/>;
 }

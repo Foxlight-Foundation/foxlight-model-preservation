@@ -142,7 +142,7 @@ test('completed kit download binds its actual job and stays off until clicked',a
 test('first launch keeps Guided setup even when models are already installed',async({page})=>{
   await page.route('**/api/library?offset=*',route=>route.fulfill({json:{locations:[],models,copies:[],jobs:[],uploads:[],next_offset:null}}));
   await page.goto('/');
-  await expect(page.getByRole('button',{name:'Use the model store host',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Use built-in storage',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Restore from recovery kit',exact:true})).toBeVisible();
 });
 
@@ -191,7 +191,7 @@ for(const guided of [false,true])test(`PMF Preserve uses the same review after $
   let selected:unknown;
   await page.route('**/api/plan',route=>{selected=route.request().postDataJSON();return route.fulfill({json:{...recoveryPlan,kind:'preserve',location_id:'device',model_id:models[0].model_id,requires_owner_acceptance:false,requires_code_permission:false}});});
   await page.goto('/');
-  if(guided)await page.getByRole('button',{name:'Use the model store host',exact:true}).click();
+  if(guided)await page.getByRole('button',{name:'Use built-in storage',exact:true}).click();
   await page.getByRole('button',{name:'Preserve',exact:true}).first().click();
   await expect(page.getByText('Portable Model Format (PMF)',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Preserve model',exact:true})).toBeEnabled();

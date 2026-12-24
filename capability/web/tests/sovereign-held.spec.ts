@@ -66,12 +66,12 @@ test('a mirror discovery that ends while the search changes never leaves Browse 
   await page.goto('/');
   const search=page.getByRole('searchbox',{name:'Search models'});
   await search.fill('rare');
-  await expect(page.getByText('Looking for model sources…')).toBeVisible();
+  await expect(page.locator('.sk-search-progress')).toBeVisible();
   await search.fill('');
   release();
   await search.fill('rare');
   await expect(page.getByRole('article',{name:held.origin_repository})).toBeVisible();
-  await expect(page.getByText('Looking for model sources…')).toHaveCount(0);
+  await expect(page.locator('.sk-search-progress')).toHaveCount(0);
   await expect(page.getByText('Your search also goes to huggingface.co',{exact:false})).toBeVisible();
 });
 

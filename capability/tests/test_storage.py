@@ -121,6 +121,25 @@ async def test_actual_core_and_legacy_error_envelopes_keep_only_bounded_codes(
         await client.close()
 
 
+def placement(name: str, *, local: bool) -> dict[str, object]:
+    """The selected Library can be on a node with no Model Store."""
+    return {
+        "state": "ready" if name else "unreachable",
+        "revision": 2,
+        "host": {
+            "name": name,
+            "this_node": local,
+            "online": True,
+            "can_hold": True,
+            "install_id": "b" * 32,
+            "dashboard_url": "http://192.0.2.18:52415/",
+        }
+        if name
+        else None,
+        "computers": [],
+    }
+
+
 async def test_local_picker_uses_the_system_dialog_before_any_setup(
     tmp_path, monkeypatch
 ) -> None:
@@ -132,14 +151,13 @@ async def test_local_picker_uses_the_system_dialog_before_any_setup(
 
     seen: list[str] = []
     commands: list[tuple[str, ...]] = []
+    local = True
     selected = tmp_path / "My drive"
     selected.mkdir()
 
     def core(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.path)
-        # A first launch writes the short hostname and omits enabled.
-        store = {"store_host": "studio", "store_path": "/private/models"}
-        return httpx.Response(200, json={"config": {"model_store": store}})
+        return httpx.Response(200, json=placement("studio", local=local))
 
     spawn = asyncio.create_subprocess_exec
 
@@ -155,7 +173,7 @@ async def test_local_picker_uses_the_system_dialog_before_any_setup(
             **kwargs,
         )
 
-    monkeypatch.setattr(socket, "gethostname", lambda: "Studio.local")
+    monkeypatch.setattr(socket, "gethostname", lambda: "unrelated-name")
     monkeypatch.setattr(
         folder_picker, "_folder_picker", lambda title: ["dialog", title]
     )
@@ -176,9 +194,9 @@ async def test_local_picker_uses_the_system_dialog_before_any_setup(
             assert reply.status_code == 200
             assert reply.json() == {"path": str(selected / "Sovereign Library")}
             assert list(selected.iterdir()) == []
-            assert seen == ["/config"]
+            assert seen == ["/store/sovereign/host"]
             assert commands == [("dialog", "Choose where Sovereign keeps model copies")]
-            monkeypatch.setattr(socket, "gethostname", lambda: "other.local")
+            local = False
             refused = await browser.post(url, json={}, headers=headers)
             assert refused.status_code == 409
             assert refused.json() == {"error": "folder_picker_not_local"}
@@ -214,9 +232,8 @@ async def test_managed_storage_checks_the_browser_on_every_change(
     writes: list[str] = []
 
     def core(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/config":
-            store = {"store_host": host, "store_http_host": "192.0.2.18"}
-            return httpx.Response(200, json={"config": {"model_store": store}})
+        if request.url.path == "/store/sovereign/host":
+            return httpx.Response(200, json=placement(host, local=host == "studio"))
         if request.method == "POST":
             writes.append(request.url.path)
         return httpx.Response(200, json={"jobs": [], "locations": []})
@@ -242,7 +259,7 @@ async def test_managed_storage_checks_the_browser_on_every_change(
             trust_env=False,
             headers={"X-Preservation-Action": "operator"},
         ) as browser:
-            assert (await browser.get("model-store-host")).json()[
+            assert (await browser.get("library-host")).json()[
                 "storage_access"
             ] == "local"
             assert (await browser.post("setup", json={})).status_code == 200
@@ -255,7 +272,7 @@ async def test_managed_storage_checks_the_browser_on_every_change(
             # A screen opened before the host changed has no lasting authority.
             host = "another-computer"
             assert (await browser.get("library?offset=0")).status_code == 200
-            assert (await browser.get("model-store-host")).json()[
+            assert (await browser.get("library-host")).json()[
                 "storage_access"
             ] == "read"
             for action in (
@@ -274,7 +291,7 @@ async def test_managed_storage_checks_the_browser_on_every_change(
             peer = "192.0.2.19"
             assert (await browser.post("setup", json={})).status_code == 403
             peer = "192.0.2.18"
-            assert (await browser.get("model-store-host")).json()[
+            assert (await browser.get("library-host")).json()[
                 "storage_access"
             ] == "manual"
             assert (await browser.post("folder-choose", json={})).status_code == 409

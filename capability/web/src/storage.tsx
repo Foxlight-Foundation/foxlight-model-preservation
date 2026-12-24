@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {DriveSetup,type LibraryHost} from './library-host';
 import {api,bytes,errorText,type Location} from './client';
 import {Callout,Consent,Details,Empty,Icon,Mono,Pill,Row,Sheet,Step} from './ui';
 
@@ -35,7 +36,7 @@ function BuiltInStorage({host,offline}:{host:string|null;offline:boolean}) {
         :summary.available?<Pill tone="ok">Connected</Pill>:<Pill tone="bad">Unavailable</Pill>}
     </div>
     <div className="sk-summary">
-      <Row k="Computer">{host||'Model Store host'}</Row>
+      <Row k="Computer">{host||'Library computer'}</Row>
       {!unknown&&summary&&<Row k="Saved from Find">{summary.count} {summary.count===1?'model':'models'}</Row>}
     </div>
     {(unknown||summary?.available===false)&&<Callout tone="warn">Sovereign can’t confirm access to your Library. Check the connection to {host||'the host computer'}.</Callout>}
@@ -43,7 +44,9 @@ function BuiltInStorage({host,offline}:{host:string|null;offline:boolean}) {
 }
 
 /** Operator-only storage setup; paths are never saved in browser state or copy controls. */
-export function Storage({host,canEdit,manualOnly,integrated,offline,startAdding=false,locations,defaultId,busy,onDevice,onChange}:{host:string|null;canEdit:boolean;manualOnly:boolean;integrated:boolean;offline:boolean;startAdding?:boolean;locations:Location[];defaultId:string|null;busy:boolean;onDevice:()=>void;onChange:()=>Promise<void>}) {
+export function Storage({placement,host,canEdit,manualOnly,integrated,offline,startAdding=false,locations,defaultId,busy,onDevice,onChange}:{placement?:LibraryHost|null;host:string|null;canEdit:boolean;manualOnly:boolean;integrated:boolean;offline:boolean;startAdding?:boolean;locations:Location[];defaultId:string|null;busy:boolean;onDevice:()=>void;onChange:()=>Promise<void>}) {
+  const [attempt,setAttempt]=useState(0);
+  const driveList=placement?.state==='ready'&&placement.install_id;
   const builtIn=integrated&&!locations.length&&!defaultId;
   const [adding,setAdding]=useState(startAdding),[path,setPath]=useState(''),[label,setLabel]=useState('My backup');
   const [review,setReview]=useState<FolderReview|null>(null),[accepted,setAccepted]=useState(false);
@@ -79,10 +82,17 @@ export function Storage({host,canEdit,manualOnly,integrated,offline,startAdding=
   },[host,canEdit,manualOnly]);
   const alert=error&&<Callout tone="bad" role="alert">{errorText(error)}</Callout>;
   const close=()=>{reset();setAdding(false);setPath('');setManual(false);setChoosing(false);};
+  if(canEdit&&adding&&driveList)return <>
+    <button type="button" className="sk-btn sk-quiet" onClick={close}>Back to storage</button>
+    <DriveSetup key={JSON.stringify([placement.install_id,placement.revision,attempt])}
+      host={{...placement,computers:placement.computers.filter(c=>c.install_id===placement.install_id)}}
+      retry={()=>setAttempt(a=>a+1)}
+      done={()=>{close();void onChange();setNotice('Storage is ready for new copies. Your existing copies stay where they are.');}}/>
+  </>;
   return <>
     <section className="sk-storage" aria-labelledby="storage-title" inert={adding&&canEdit}>
-      <div className="sk-page-head"><div><h1 id="storage-title">Storage &amp; keys</h1><p>{!canEdit?<>To change storage, open Sovereign on <strong>{host||'the Library host'}</strong>.</>:builtIn?'Choose where to save new copies and back up installed models.':'Choose where Sovereign saves models from Preserve and Find.'}</p></div>
-        {canEdit&&<div className="sk-page-actions"><button className="sk-btn sk-outline" disabled={busy||pending} onClick={()=>{reset();setAdding(true);setNotice('');}}><Icon name="plus"/>Add folder or NAS</button>{!locations.some(location=>location.location_id==='device')&&<button className="sk-btn sk-quiet" disabled={busy||pending} onClick={onDevice}><Icon name="device"/>{builtIn?'Set up Preserve here':'Use the model store host'}</button>}</div>}</div>
+      <div className="sk-page-head"><div><h1 id="storage-title">Storage &amp; keys</h1><p>{!canEdit?<>To change storage, open Sovereign in a browser on <strong>{host||'the Library computer'}</strong>.</>:builtIn?'Choose where to save new copies and back up installed models.':'Choose where Sovereign saves models from Preserve and Find.'}</p></div>
+        {canEdit&&<div className="sk-page-actions"><button className="sk-btn sk-outline" disabled={busy||pending} onClick={()=>{reset();setAdding(true);setNotice('');}}><Icon name="plus"/>{driveList?'Add storage':'Add folder or NAS'}</button>{!driveList&&!locations.some(location=>location.location_id==='device')&&<button className="sk-btn sk-quiet" disabled={busy||pending} onClick={onDevice}><Icon name="device"/>{builtIn?'Set up Preserve here':'Use built-in storage'}</button>}</div>}</div>
       {!adding&&alert}
       {notice&&<Callout tone="ok" role="status">{notice}</Callout>}
       {!integrated&&locations.length===0&&<Empty icon="storage" title="No storage yet">Set up storage before preserving an installed model. Restoring a recovery kit needs no storage setup.</Empty>}
@@ -90,8 +100,8 @@ export function Storage({host,canEdit,manualOnly,integrated,offline,startAdding=
       <div className="sk-cards sk-grid">
         {builtIn&&<BuiltInStorage host={host} offline={offline}/>}
         {locations.map(location=>{const chosen=defaultId===location.location_id;return <article className="sk-card sk-location" data-default={chosen?'true':undefined} key={location.location_id} aria-label={location.label}>
-        <div className="sk-job-head"><span className="sk-job-kind"><Icon name={location.location_id==='device'?'device':'folder'}/></span><div className="sk-model-title"><h2>{location.label}</h2><p className="sk-meta">Private · {chosen?'Destination for new copies':'Existing copies keep this destination'}</p></div>{location.reachable?<Pill tone="ok">connected</Pill>:<Pill tone="bad">unavailable</Pill>}</div>
-        <div className="sk-summary">{host&&<Row k="Computer">{host}</Row>}<Row k="Available space">{location.free_bytes===null?'Unavailable':<span className="sk-num">{bytes(location.free_bytes)}</span>}</Row><Row k="Status">{location.reachable?'Connected':'Unavailable or still checking'}</Row></div>
+        <div className="sk-job-head"><span className="sk-job-kind"><Icon name={location.location_id==='device'?'device':'folder'}/></span><div className="sk-model-title"><h2>{location.label}</h2><p className="sk-meta">{chosen?'Sovereign Library · New copies go here':'Existing copies stay here'}</p></div>{location.reachable?<Pill tone="ok">connected</Pill>:<Pill tone="bad">unavailable</Pill>}</div>
+        <div className="sk-summary">{host&&<Row k="Computer">{host}</Row>}<Row k="Free on this drive">{!location.reachable||location.free_bytes==null?'Unavailable':<span className="sk-num">{bytes(location.free_bytes)}</span>}</Row><Row k="Status">{location.reachable?'Connected':'Unavailable or still checking'}</Row></div>
         <Details summary="Capture identity"><Mono value={location.publisher_key_id} label="capture fingerprint"/><p>The private key stays on Core. Public publishing uses a separate identity. Keep an independent record of this fingerprint for recovery.</p></Details>
         {canEdit&&!chosen&&<div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy||pending||!location.reachable} onClick={()=>void choose(location.location_id)}>Use for new copies</button></div>}
       </article>;})}</div>
@@ -110,7 +120,7 @@ export function Storage({host,canEdit,manualOnly,integrated,offline,startAdding=
         {(manualOnly||manual)&&<p className="sk-fine">Use an empty private folder or a new folder inside a connected drive. Mount a network share before choosing it.</p>}
       </Step>
       {review&&<Step n={2} title="Review and confirm">
-        <div className="sk-summary"><Row k="Name">{review.label}</Row><Row k="Folder"><code className="sk-key">{path}</code></Row><Row k="Available"><span className="sk-num">{bytes(review.free_bytes)}</span></Row><Row k="Setup">{review.creates_folder?'Creates one private folder':'Uses the reviewed private folder'}</Row></div>
+        <div className="sk-summary"><Row k="Name">{review.label}</Row><Row k="Folder"><code className="sk-key">{path}</code></Row><Row k="Free on this drive"><span className="sk-num">{bytes(review.free_bytes)}</span></Row><Row k="Setup">{review.creates_folder?'Creates one private folder':'Uses the reviewed private folder'}</Row></div>
         <Callout tone="warn">Private copies aren’t encrypted by this feature. Protect access and encryption on the storage you choose. Only public verification keys go with the archive.</Callout>
         <p>Existing copies stay where they are. Keep their drives connected to use them.</p>
         <Consent checked={accepted} onChange={setAccepted}>Use this folder for private model copies and new saves from Preserve and Find.</Consent>

@@ -159,7 +159,7 @@ jobs:
           with zipfile.ZipFile(archive) as z:
               software = json.loads(z.read('INSTALL.json'))
           assert software['source_revision'] == os.environ['GITHUB_SHA']
-          assert software['version'] == '1.1.1'
+          assert software['version'] == '1.1.6'
           lock.update(version=software['version'], build_number='7', library={
               'url': archive.as_uri(),
               'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
@@ -239,7 +239,7 @@ jobs:
           import json, pathlib
           receipt = json.loads(pathlib.Path('C:/sb/Sovereign/build-receipt.json').read_bytes())
           assert receipt['distribution'] == 'checkout-preview'
-          assert receipt['inputs']['version'] == receipt['software']['version'] == '1.1.1'
+          assert receipt['inputs']['version'] == receipt['software']['version'] == '1.1.6'
           assert receipt['inputs']['library']['sha256'] == receipt['library_archive_sha256']
           print({key: receipt[key] for key in ('source_revision', 'shell_sha256', 'library_archive_sha256')})
           PY

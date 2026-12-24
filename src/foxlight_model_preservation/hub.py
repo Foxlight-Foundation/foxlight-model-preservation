@@ -255,6 +255,7 @@ class HubSnapshot:
     library: str | None
     tags: tuple[str, ...] = ()
     base_model: str | None = None
+    draft_only: bool = False
 
     def file(self, path: str) -> HubFile:
         """Return one file by exact path."""
@@ -470,7 +471,11 @@ def snapshot(
         if isinstance(raw_tags, list)
         else ()
     )
+    config = info.get("config")
     return HubSnapshot(
+        draft_only=isinstance(config, dict)
+        and cast(dict[str, object], config).get("architectures")
+        == ["DFlash2DraftModel"],
         repository=repository,
         revision=pinned,
         files=tuple(sorted(files, key=lambda item: item.path)),

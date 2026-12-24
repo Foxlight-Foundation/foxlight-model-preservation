@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import json
 import re
-import socket
 import time
 from typing import TYPE_CHECKING, BinaryIO, Final, cast
 
@@ -20,6 +19,7 @@ if TYPE_CHECKING:
 from .contracts import CopyInput, HostReport, LibraryCall, Settings
 from .contracts import CoreRefused as CoreRefused
 from .folder_picker import FolderPicker
+from .library_host import LibraryPlacement, library_placement
 
 # Both the UI and the managed host request must allow time for mirror
 # discovery, torrent metadata and hashing small files during plan review.
@@ -28,10 +28,6 @@ FIND_TIMEOUTS: Final[dict[str, float]] = {
     "pirate-face-review": 60,
     "plan": 120,
 }
-
-# A Skulk node name and a reachable store address, as shown to the operator.
-_NODE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
-_ADDRESS = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}|[0-9A-Fa-f:]{2,39}")
 
 
 class CoreClient:
@@ -116,6 +112,10 @@ class CoreClient:
                         "library_unavailable",
                         "library_not_local",
                         "model_store_host_unreachable",
+                        "library_host_unreachable",
+                        "library_host_changed",
+                        "library_not_configured",
+                        "library_host_conflict",
                         "start_unconfirmed",
                         "review_expired",
                         "placement_conflict",
@@ -260,72 +260,18 @@ class CoreClient:
         except httpx.HTTPError as error:
             raise CoreRefused("host_unavailable") from error
 
-    async def model_store_host(self) -> dict[str, JsonValue]:
-        """Name the node that owns this cluster's model store.
-
-        Preservation runs only on that node, so after Core refuses with
-        ``configure_model_store_on_this_host`` the page uses this to point the
-        operator there. It reads Skulk's existing ``/config`` (which strips
-        secrets) and returns only the node name, whether a store is enabled
-        and a dashboard link built from the store's reachable address and this
-        node's Skulk port. It never returns the store path.
-        """
-        try:
-            async with self.http.stream("GET", "/config") as response:
-                if response.status_code != 200:
-                    raise CoreRefused("host_unavailable_or_refused")
-                data = bytearray()
-                async for chunk in response.aiter_bytes():
-                    data.extend(chunk)
-                    if len(data) > 1024**2:
-                        raise CoreRefused("host_response_too_large")
-        except httpx.HTTPError as error:
-            raise CoreRefused("host_unavailable") from error
-        try:
-            value: JsonValue = json.loads(data)
-        except ValueError as error:
-            raise CoreRefused("invalid_host_response") from error
-        config = value.get("config") if isinstance(value, dict) else None
-        store = config.get("model_store") if isinstance(config, dict) else None
-        if not isinstance(store, dict):
-            return {"enabled": False, "store_host": None, "dashboard_url": None}
-        name = store.get("store_host")
-        address = store.get("store_http_host")
-        port = self.http.base_url.port
-        host = name if isinstance(name, str) and _NODE_NAME.fullmatch(name) else None
-        reachable = (
-            address
-            if isinstance(address, str) and _ADDRESS.fullmatch(address)
-            else None
-        )
-        if reachable is not None and ":" in reachable:
-            reachable = "[" + reachable + "]"
-        return {
-            # Skulk writes no enabled flag on first run. Its ModelStoreConfig
-            # defaults to true when a store is configured.
-            "enabled": store.get("enabled", host is not None) is True,
-            "store_host": host,
-            "dashboard_url": f"http://{reachable}:{port}/"
-            if host is not None and reachable is not None and port is not None
-            else None,
-        }
-
-    @staticmethod
-    def local_store(store: dict[str, JsonValue]) -> bool:
-        """Match the configured host to the computer running this capability."""
-        host = store.get("store_host")
-        name = socket.gethostname().lower().rstrip(".")
-        short = name.partition(".")[0]
-        return (
-            store.get("enabled") is True
-            and isinstance(host, str)
-            and bool(short)
-            and host.lower().rstrip(".") in {name, short, short + ".local"}
-        )
+    async def library_host(self) -> LibraryPlacement:
+        """Read the managed Library's computer on the local Core."""
+        return await library_placement(self.http)
 
     async def choose_storage_folder(self) -> dict[str, JsonValue]:
-        """Show a dialog only where a local selection names the Store's files."""
-        if not self.local_store(await self.model_store_host()):
+        """Only open a dialog when this computer owns the active Library."""
+        placement = await self.library_host()
+        if (
+            placement.state != "ready"
+            or not placement.host
+            or not placement.host.this_node
+        ):
             raise CoreRefused("folder_picker_not_local")
         return await self.folders.choose(library=True, managed=True)
 

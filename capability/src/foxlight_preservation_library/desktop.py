@@ -19,6 +19,7 @@ from pydantic import JsonValue
 from .client import CoreClient, CoreRefused
 from .contracts import HostReport, LibraryCall
 from .folder_picker import FolderPicker
+from .library_host import LibraryPlacement
 from .server import LibraryServer
 from .stopping import stop_on_signals, stop_when_input_closes
 
@@ -368,7 +369,7 @@ class DesktopClient(CoreClient):
         except PreservationError as error:
             self._refuse(error)
 
-    async def model_store_host(self) -> dict[str, JsonValue]:
+    async def library_host(self) -> LibraryPlacement:
         """Sovereign owns its own library; there is no Skulk store host to name."""
         raise CoreRefused("sovereign_operation_unavailable")
 

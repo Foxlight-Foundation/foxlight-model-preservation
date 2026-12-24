@@ -454,3 +454,20 @@ def test_direct_card_projector_declaration_is_compared_to_selected_files(
         {"vision": {"projector_file": "mmproj.gguf"}}, selected_files=selected
     )
     assert details["artifact_notes"] == expected
+
+
+def test_upstream_coding_context_is_display_only() -> None:
+    repo = "mlx-community/GLM-4.7-Flash-4bit"
+    body = {"tasks": ["TextGeneration"]}
+    facts = model_summary(body, repository=repo)
+    assert facts["purposes"] == ["chat", "coding"]
+    assert facts["upstream_coding"] == "zai-org/GLM-4.7-Flash"
+    assert facts["feature_ids"] == ["text"]
+    assert facts["input_modalities"] == ["text"]
+    assert model_summary(body, repository="other/GLM-4.7-Flash-4bit")["purposes"] == [
+        "chat"
+    ]
+    assert "upstream_coding" not in model_summary(
+        {"tasks": ["Embedding"]}, repository=repo
+    )
+    assert "coding" in model_summary({"capabilities": ["programming"]})["purposes"]
