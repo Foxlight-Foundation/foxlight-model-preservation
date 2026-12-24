@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {api, bytes, errorText} from './client';
+import {api, budgetBytes, bytes, errorText} from './client';
 import {openFaceError, type OpenFaceResult} from './openface-find';
 import {Callout, Details, Mono, Pill, Sheet, type Tone} from './ui';
 
@@ -34,8 +34,8 @@ function coverage(item:Coverage){
     : item.held_files+' of '+item.archive_files+' files';
 }
 function limits(review:Review){
-  return [review.daily_upload_bytes && bytes(review.daily_upload_bytes)+' a day',
-          review.monthly_upload_bytes && bytes(review.monthly_upload_bytes)+' a month'].filter(Boolean).join(' and ') || 'No daily or monthly limit';
+  return [review.daily_upload_bytes && budgetBytes(review.daily_upload_bytes)+' a day',
+          review.monthly_upload_bytes && budgetBytes(review.monthly_upload_bytes)+' a month'].filter(Boolean).join(' and ') || 'No daily or monthly limit';
 }
 function explain(error:unknown,managed:boolean){
   const code=error instanceof Error ? error.message : 'host_unavailable';
