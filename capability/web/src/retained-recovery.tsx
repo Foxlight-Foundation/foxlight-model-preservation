@@ -26,6 +26,7 @@ interface Selection {
   manifest_id:string; configured:boolean; available:boolean; policy_id:string|null;
   model:RetainedModel|null;
 }
+const hasPendingCopies=(page:Catalog)=>page.models.some(model=>model.state==='pending');
 const active=(job:RetainedJob)=>['queued','running','cancelling'].includes(job.state);
 const terminal=(job:RetainedJob)=>['succeeded','failed','cancelled','interrupted'].includes(job.state);
 const filename=(job:RetainedJob)=>new URL(`api/mirror-kit/${encodeURIComponent(job.job_id)}`,location.href).href;
@@ -57,7 +58,7 @@ export function RetainedLibrary({blocked,onOverlayChange,onSharing}:{blocked:boo
       const result=await api<Catalog>('mirror-read',{offset},signal);
       if(!result.available||result.policy_id!==catalog?.policy_id)throw new Error('mirror_policy_changed');
       return result;
-    },'retained copies');
+    },'retained copies',hasPendingCopies);
   const models=distinct([...(catalog?.models??[]),...pages.flatMap(p=>p.models)],m=>m.manifest_id);
   if(!supported||(!catalog?.configured&&!error))return null;
   return <>

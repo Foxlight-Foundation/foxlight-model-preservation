@@ -9,7 +9,7 @@ test.beforeEach(async({page})=>{const found:string[]=[];errors.set(page,found);p
 test.afterEach(async({page})=>{expect(errors.get(page)??[]).toEqual([]);});
 
 /** UI contract fixture only; full installed Core and actual files are a separate gate. */
-async function host(page:Page,options:{supported?:boolean;controller?:boolean}={}) {
+async function host(page:Page,options:{supported?:boolean;controller?:boolean;later?:boolean}={}) {
   const state={
     model:{manifest_id:identity,state:'pending',pinned:true,blocked:true,error_code:null as string|null,name:review.name,member_count:2,size_bytes:10},
     policy,selectedState:'pending',available:true,metadataError:false,controller:options.controller?controllerId:null as string|null,
@@ -20,7 +20,8 @@ async function host(page:Page,options:{supported?:boolean;controller?:boolean}={
   await page.route('**/api/core-features',route=>route.fulfill({json:{'Persistent mirrors':true,'Public copy review':true,'Retained recovery':true,'Pending recovery':options.supported!==false}}));
   await page.route('**/api/mirror-*',async route=>{
     const action=new URL(route.request().url()).pathname.split('/').at(-1),input=route.request().postDataJSON() as Record<string,unknown>;if(action==='mirror-share-read')return route.fulfill({json:{progress:{state:'idle',step:null,kept:0,total:0,skipped:[],error_code:null,expires:null},default_licenses:['mit'],defaults:{},consent_seconds:31536000,disclosure:1}});if(action==='mirror-share-review')return route.fulfill({json:{copies:[]}});
-    if(action==='mirror-read')return route.fulfill({json:{configured:true,available:state.available,policy_id:state.policy,configuration:null,paused:!state.controller,restart_allowed:false,restart_expires:null,controller_job_id:state.controller,models:[state.model],model_count:1,next_offset:null}});
+    if(action==='mirror-read')return route.fulfill({json:{configured:true,available:state.available,policy_id:state.policy,configuration:null,paused:!state.controller,restart_allowed:false,restart_expires:null,controller_job_id:state.controller,models:options.later&&!input.offset?[{...state.model,manifest_id:'f'.repeat(64),name:'Earlier',state:'retained'}]:[state.model],
+      model_count:options.later?2:1,next_offset:options.later&&!input.offset?1:null}});
     if(action==='mirror-retained-review')return state.metadataError?route.abort('failed'):route.fulfill({json:review});
     if(action==='mirror-selection')return route.fulfill({json:{manifest_id:identity,configured:true,available:state.available,policy_id:state.policy,model:{...state.model,state:state.selectedState}}});
     if(action==='mirror-recovery-latest')return route.fulfill({json:{manifest_id:identity,job:state.job}});
@@ -140,4 +141,15 @@ for(const condition of ['removed','unavailable','changed-policy'])test(`${condit
 
 test('Sharing exposes the same pending check without starting intake or public participation',async({page})=>{
   const state=await host(page);await page.getByRole('button',{name:'Sharing',exact:true}).click();await page.getByText('Advanced mirror controls',{exact:true}).click();await page.getByRole('button',{name:'Check local bytes',exact:true}).click();await expect(page.getByRole('dialog').getByRole('heading',{name:review.name,exact:true})).toBeVisible();expect(state.checks).toHaveLength(0);expect(state.preparations).toHaveLength(0);
+});
+
+test('a pending retained copy on the next batch updates after verification',async({page})=>{
+  const state=await host(page,{later:true});
+  await page.getByRole('heading',{name:'Earlier',exact:true}).scrollIntoViewIfNeeded();
+  const card=page.getByRole('article',{name:'Retained copy '+review.name,exact:true});
+  await expect(card.getByRole('button',{name:'Check local bytes'})).toBeVisible();
+  state.model.state='retained';
+  await expect(card.getByRole('button',{name:'Save recovery kit'})).toBeVisible({timeout:8000});
+  await expect(card.getByRole('button',{name:'Check local bytes'})).toHaveCount(0);
+  expect(state.checks).toEqual([]);
 });
