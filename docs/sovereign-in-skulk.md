@@ -17,7 +17,7 @@ Installed tests on Mac and Linux covered file operations. The Windows
 capability checks covered installation, settings and restart. For standalone
 Windows installation, see [the signed MSI guide](windows-distribution.md).
 
-## Choosing a Library in the 1.1.3 candidate
+## Choosing a Library in the 1.1.4 candidate
 
 This flow requires a Skulk 2.6 build with independent Library placement.
 Earlier builds use the Model Store computer for the managed Library.
@@ -45,11 +45,16 @@ destination. Changing Skulk's Model Store leaves your Library in place.
    its free space and choose **Create Library**. Sovereign creates a
    **Sovereign Library** folder there. **Choose a folder** is available
    when the browser and capability are both on that computer.
-5. Open **Find** to get a model, or select an installed model to preserve.
+5. Open **Find** and choose **Keep a copy** on a model you want.
    If setup interrupts **Keep a copy**, creating the Library takes you back
    to the same model and quantization for review in that tab. Check the
    destination and choose **Start download** when ready. You can follow
    the work in **Activity**.
+
+**Your Library** shows copies saved in Sovereign. Installing a model in
+Skulk alone does not add it to this list. Older copies saved with **Preserve**
+remain available. Scroll to load more copies, activity or sharing entries.
+To recover a retained mirror copy, open **Sharing**.
 
 Installing and enabling Sovereign does not start a model download, preserve
 anything, publish model files or start sharing. Those are separate reviewed
@@ -72,8 +77,8 @@ listings only** to pause automatic updates in this view.
 2. Choose **Keep a copy**. Use **Versions and files** to change the selection.
    Check the size and terms, then choose **Start download** when ready.
    If you already have that exact selection, choose **Open in Library**.
-3. When Activity shows the save is complete, open **Library**. Under
-   **Saved from Find**, choose **Use this model** on the copy you want.
+3. When Activity shows the save is complete, open **Library** and
+   choose **Use this model** on the copy you want.
 4. Check the model name. Choose **Use in Skulk** for a matching registry
    copy or **Approve and start** to add a Library-signed copy as a custom
    model on this cluster. If the registry already uses the same name,
@@ -137,8 +142,7 @@ saved copies stay in the Library.
 
 Open **Storage** on any computer to see where copies go. On the Library
 computer, choose **Add storage** to select another drive for new copies.
-Earlier copies stay where they are. **Keep a copy** and **Preserve** use
-the same selected destination.
+Earlier copies stay where they are. **Keep a copy** uses the selected destination.
 
 If the computer is offline, start Skulk there and check that both computers
 belong to the same cluster. If the drive is unavailable, reconnect it and
@@ -150,8 +154,7 @@ a download or choosing a different drive.
 - **Plugin service is absent:** finish the normal Plugins service setup on this host.
 - **Core API is unavailable:** check Skulk is running locally and the configured
   loopback API port is correct. Do not enter a remote machine address.
-- **No model to preserve:** choose a locally installed model, follow a reviewed
-  source, or inspect an existing recovery kit; installation does not download models.
+- **Empty Library** — Choose **Find a model** to save your first copy, or open a recovery kit.
 - **Not enough archive space:** choose an appropriate local/mounted destination
   and review the required bytes. Installing Sovereign does not reserve storage.
 - **Work was interrupted:** inspect Activity and the retained outcome before a

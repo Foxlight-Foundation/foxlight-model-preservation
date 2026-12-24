@@ -1055,19 +1055,17 @@ test('managed Find and Activity both open the exact saved copy after a reload',a
   expect(state.plans).toBe(0);
 });
 
-test('managed Library separates saved copies from installed models and finds other versions',async({page})=>{
+test('managed Library shows only saved copies and finds other versions',async({page})=>{
   const {copy,state}=await managedFind(page,true,true,false,true);
   const llama={...copy,name:'mlx-community/Llama-3.2-1B-Instruct-4bit',details:{base_model:'mlx-community/Llama-3.2-1B-Instruct-bf16',format:'mlx'},saved_selection:{files:['model.safetensors']}};
-  const qwen={...copy,name:'Qwen/Qwen3-0.6B-FP8',copy_id:second,details:{repository:'Qwen/Qwen3-0.6B-FP8',format:'safetensors'}};
+  const qwen={...copy,name:'Qwen/Qwen3-0.6B-FP8',copy_id:first,details:{repository:'Qwen/Qwen3-0.6B-FP8',format:'safetensors'}};
   await page.route('**/api/desktop-copy-search',r=>r.fulfill({json:{results:[qwen,llama],total:2,stored_total:2,next_offset:null}}));
   await page.getByRole('button',{name:'Library',exact:true}).click();
   const saved=page.locator('article.sk-saved');
   await expect(saved).toHaveCount(2);
   await expect(saved.getByRole('button',{name:'Use this model',exact:true})).toHaveCount(2);
   const lower=page.getByRole('heading',{name:'From Skulk’s Model Store',exact:true});
-  await expect(lower).toBeVisible();
-  const last=(await saved.last().boundingBox())!;
-  expect((await lower.boundingBox())!.y-last.y-last.height).toBeGreaterThanOrEqual(28);
+  await expect(lower).toHaveCount(0);
   const input=(await page.locator('#library-search').boundingBox())!;
   const selector=(await page.locator('.sk-library-toolbar .sk-select-button').boundingBox())!;
   expect(input.height).toEqual(selector.height);
@@ -1425,8 +1423,10 @@ for(const scenario of ['existing session','files changed','source choices unavai
     await expect(search).toHaveValue('demo');
     await expect(card.getByText('Q8',{exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Library',exact:true}).click();
-    await expect(page.getByText(/can’t reach the Model Store computer/)).toBeVisible();
-    await expect(page.getByText('No installed models to back up')).toHaveCount(0);
+    // An unavailable Model Store does not make the selected Sovereign Library unavailable.
+    await expect(page.getByText('Your Library is empty')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Find a model'})).toBeVisible();
+    await expect(page.getByText(/can’t reach the Model Store computer|No installed models to back up/)).toHaveCount(0);
   }else{
     await expect(sheet).toContainText('Demo');
     await expect(sheet.getByText('Quantization',{exact:true})).toBeVisible();

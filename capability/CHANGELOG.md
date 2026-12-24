@@ -6,6 +6,10 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Managed Sovereign 1.1.4 shows only saved copies in the Library on Skulk 2.6.
+  Scroll to load more in Library, Activity and Sharing. Previously preserved
+  copies remain available. Mirror recovery lives under Sharing.
+
 - Managed Sovereign 1.1.3 can choose a computer and drive for the Library
   independently of Skulk’s Model Store on compatible Skulk 2.6 builds.
   Storage shows that destination across the cluster. The standalone app
