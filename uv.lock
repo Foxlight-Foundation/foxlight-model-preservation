@@ -242,15 +242,15 @@ wheels = [
 
 [[package]]
 name = "foxlight-card-compiler"
-version = "1.0.2"
-source = { url = "https://wheels.foxlight.ai/wheels/foxlight_card_compiler-1.0.2-py3-none-any.whl" }
+version = "1.0.5"
+source = { url = "https://wheels.foxlight.ai/wheels/foxlight_card_compiler-1.0.5-py3-none-any.whl" }
 dependencies = [
     { name = "jinja2" },
     { name = "pydantic" },
     { name = "tomlkit" },
 ]
 wheels = [
-    { url = "https://wheels.foxlight.ai/wheels/foxlight_card_compiler-1.0.2-py3-none-any.whl", hash = "sha256:5723e2f8bb4616b17709aff86fecba83d84c9ed08bd5eb7eb0d3f38be41f5fa4" },
+    { url = "https://wheels.foxlight.ai/wheels/foxlight_card_compiler-1.0.5-py3-none-any.whl", hash = "sha256:e711464488e92a3cb2c3c6b43c8bd3a59195ed1f13e3e87b221ab1852d58dc0f" },
 ]
 
 [package.metadata]
@@ -293,7 +293,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=50,<51" },
-    { name = "foxlight-card-compiler", url = "https://wheels.foxlight.ai/wheels/foxlight_card_compiler-1.0.2-py3-none-any.whl" },
+    { name = "foxlight-card-compiler", url = "https://wheels.foxlight.ai/wheels/foxlight_card_compiler-1.0.5-py3-none-any.whl" },
     { name = "jsonschema", specifier = ">=4.26,<5" },
     { name = "libtorrent", marker = "extra == 'bittorrent'", specifier = "==2.0.14" },
     { name = "multiformats", marker = "extra == 'peer'", specifier = ">=0.3.1,<0.4" },
