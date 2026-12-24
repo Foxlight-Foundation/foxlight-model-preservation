@@ -1,12 +1,12 @@
 import {useEffect, useRef, useState} from 'react';
-import {api, bytes, errorText, type Copy, type PublicationMember} from './client';
+import {api, bytes,budgetBytes, errorText, type Copy, type PublicationMember} from './client';
 import {limitsValid} from './community-parts';
 import {PeerAccess, type PeerGrant} from './peer';
 import {MirrorKitReceipt, PendingRecovery, RetainedRecovery, type RetainedModel} from './retained-recovery';
 import {Callout, Consent, Details, Icon, Label, Menu, Mono, Pill, Progress, Row, Sheet, Step, ago} from './ui';
 
 /** Upload limits as Core reports them; null is no limit. */
-const uploadLimits=(value:{egress_daily:number|null;egress_monthly:number|null})=>value.egress_daily===null&&value.egress_monthly===null?'No limit (uploads are counted, never stopped)':`${value.egress_daily===null?'no daily limit':`${bytes(value.egress_daily)} per day`} · ${value.egress_monthly===null?'no monthly limit':`${bytes(value.egress_monthly)} per month`}`;
+const uploadLimits=(value:{egress_daily:number|null;egress_monthly:number|null})=>value.egress_daily===null&&value.egress_monthly===null?'No limit (uploads are counted, never stopped)':`${value.egress_daily===null?'no daily limit':`${budgetBytes(value.egress_daily)} per day`} · ${value.egress_monthly===null?'no monthly limit':`${budgetBytes(value.egress_monthly)} per month`}`;
 
 interface MirrorConfiguration {
   name:string; disk_bytes:number; ingress_daily:number; egress_daily:number|null;
@@ -131,7 +131,7 @@ export function PersistentMirrors({copies,features,blocked,onOverlayChange,bitto
       {page&&<>
         <article className="sk-card">
           <div className="sk-model-head"><div className="sk-model-title"><h3>{configuration?.name??'Your mirror'}</h3><p className="sk-meta">{page.configured?'Separate retained copies on this host':'Choose storage and transfer allowances to begin'}</p></div><Pill tone={controller?'live':'muted'}>{controller?'active':'stopped'}</Pill></div>
-          {configuration&&<><Row k="Storage allowance">{bytes(configuration.disk_bytes)}</Row><Row k="Upload allowances">{uploadLimits(configuration)}</Row><Row k="Transports">{[configuration.http?'HTTP':null,configuration.ipfs?'IPFS':null,configuration.torrent?'BitTorrent':null].filter(Boolean).join(' · ')||'None selected'}</Row></>}
+          {configuration&&<><Row k="Storage allowance">{budgetBytes(configuration.disk_bytes)}</Row><Row k="Upload allowances">{uploadLimits(configuration)}</Row><Row k="Transports">{[configuration.http?'HTTP':null,configuration.ipfs?'IPFS':null,configuration.torrent?'BitTorrent':null].filter(Boolean).join(' · ')||'None selected'}</Row></>}
           {page.activity&&<Details summary="Local sharing activity"><p className="sk-hint">Local observation: {page.activity.http_port?`HTTP port ${page.activity.http_port} · `:''}{page.activity.native_workers} native {page.activity.native_workers===1?'worker':'workers'}. This does not establish public reachability or independent replicas.</p></Details>}
           {!page.available&&page.configured&&<Callout tone="warn">Mirror storage is unavailable or busy. Retained copies are kept. Stop remains available while a controller is owned.</Callout>}
           <div className="sk-actions">

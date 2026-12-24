@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {api,bytes,errorText,type Copy} from './client';
+import {api,bytes,budgetBytes,errorText,type Copy} from './client';
 import {Announce,LicenceFamilies,LicenceList,SUGGESTED_LIMITS,ShareChoice,UploadLimits,describeLicences,licenceMatches,limitsValid,listed,type LicenceDefinition} from './community-parts';
 import {OpenFaceSharing,type OpenFaceState} from './openface-sharing';
 import {PeerAccess,type PeerGrant} from './peer';
@@ -151,8 +151,8 @@ export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDial
    {page.activity?.http_port&&<p className="sk-hint">This host is listening on port {page.activity.http_port}. That doesn’t prove people outside your network can reach it; your router and firewall decide that, and Skulk never changes them.</p>}
    {page.intake&&<Row k="Shares">{page.intake.share==='eligible'?'Every public copy whose licence is on your list':'Only the copies you chose'}</Row>}
    {page.intake&&<Row k="Licences">{describeLicences(page.intake.licenses,state?.licence_families)}</Row>}
-   {configuration&&<Row k="Upload limit">{configuration.egress_daily===null&&configuration.egress_monthly===null?'No limit · uploads are counted, never stopped':`${configuration.egress_daily===null?'no daily limit':`${bytes(configuration.egress_daily)} a day`}, ${configuration.egress_monthly===null?'no monthly limit':`${bytes(configuration.egress_monthly)} a month`}`}</Row>}
-   {configuration&&<Row k="Storage allowance">{bytes(configuration.disk_bytes)}</Row>}
+   {configuration&&<Row k="Upload limit">{configuration.egress_daily===null&&configuration.egress_monthly===null?'No limit · uploads are counted, never stopped':`${configuration.egress_daily===null?'no daily limit':`${budgetBytes(configuration.egress_daily)} a day`}, ${configuration.egress_monthly===null?'no monthly limit':`${budgetBytes(configuration.egress_monthly)} a month`}`}</Row>}
+   {configuration&&<Row k="Storage allowance">{budgetBytes(configuration.disk_bytes)}</Row>}
    <Row k="Keeps sharing until">{page.restart_allowed&&page.restart_expires?`${new Date(page.restart_expires*1000).toLocaleDateString()}, including after restarts, then asks again`:'You stop it, or this host restarts'}</Row>
    {soon&&<Callout>Sharing stops on {new Date(page.restart_expires!*1000).toLocaleDateString()}. Choose Change what’s shared to keep it on for a year.</Callout>}
    <Details summary={`Your public copies · ${serving} shared`}>
@@ -162,7 +162,7 @@ export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDial
    </Details>
    <div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy} onClick={()=>{setError('');setSetup(true);}}>Change what’s shared</button><button className="sk-btn sk-outline" disabled={busy} onClick={()=>void stop()}><Icon name="stop"/>Stop sharing</button></div>
   </>:<>
-   {copies.length===0?<p role="status">Sharing needs a public copy. Models saved with Keep a copy in Find are private and can’t be shared here.</p>:<p>{eligible>0?`${eligible} public ${eligible===1?'copy':'copies'} can be shared under your licence list.`:'Public copies join when every part has a licence on your list.'} Nothing is shared until you turn this on.</p>}
+   {copies.length===0?<p role="status">You can share published models and imported public copies here. Models saved from Find can’t be shared here yet.</p>:<p>{eligible>0?`${eligible} public ${eligible===1?'copy':'copies'} can be shared under your licence list.`:'Public copies join when every part has a licence on your list.'} Nothing is shared until you turn this on.</p>}
    {held.length>0&&<p className="sk-hint">{held.length} {held.length===1?'copy is':'copies are'} already kept for sharing on this host. Turning on keeps {held.length===1?'it':'them'} as {held.length===1?'it is':'they are'}.</p>}
    {copies.length>0&&!readError&&state&&(page.configured&&!page.available
     ?<Callout role="status">{shareError('mirror_unavailable')}</Callout>
@@ -232,7 +232,7 @@ function ShareSetup({page,state,copies,identities,heldKey,summary,on,uncapped,bi
   <Step n={4} title="What others can see">
    <p>Anyone who connects can download the shared copies and will see this host’s network address. Sharing isn’t anonymous.</p>
    <UploadLimits daily={draft.egress_daily} monthly={draft.egress_monthly} disabled={busy} required={uncapped?undefined:'This host’s Skulk version needs an upload limit. Update Skulk to share without one.'} onChange={(egress_daily,egress_monthly)=>setDraft(current=>({...current,egress_daily,egress_monthly}))}/>
-   <Row k="Storage allowance">{bytes(configuration.disk_bytes)}</Row>
+   <Row k="Storage allowance">{budgetBytes(configuration.disk_bytes)}</Row>
    <Row k="Shares">{selected.length} public {selected.length===1?'copy':'copies'}</Row>
    <p>Sharing keeps running after this host restarts, for one year, then asks again. Stop it at any time with one click.</p>
   </Step>

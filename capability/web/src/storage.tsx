@@ -100,8 +100,8 @@ export function Storage({placement,host,canEdit,manualOnly,integrated,offline,st
       <div className="sk-cards sk-grid">
         {builtIn&&<BuiltInStorage host={host} offline={offline}/>}
         {locations.map(location=>{const chosen=defaultId===location.location_id;return <article className="sk-card sk-location" data-default={chosen?'true':undefined} key={location.location_id} aria-label={location.label}>
-        <div className="sk-job-head"><span className="sk-job-kind"><Icon name={location.location_id==='device'?'device':'folder'}/></span><div className="sk-model-title"><h2>{location.label}</h2><p className="sk-meta">Private · {chosen?'Destination for new copies':'Existing copies keep this destination'}</p></div>{location.reachable?<Pill tone="ok">connected</Pill>:<Pill tone="bad">unavailable</Pill>}</div>
-        <div className="sk-summary">{host&&<Row k="Computer">{host}</Row>}<Row k="Available space">{location.free_bytes===null?'Unavailable':<span className="sk-num">{bytes(location.free_bytes)}</span>}</Row><Row k="Status">{location.reachable?'Connected':'Unavailable or still checking'}</Row></div>
+        <div className="sk-job-head"><span className="sk-job-kind"><Icon name={location.location_id==='device'?'device':'folder'}/></span><div className="sk-model-title"><h2>{location.label}</h2><p className="sk-meta">{chosen?'Sovereign Library · New copies go here':'Existing copies stay here'}</p></div>{location.reachable?<Pill tone="ok">connected</Pill>:<Pill tone="bad">unavailable</Pill>}</div>
+        <div className="sk-summary">{host&&<Row k="Computer">{host}</Row>}<Row k="Free on this drive">{!location.reachable||location.free_bytes==null?'Unavailable':<span className="sk-num">{bytes(location.free_bytes)}</span>}</Row><Row k="Status">{location.reachable?'Connected':'Unavailable or still checking'}</Row></div>
         <Details summary="Capture identity"><Mono value={location.publisher_key_id} label="capture fingerprint"/><p>The private key stays on Core. Public publishing uses a separate identity. Keep an independent record of this fingerprint for recovery.</p></Details>
         {canEdit&&!chosen&&<div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy||pending||!location.reachable} onClick={()=>void choose(location.location_id)}>Use for new copies</button></div>}
       </article>;})}</div>
@@ -120,7 +120,7 @@ export function Storage({placement,host,canEdit,manualOnly,integrated,offline,st
         {(manualOnly||manual)&&<p className="sk-fine">Use an empty private folder or a new folder inside a connected drive. Mount a network share before choosing it.</p>}
       </Step>
       {review&&<Step n={2} title="Review and confirm">
-        <div className="sk-summary"><Row k="Name">{review.label}</Row><Row k="Folder"><code className="sk-key">{path}</code></Row><Row k="Available"><span className="sk-num">{bytes(review.free_bytes)}</span></Row><Row k="Setup">{review.creates_folder?'Creates one private folder':'Uses the reviewed private folder'}</Row></div>
+        <div className="sk-summary"><Row k="Name">{review.label}</Row><Row k="Folder"><code className="sk-key">{path}</code></Row><Row k="Free on this drive"><span className="sk-num">{bytes(review.free_bytes)}</span></Row><Row k="Setup">{review.creates_folder?'Creates one private folder':'Uses the reviewed private folder'}</Row></div>
         <Callout tone="warn">Private copies aren’t encrypted by this feature. Protect access and encryption on the storage you choose. Only public verification keys go with the archive.</Callout>
         <p>Existing copies stay where they are. Keep their drives connected to use them.</p>
         <Consent checked={accepted} onChange={setAccepted}>Use this folder for private model copies and new saves from Preserve and Find.</Consent>

@@ -4,7 +4,7 @@ import type {ModelDetails} from './model-info';
 
 interface Saved {member_count:number;copy_id:string;name:string;details?:ModelDetails}
 export function needsAdapterCheck(copy:Saved){
-  return !copy.details?.adapter_kind&&copy.member_count===1&&(
+  return !copy.details?.draft_only&&!copy.details?.adapter_kind&&copy.member_count===1&&(
     (copy.details?.metadata_source==='portable-archive'&&!['gguf','mlx'].includes(copy.details.format?.toLowerCase()??''))||
     adapterHint(copy.name,copy.details?.library));
 }

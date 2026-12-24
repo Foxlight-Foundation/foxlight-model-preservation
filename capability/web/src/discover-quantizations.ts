@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {api} from './client';
 
 type Provider='hub'|'pirate-face';
-export interface Options {adapter?:boolean;base_model?:string|null;repository:string;revision:string;variants:string[];infohash?:string}
+export interface Options {upstream_coding?:string;draft_only?:boolean;adapter?:boolean;base_model?:string|null;repository:string;revision:string;variants:string[];infohash?:string}
 interface Work {priority:number;read:()=>Promise<void>}
 const queue=new Set<Work>();
 let active=0;
@@ -29,14 +29,14 @@ function remember(source:string,data:Options){
 
 /** Check visible results and one nearby row. No metadata leaves the local
  * client until a matching source has returned this repository in this search. */
-export function useQuantizations(repository:string,provider?:Provider,revision?:string|null){
+export function useQuantizations(repository:string,provider?:Provider,revision?:string|null,paused=false){
   const ref=useRef<HTMLElement>(null);
   const source=JSON.stringify([provider,repository]);
   const key=JSON.stringify([source,revision??null]);
   const [result,setResult]=useState<{key:string;options?:Options}|null>(null);
   useEffect(()=>{
     const card=ref.current;
-    if(!provider||!card||!repository||!window.IntersectionObserver)return;
+    if(paused||!provider||!card||!repository||!window.IntersectionObserver)return;
     const cached=cache.get(revision?key:latest.get(source)??'');
     if(cached&&cached.until>Date.now()){setResult({key,options:cached.data});return;}
     const controller=new AbortController();
@@ -73,7 +73,7 @@ export function useQuantizations(repository:string,provider?:Provider,revision?:
       live=false;clearTimeout(timer);queue.delete(job);
       observer.disconnect();controller.abort();
     };
-  },[key,provider,repository,revision,source]);
+  },[key,provider,repository,revision,source,paused]);
   const current=result?.key===key?result:null;
-  return {ref,checking:!!provider&&!!window.IntersectionObserver&&!current,options:current?.options};
+  return {ref,checking:!paused&&!!provider&&!!window.IntersectionObserver&&!current,options:current?.options};
 }

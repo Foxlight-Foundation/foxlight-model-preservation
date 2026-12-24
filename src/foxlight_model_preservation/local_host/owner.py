@@ -133,6 +133,7 @@ from .presentation import (
     manifest_summary,
     metadata_page,
     search_words,
+    upstream_coding,
 )
 from .recovery import Recovery, review_request, same_selection
 from .selection import (
@@ -4609,8 +4610,15 @@ class LocalOwner:
         )
 
     @staticmethod
-    def _adapter_summary(pinned: hub.HubSnapshot) -> dict[str, JsonValue]:
+    def _dependency_summary(pinned: hub.HubSnapshot) -> dict[str, JsonValue]:
+        if pinned.draft_only and not any(
+            item.path.lower().endswith(".gguf") for item in pinned.files
+        ):
+            return {"draft_only": True}
         if not adapter_only(item.path for item in pinned.files):
+            parent = upstream_coding(pinned.repository)
+            if parent and pinned.task == "text-generation":
+                return {"upstream_coding": parent, "purposes": ["chat", "coding"]}
             return {}
         return {"adapter": True, "base_model": adapter_base(pinned.base_model)}
 
@@ -4744,7 +4752,7 @@ class LocalOwner:
                     "repository": repository,
                     "revision": pinned.revision,
                     "variants": cast(JsonValue, pinned.variants()),
-                    **self._adapter_summary(pinned),
+                    **self._dependency_summary(pinned),
                 }
             if set(body) - {"repository", "revision", "variant"} or not isinstance(
                 repository, str
@@ -4763,7 +4771,7 @@ class LocalOwner:
                 dict[str, JsonValue],
                 {
                     **pinned.view(),
-                    **self._adapter_summary(pinned),
+                    **self._dependency_summary(pinned),
                     "default_files": pinned.default_selection(variant),
                     "dedup": self._dedup_preview(pinned.files),
                 },
@@ -5304,7 +5312,7 @@ class LocalOwner:
                     "license": licence,
                     "task": pinned.task,
                     "library": pinned.library,
-                    **self._adapter_summary(pinned),
+                    **self._dependency_summary(pinned),
                     "gated": pinned.gated,
                     "file_list": "huggingface",
                 },

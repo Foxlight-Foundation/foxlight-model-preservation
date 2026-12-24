@@ -6,6 +6,14 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Sovereign 1.1.6 preview keeps your place in Find when you visit Activity.
+  Stop a search without losing results, track an active save on its model,
+  and return to the exact copy in Library. Find tools explain their actions
+  on hover or keyboard focus.
+- Both interfaces show available space on the Library drive, describe model
+  uses in more detail and identify confirmed DFlash2 drafts. The Skulk
+  capability explains which copies can be shared.
+
 - Managed Sovereign 1.1.5 and the standalone Library preview explain when
   a copy needs a base model before saving it. Adapter-only copies keep
   their Library controls without offering to start them on their own.

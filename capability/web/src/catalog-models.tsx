@@ -1,3 +1,4 @@
+import {useSave} from './find-session';
 import {RegistryAction} from './quantization';
 import {bestMatch,catalogMatch,compareCards,type RankedCard,type MatchKind} from './find-rank';
 import {LibraryNote,OtherVersions,useFindLibrary} from './find-library';
@@ -28,6 +29,10 @@ function SelectedModel({variants}:{variants:CatalogListing[]}) {
 }
 
 /** Group only matching descriptions; every file variant keeps its exact review. */
+function CatalogSave({catalog,card,children}:{catalog?:string|null;card:string;children:import('react').ReactNode}){
+  return useSave(value=>value.catalog_id===catalog&&value.card_id===card)??children;
+}
+
 export function CatalogModels({embedded=false,models,catalog,busy,onReview,explainError,mix}:{mix?:{query:string;network:RankedCard[]};embedded?:boolean;catalog?:string|null;models:CatalogListing[];busy:boolean;onReview:(model:RegistryWeight)=>void;explainError:(code:string)=>string}) {
   const library=useFindLibrary();
   const saved=(model:CatalogListing)=>catalog?library.cards.get(JSON.stringify([catalog,model.card_id])):undefined;
@@ -47,7 +52,7 @@ export function CatalogModels({embedded=false,models,catalog,busy,onReview,expla
         {formatHint(model.format)&&<p className="sk-hint">{formatHint(model.format)}</p>}{model.file_label&&<p className="sk-hint sk-wrap">{model.file_label}</p>}
         <p className="sk-hint">Required companion files and the complete total are shown before you download. <Help label="About download size">File size is storage space, not the memory needed to run the model. The final review includes required companion files.</Help></p>
         <div className="sk-actions">{copy?<button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open(copy)}>Open in Library</button>
-          :<button className="sk-btn sk-solid" disabled={busy||Boolean(model.download_support&&model.download_support!=='ready')} onClick={()=>onReview(model)}>Keep a copy</button>}{!copy&&model.download_support&&model.download_support!=='ready'&&<p className="sk-hint">{explainError(model.download_support)}</p>}</div>
+          :<CatalogSave catalog={catalog} card={model.card_id}><button className="sk-btn sk-solid" disabled={busy||Boolean(model.download_support&&model.download_support!=='ready')} onClick={()=>onReview(model)}>Keep a copy</button></CatalogSave>}{!copy&&model.download_support&&model.download_support!=='ready'&&<p className="sk-hint">{explainError(model.download_support)}</p>}</div>
         <Details summary="Verification details"><p>This listing was authenticated against Foxlight’s saved catalog. That checks where the card came from; it does not rate model quality or prove it will run on your device.</p><Mono value={model.card_id} label="card identity"/><p>Keep this fingerprint when you need to compare the exact card with a trusted source. The complete download is reviewed separately.</p></Details>
       </section>;})}</div>;
     const isSelected=key===selected;

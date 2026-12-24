@@ -1,4 +1,6 @@
 import {AdapterNote,adapterHint} from './adapters';
+import {DraftNote} from './model-info';
+import {useSave} from './find-session';
 import {useQuantizations,type Options} from './discover-quantizations';
 import {QuantizationAction,weightOptions,RegistryAction,RegistryPicks} from './quantization';
 import {FileQuantization,type Weights} from './file-quantization';
@@ -21,12 +23,12 @@ type PirateListing=PirateResult|{
 const piratePageSize=24;
 interface PiratePage {results:PirateResult[];organization_repositories?:string[]}
 
-async function pirateListings(query:string,show:(items:PirateListing[])=>void){
+async function pirateListings(query:string,show:(items:PirateListing[])=>void,signal:AbortSignal){
   // Preserve the first visible rows. A keyword hit upgrades a name-only
   // publisher match in place, regardless of which request finished first.
   const listings=new Map<string,PirateListing>();
   async function read(organization:boolean){
-    const page=await api<PiratePage>('desktop-pirate-face-search',organization?{query,listing:'organization'}:{query});
+    const page=await api<PiratePage>('desktop-pirate-face-search',organization?{query,listing:'organization'}:{query},signal);
     for(const item of page.results)listings.set(item.repository,item);
     for(const repository of page.organization_repositories??[]){
       if(!listings.has(repository))listings.set(repository,{
@@ -66,7 +68,8 @@ export interface NetworkPage {scope:string; loading:boolean; load?:()=>void; ver
 interface OpenFacePage {results:OpenFaceResult[];next_offset:number|null}
 
 /** Group repository claims for presentation, without merging exact selections. */
-export function NetworkFind({plainQuery,catalog,listings,renderResults,openfacePeers,onOpenFacePeers,query,hub,pirate,openface,supportsOpenFace,source,offline,swarm,pirateSwarm,separatePeers,busy,onSovereignPeers,onPiratePeers,onPlan,explainError}:{
+export function NetworkFind({stopped,onProgress,onRepeat,plainQuery,catalog,listings,renderResults,openfacePeers,onOpenFacePeers,query,hub,pirate,openface,supportsOpenFace,source,offline,swarm,pirateSwarm,separatePeers,busy,onSovereignPeers,onPiratePeers,onPlan,explainError}:{
+  stopped:boolean;onProgress:(progress:{busy:boolean;found:boolean})=>void;onRepeat:()=>void;
   plainQuery:boolean;catalog?:string|null;listings:CatalogListing[];
   renderResults:(network:ReactNode,remaining:CatalogListing[],direct?:DirectMatch,related?:ReactNode,page?:NetworkPage)=>ReactNode;
   openfacePeers?:boolean;onOpenFacePeers:()=>Promise<boolean>;query:string;hub:boolean;pirate:boolean;openface:boolean;supportsOpenFace:boolean;source:string;offline:boolean;swarm:boolean;pirateSwarm:boolean;separatePeers:boolean;busy:boolean;onSovereignPeers:()=>Promise<boolean>;onPiratePeers:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;explainError:(code:string)=>string}){
@@ -75,11 +78,16 @@ export function NetworkFind({plainQuery,catalog,listings,renderResults,openfaceP
   const [open,setOpen]=useState<Open|null>(null),[next,setNext]=useState<number|null>(null),[shown,setShown]=useState('');
   const [pirateLimit,setPirateLimit]=useState(piratePageSize);
   const [round,setRound]=useState(0);
+  const controller=useRef<AbortController|null>(null);
   const sequence=useRef(0),requests=useRef(new Set<string>()),reloadHeld=useRef(()=>{});
   const words=query.trim().slice(0,200),key=JSON.stringify([words,hub,pirate,openface,supportsOpenFace,source,offline,round]);
   useEffect(()=>subscribeHeldFind(()=>reloadHeld.current()),[]);
   useEffect(()=>{
     const current=++sequence.current,active=new Set<string>();requests.current=active;
+    if(stopped){setPending({});return;}
+    const abort=new AbortController();
+    controller.current=abort;
+    const signal=abort.signal;
     // Count the debounce interval as searching so an empty result never flashes.
     const scheduled={
       hub:Boolean(hub&&!offline&&words),
@@ -93,20 +101,20 @@ export function NetworkFind({plainQuery,catalog,listings,renderResults,openfaceP
         .catch(err=>{if(sequence.current===current)setErrors(old=>({...old,[provider]:err instanceof Error?err.message:'host_unavailable'}));})
         .finally(()=>{if(sequence.current===current)setPending(old=>({...old,[provider]:false}));});
     }
-    const held=()=>load('held',()=>Promise.resolve(offline?undefined:prepareHeldFind()).then(()=>api<{results:HeldModel[]}>('desktop-held-search',{query:words})).then(value=>value.results));
+    const held=()=>load('held',()=>Promise.resolve(offline?undefined:prepareHeldFind()).then(()=>api<{results:HeldModel[]}>('desktop-held-search',{query:words},signal)).then(value=>value.results));
     reloadHeld.current=held;held();
     const timer=setTimeout(()=>{
-      if(scheduled.hub)load('hub',()=>api<{results:HubResult[]}>('desktop-hub-search',{query:words}).then(value=>value.results));
+      if(scheduled.hub)load('hub',()=>api<{results:HubResult[]}>('desktop-hub-search',{query:words},signal).then(value=>value.results));
       if(scheduled.pirate)load('pirate',()=>pirateListings(words,items=>{
         if(sequence.current===current)setRows(old=>({...old,pirate:items}));
-      }));
+      },signal));
       if(scheduled.openface)load('openface',()=>{
         const request_id=requestId();active.add(request_id);
-        return api<OpenFacePage>('desktop-openface-search',{query:words,offline,request_id}).then(value=>{if(sequence.current===current)setNext(value.next_offset);return value.results;}).finally(()=>active.delete(request_id));
+        return api<OpenFacePage>('desktop-openface-search',{query:words,offline,request_id},signal).then(value=>{if(sequence.current===current)setNext(value.next_offset);return value.results;}).finally(()=>active.delete(request_id));
       });
     },450);
-    return()=>{clearTimeout(timer);sequence.current++;reloadHeld.current=()=>{};for(const request_id of active)void api('desktop-openface-cancel',{request_id}).catch(()=>{});};
-  },[key,words,hub,pirate,openface,supportsOpenFace,source,offline]);
+    return()=>{abort.abort();clearTimeout(timer);sequence.current++;reloadHeld.current=()=>{};for(const request_id of active)void api('desktop-openface-cancel',{request_id}).catch(()=>{});};
+  },[stopped,key,words,hub,pirate,openface,supportsOpenFace,source,offline]);
   const ranked=plainQuery&&Boolean(words);
   const combine=Boolean(words)&&typeof openfacePeers==='boolean'&&!offline&&shown===key;
   // The keyword endpoint is already bounded to one page. Page only the
@@ -141,7 +149,7 @@ export function NetworkFind({plainQuery,catalog,listings,renderResults,openfaceP
     if(next===null)return;
     setErrors(old=>{const copy={...old};delete copy.openface;return copy;});
     const current=sequence.current,request_id=requestId();requests.current.add(request_id);setPending(old=>({...old,openface:true}));
-    try{const value=await api<OpenFacePage>('desktop-openface-search',{query:words,offline,offset:next,request_id});if(sequence.current===current){setRows(old=>({...old,openface:[...new Map([...old.openface,...value.results].map(row=>[row.selection_id,row])).values()]}));setNext(value.next_offset!=null&&value.next_offset>next?value.next_offset:null);}}
+    try{const value=await api<OpenFacePage>('desktop-openface-search',{query:words,offline,offset:next,request_id},controller.current?.signal);if(sequence.current===current){setRows(old=>({...old,openface:[...new Map([...old.openface,...value.results].map(row=>[row.selection_id,row])).values()]}));setNext(value.next_offset!=null&&value.next_offset>next?value.next_offset:null);}}
     catch(err){if(sequence.current===current)setErrors(old=>({...old,openface:err instanceof Error?err.message:'openface_unavailable'}));}
     finally{requests.current.delete(request_id);if(sequence.current===current)setPending(old=>({...old,openface:false}));}
   }
@@ -149,9 +157,11 @@ export function NetworkFind({plainQuery,catalog,listings,renderResults,openfaceP
     if(item.mirror_count===0&&(item.computers??0)>0&&!swarm&&!await onSovereignPeers())return;
     await onPlan({kind:'receive',origin:'mirror',manifest:item.manifest});
   }
-  const searching=shown!==key||Object.values(pending).some(Boolean);
+  const searching=!stopped&&(shown!==key||Object.values(pending).some(Boolean));
+  const found=shown===key&&(groups.length>0||remaining.length>0);
+  useEffect(()=>onProgress({busy:searching,found}),[onProgress,searching,found]);
   const renderGroup=(group:Group)=>typeof openfacePeers==='boolean'&&!offline?
-      <KeepResult discover={ranked&&!pending.hub&&shown===key} directPirate={plainQuery&&words===group.repository&&pirate} catalog={catalog} key={JSON.stringify([key,group.key])} group={group} source={source} busy={busy||Boolean(pending.hub)}
+      <KeepResult paused={stopped} discover={ranked&&!pending.hub&&shown===key} directPirate={plainQuery&&words===group.repository&&pirate} catalog={catalog} key={JSON.stringify([key,group.key])} group={group} source={source} busy={busy||Boolean(pending.hub)}
         swarm={swarm} pirateSwarm={pirateSwarm} openfacePeers={openfacePeers}
         onSovereignPeers={onSovereignPeers} onOpenFacePeers={onOpenFacePeers} onPiratePeers={onPiratePeers}
         onPlan={onPlan} explainError={explainError}/>:
@@ -199,7 +209,7 @@ export function NetworkFind({plainQuery,catalog,listings,renderResults,openfaceP
   }
   const related=ranked?results(true):null;
   const emptySources:string[]=[];
-  if(words&&!offline&&!searching){
+  if(words&&!stopped&&!offline&&!searching){
     if(hub&&!errors.hub&&!rows.hub.length)emptySources.push(labels.hub);
     if(pirate&&!errors.pirate&&!rows.pirate.length)emptySources.push(labels.pirate);
     if(openface&&supportsOpenFace&&!errors.openface&&!rows.openface.length&&next===null)emptySources.push(labels.openface);
@@ -207,12 +217,12 @@ export function NetworkFind({plainQuery,catalog,listings,renderResults,openfaceP
   const network=<section className="sk-hub" aria-label="Model network results">
     <div className="sk-network-heading">
       <h2 className="sk-section-title">Across model networks <Help label="About network sources">Sovereign searches community listings on this device. Listings with the same repository name appear together. Each version keeps its own files, signatures and permissions. Each source reports its own availability.</Help></h2>
-      <button className="sk-btn sk-quiet" disabled={busy||searching||(!words&&!offline)} onClick={()=>setRound(value=>value+1)}>{offline?'Search saved listings again':'Search again'}</button>
+      <button className="sk-btn sk-quiet" disabled={busy||searching||(!words&&!offline)} onClick={()=>{onRepeat();setRound(value=>value+1);}}>{offline?'Search saved listings again':'Search again'}</button>
     </div>
     {Object.entries(errors).map(([provider,code])=><Callout key={provider} tone="bad" role="alert">{labels[provider as Source]}: {explainError(code)}</Callout>)}
     {emptySources.length>0&&(groups.length>0||listings.length>0)&&<p className="sk-hint sk-pad">No matches on {new Intl.ListFormat('en',{type:'disjunction'}).format(emptySources)}.</p>}
-    {searching&&<p className="sk-hint sk-pad" role="status">Looking for model sources…</p>}
-    {words&&!searching&&!groups.length&&(!ranked||!remaining.length)&&!Object.keys(errors).length&&next===null&&<p className="sk-hint" role="status">
+    {searching&&!words&&<p className="sk-hint sk-pad" role="status">Looking for model sources…</p>}
+    {words&&!stopped&&!searching&&!groups.length&&(!ranked||!remaining.length)&&!Object.keys(errors).length&&next===null&&<p className="sk-hint" role="status">
       {offline?'No matches in saved network listings.':'No matches on the networks searched.'}
     </p>}
     {ranked?results(false):<div className="sk-cards">{shown===key&&groups.map(renderGroup)}</div>}
@@ -223,14 +233,14 @@ export function NetworkFind({plainQuery,catalog,listings,renderResults,openfaceP
       {related}
     </Details>,{
       scope:key,loading:shown===key&&Boolean(pending.openface),
-      load:(next!==null||visiblePirate.length<rows.pirate.length)&&shown===key?()=>void more():undefined,
+      load:!stopped&&(next!==null||visiblePirate.length<rows.pirate.length)&&shown===key?()=>void more():undefined,
       versions:rows.openface.length+visiblePirate.length,failed:Boolean(errors.openface),
     })}</RegistryPicks>;
 }
 
 type KeepProps = Pick<Parameters<typeof NetworkFind>[0],
   'catalog'|'busy'|'swarm'|'pirateSwarm'|'onOpenFacePeers'|'onSovereignPeers'|'onPiratePeers'|'source'|'onPlan'|'explainError'
-> & {discover:boolean;directPirate:boolean;group:Group;openfacePeers:boolean};
+> & {paused:boolean;discover:boolean;directPirate:boolean;group:Group;openfacePeers:boolean};
 type Choice = {kind:'quantization';review:Weights;selected?:string;consent?:boolean}|{kind:'hub';review?:HubReview}|{kind:'pirate'}|{kind:'openface';row:OpenFaceResult}|{kind:'held';row:HeldModel}|{kind:'versions'};
 
 function archiveName(row:OpenFaceResult){
@@ -239,7 +249,7 @@ function archiveName(row:OpenFaceResult){
 }
 
 /** One ordinary save path. Repository names group choices, never file identities. */
-function KeepResult({discover,directPirate,group,catalog,source,busy,swarm,pirateSwarm,openfacePeers,onSovereignPeers,onPiratePeers,onOpenFacePeers,onPlan,explainError}:KeepProps){
+function KeepResult({paused,discover,directPirate,group,catalog,source,busy,swarm,pirateSwarm,openfacePeers,onSovereignPeers,onPiratePeers,onOpenFacePeers,onPlan,explainError}:KeepProps){
   const [choice,setChoice]=useState<Choice|null>(null);
   const [reading,setReading]=useState(false),[error,setError]=useState('');
   const current=useRef(0);
@@ -262,10 +272,19 @@ function KeepResult({discover,directPirate,group,catalog,source,busy,swarm,pirat
   // signed choices and saved copies already have a concrete action.
   const provider=!discover||exact||registry||choose?undefined:
     hub.length&&!hub[0].gated?'hub':!hub.length&&pirate.length&&!held.length&&!group.listings.length?'pirate-face':undefined;
-  const discovery=useQuantizations(repository,provider,provider==='pirate-face'?pirate[0].revision:null);
+  const discovery=useQuantizations(repository,provider,provider==='pirate-face'?pirate[0].revision:null,paused);
   const [picked,setPicked]=useState<{options:Options;path:string}|null>(null);
   const options=discovery.options;
   const variant=picked&&picked.options===options?picked.path:undefined;
+  const saving=useSave(input=>{
+    if(input.manifest)return held.some(row=>row.manifest===input.manifest);
+    if(input.selection_id)return openface.some(row=>row.selection_id===input.selection_id);
+    if(input.card_id)return input.catalog_id===catalog&&group.listings.some(item=>item.card_id===input.card_id);
+    if(!repository||input.repository!==repository||!options?.revision||input.revision!==options.revision)return false;
+    if(options.infohash&&options.infohash!==input.infohash)return false;
+    const path=variant??(options.variants.length===1?options.variants[0]:undefined);
+    return Array.isArray(input.files)&&(path?input.files.includes(path):options.variants.length===0);
+  });
   const names=(Object.keys(labels) as Source[]).filter(name=>group[name].length).map(name=>labels[name]);
   if(group.listings.length)names.push('Foxlight registry');
   const close=()=>{current.current++;setChoice(null);setError('');setReading(false);};
@@ -367,6 +386,8 @@ function KeepResult({discover,directPirate,group,catalog,source,busy,swarm,pirat
   return <article ref={discovery.ref} className="sk-card sk-result" data-find-id={group.key} aria-label={repository||group.name}>
     <div className="sk-model-head"><Monogram text={initials(group.name)}/><div className="sk-model-title"><h3>{group.name}</h3><p className="sk-meta sk-wrap">{repository||'Origin not stated'}</p><SavedVersion group={group} listed={listed.length>0}/></div></div>
     <p className="sk-hint sk-wrap">{names.join(' · ')}</p>
+    {options?.draft_only&&<DraftNote/>}
+    {options?.upstream_coding&&<p className="sk-hint">Text generation · The original model was evaluated on programming tasks.</p>}
     {(options?.adapter||adapterHint(repository||group.name,hub[0]?.library))&&
       <AdapterNote name={repository||group.name} hint={!options?.adapter&&hub[0]?.library!=='peft'} base={options?.base_model}/>}
     {!registry&&group.listings.length===1&&!hub.length&&!held.length&&<p className="sk-meta sk-wrap">
@@ -380,10 +401,11 @@ function KeepResult({discover,directPirate,group,catalog,source,busy,swarm,pirat
       explainError={explainError} swarm={pirateSwarm} onSwarm={onPiratePeers}/>}
     {!choice&&registry&&<RegistryAction key={catalog} models={group.listings} catalog={catalog} busy={disabled}
       onReview={model=>void plan({kind:'receive',catalog_id:catalog,card_id:model.card_id})}/>}
+    {!choice&&!registry&&!(options&&options.variants.length>1)&&saving}
     {!choice&&!registry&&options&&options.variants.length>1&&<QuantizationAction
-      options={weightOptions(options.variants)} value={variant??''} busy={disabled}
+      saving={saving} options={weightOptions(options.variants)} value={variant??''} busy={disabled}
       onChange={path=>setPicked({options,path})} keep={()=>void keep(variant)}/>}
-    {!choice&&!registry&&!(options&&options.variants.length>1)&&<div className="sk-actions">
+    {!saving&&!choice&&!registry&&!(options&&options.variants.length>1)&&<div className="sk-actions">
       {exact?<button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open(exact)}>Open in Library</button>
         :choose?<button className="sk-btn sk-solid" disabled={disabled} onClick={()=>setChoice({kind:'versions'})}>Choose a version</button>
         :discovery.checking?<button className="sk-btn sk-solid" disabled>Checking options…</button>

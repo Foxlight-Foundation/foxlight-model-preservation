@@ -478,7 +478,7 @@ test('the bucket lists what it serves and exports verification info for recipien
  const list=panel.getByRole('list',{name:'Models in the bucket'});
  await expect(list.getByRole('listitem')).toHaveCount(2);
  await expect(list.getByText('Open text model')).toBeVisible();
- await expect(list.getByText('3.0 GB')).toBeVisible();
+ await expect(list.getByText('3.2 GB')).toBeVisible();
  await expect(list.getByText(first,{exact:true})).toBeVisible();
  await expect(list.getByText('Unnamed model')).toBeVisible();
  // A model whose upload time predates this version shows the bucket's check time.

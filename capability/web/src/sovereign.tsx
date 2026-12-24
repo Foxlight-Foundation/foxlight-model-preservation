@@ -1,3 +1,5 @@
+import {FindTools} from './find-tools';
+import {sameSelection,Saves,SearchProgress,useReadingPosition,type Receipt,type SaveJob} from './find-session';
 import {distinct,useContinuation} from './continuation';
 import {selectedPrecision} from './quantization';
 import {ManagedUseSheet} from './managed-use';
@@ -36,12 +38,14 @@ import {KeepAvailableAsk,type KeepAsk} from './keep-available-ask';
 type Area='find'|'library'|'activity'|'settings'|'sharing';
 interface Capture {saved_selection?:{openface?:string;files?:string;catalog_id?:string;card_id?:string};details?:ModelDetails;copy_id:string;manifest_id:string;name:string;size_bytes:number;member_count:number}
 
-function ManagedCopyActions({copy,onFind,onUse,adapter}:{copy:Capture;adapter:boolean;onFind:(name:string)=>void;onUse:()=>void}){
+function SavedModelActions({copy,onFind,onUse,adapter,busy}:{copy:Capture;adapter:boolean;busy:boolean;onFind:(name:string)=>void;onUse:()=>void}){
   const details=copy.details;
   const name=[adapter?null:details?.base_model,details?.repository].find(value=>
     value&&/^(?:[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]{0,199}$/i.test(value))?.split('/').at(-1)?.replace(/[-_.](?:bf16|fp16|fp32|fp8|[248]bit)$/i,'');
-  return <div className="sk-actions">
-    {!adapter&&<button className="sk-btn sk-solid" onClick={onUse}><Icon name="restore"/>Use this model</button>}
+  const base=details?.base_model;
+  return <div className="sk-saved-primary">
+    {adapter&&base&&<button className="sk-btn sk-solid" onClick={()=>onFind(base)}>Find base model</button>}
+    {!adapter&&!details?.draft_only&&<button className="sk-btn sk-solid" disabled={busy} onClick={onUse}><Icon name="restore"/>Use this model</button>}
     {name&&<button className="sk-btn sk-outline" onClick={()=>onFind(name)}>Find other versions</button>}
   </div>;
 }
@@ -230,11 +234,56 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
   const catalogSource=page?.openface_source??'https://openface.co';
   const directLink=page?.openface_links===true?parseOpenFaceLink(query,catalogSource):null;
   const input=findSearchInput(query);
-  const registryQuery=directLink||(embedded&&(area!=='find'||input.kind!=='words'))?null:query;
-  const registryScope=JSON.stringify([registryQuery,purpose,readyOnly]);
+  const libraryScope=JSON.stringify([managed?.defaultId,page?.library?.path]);
+  // Initial setup can interrupt an exact file selection. Invalidate searches
+  // on a later Library switch, while keeping that first selection intact.
+  const previousLibrary=useRef<string|null>(null);
+  const [libraryVersion,setLibraryVersion]=useState(0);
+  useEffect(()=>{
+    if(!page||managed?.unconfigured||managed?.settingUp||interruptedKeep.current){
+      previousLibrary.current=null;
+      return;
+    }
+    if(previousLibrary.current!==null&&previousLibrary.current!==libraryScope){
+      setLibraryVersion(v=>v+1);
+      setApprovedSearch(null);
+      setQuery('');setPages(1);setReview(null);
+    }
+    previousLibrary.current=libraryScope;
+  },[!!page,managed?.unconfigured,managed?.settingUp,libraryScope]);
+  const [receipts,setReceipts]=useState<(Receipt&{scope:string;job:LocalJob;completedAt?:string})[]>([]);
+  const [focusJob,setFocusJob]=useState('');
+  const [network,setNetwork]=useState({busy:false,found:false});
+  const [registryBusy,setRegistryBusy]=useState(false);
+  const [halt,setHalt]=useState<string|null>(null);
+  const [repeat,setRepeat]=useState(0);
+  const [stopNotice,setStopNotice]=useState(false);
+  const searchKey=JSON.stringify([query,networkOffline,purpose,readyOnly,approvedSearch,libraryScope,
+    page?.hub_search,page?.pirate_face_search,page?.openface_search,catalogSource]);
+  const stopped=halt===searchKey;
+  useEffect(()=>{setHalt(null);setStopNotice(false);},[searchKey]);
+  useEffect(()=>{
+    if(!stopNotice)return;
+    const timer=setTimeout(()=>setStopNotice(false),2400);
+    return()=>clearTimeout(timer);
+  },[stopNotice]);
+  const reading=useReadingPosition(area,searchKey);
+  const visitedFind=useRef(false);
+  useEffect(()=>{
+    if(area!=='activity')visitedFind.current=area==='find';
+  },[area]);
+  const showFind=area==='find'||(area==='activity'&&visitedFind.current);
+  const registryQuery=directLink||(embedded&&(!showFind||input.kind!=='words'))?null:query;
+  const registryScope=JSON.stringify([registryQuery,purpose,readyOnly,libraryVersion]);
   const currentRegistry=results?.scope===registryScope?results:null;
   const version=page?.jobs.map(job=>job.job_id+job.state).join('|');
-  useEffect(()=>{let active=true;const sequence=++searches.current;if(registryQuery===null){setLoadingMore(false);return;}const timer=setTimeout(()=>{void throughPages(offset=>api<Results>('desktop-search',{query:registryQuery,offset,purpose,ready_only:readyOnly}),pages,(card:CatalogListing)=>card.card_id,value=>value.catalog_id,loadingMore&&pages===shownPages.current+1&&currentRegistry?.catalog_id?currentRegistry:undefined).then(value=>{if(active&&live.current&&sequence===searches.current){shownPages.current=pages;setResults({...value,scope:registryScope});setLoadingMore(false);}}).catch(err=>{if(active&&live.current&&sequence===searches.current){setLoadingMore(false);setPages(shownPages.current);setError(err instanceof Error?err.message:'host_unavailable');}});},180);return()=>{active=false;clearTimeout(timer);};},[registryQuery,registryScope,pages,purpose,readyOnly,version,listingRevision]);
+  const catalogRevision=page?.jobs.find(job=>job.kind==='catalog_refresh'&&job.state==='succeeded')?.job_id;
+  useEffect(()=>{let active=true;const sequence=++searches.current;if(registryQuery===null||stopped){setRegistryBusy(false);setLoadingMore(false);return;}
+    setRegistryBusy(true);
+    const abort=new AbortController();
+    const timer=setTimeout(()=>{void throughPages(offset=>api<Results>('desktop-search',{query:registryQuery,offset,purpose,ready_only:readyOnly},abort.signal),pages,(card:CatalogListing)=>card.card_id,value=>value.catalog_id,loadingMore&&pages===shownPages.current+1&&currentRegistry?.catalog_id?currentRegistry:undefined).then(value=>{if(active&&live.current&&sequence===searches.current){shownPages.current=pages;setResults({...value,scope:registryScope});setLoadingMore(false);}}).catch(err=>{if(active&&live.current&&sequence===searches.current){setLoadingMore(false);setPages(shownPages.current);setError(err instanceof Error?err.message:'host_unavailable');} }).finally(()=>{if(active&&sequence===searches.current)setRegistryBusy(false);});},180);
+    return()=>{active=false;abort.abort();clearTimeout(timer);};
+  },[registryQuery,registryScope,pages,purpose,readyOnly,listingRevision,catalogRevision,stopped,repeat]);
   const copyScope=JSON.stringify([libraryQuery,libraryPurpose]);
   const copyResults=copyHead?.scope===copyScope?copyHead:null;
   useEffect(()=>{if(area!=='library'||target)return;let active=true;const sequence=++copyReads.current;const timer=setTimeout(()=>{void throughPages(offset=>api<CopyResults>('desktop-copy-search',{query:libraryQuery,purpose:libraryPurpose,offset}),copyPages,(copy:Capture)=>copy.copy_id).then(value=>{if(active&&live.current&&sequence===copyReads.current){shownCopyPages.current=copyPages;setCopyResults({...value,scope:copyScope});setLoadingMoreCopies(false);}}).catch(err=>{if(active&&live.current&&sequence===copyReads.current){setLoadingMoreCopies(false);setCopyPages(shownCopyPages.current);}if(active&&live.current&&sequence===copyReads.current)setError(err instanceof Error?err.message:'host_unavailable');});},180);return()=>{active=false;clearTimeout(timer);};},[area,libraryQuery,libraryPurpose,copyPages,version,page?.copy_count,target]);
@@ -256,7 +305,7 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
   }
   // Also clear a pending review if navigation came from Skulk's header.
   useEffect(()=>{if(managed&&localArea!==area)resetView(area);},[area,localArea,embedded]);
-  function resetView(next:Area){dismissPreflight();setTarget(null);epoch.current++;setApprovedSearch(null);setSourceOpen(false);setBackupCopy(null);setHandoffCopy(null);setPortableOpen(false);setCollectionsOpen(false);setSharingCopy(null);setReferenceJob(null);setSharingChoice(null);setGuideCopy(null);setJourneyOpen(false);setAdoptOpen(false);setAdoptPath('');setActivityPages(1);setKeepAsk(null);setArea(next);setReview(null);setConfirmed(false);pending.current=null;setError('');}
+  function resetView(next:Area){if(next!=='activity')setFocusJob('');dismissPreflight();setTarget(null);epoch.current++;if(next!=='activity'&&next!=='find')setApprovedSearch(null);setSourceOpen(false);setBackupCopy(null);setHandoffCopy(null);setPortableOpen(false);setCollectionsOpen(false);setSharingCopy(null);setReferenceJob(null);setSharingChoice(null);setGuideCopy(null);setJourneyOpen(false);setAdoptOpen(false);setAdoptPath('');setActivityPages(1);setKeepAsk(null);setArea(next);setReview(null);setConfirmed(false);pending.current=null;setError('');}
   async function effect(work:()=>Promise<void>):Promise<boolean>{setBusy(true);setError('');try{await work();return true;}catch(err){if(live.current)setError(err instanceof Error?err.message:'host_unavailable');return false;}finally{if(live.current)setBusy(false);}}
   const separatePeers=typeof page?.sovereign_swarm==='boolean';
   function allowPeerDownloads(provider:'sovereign'|'pirateface'|'openface'){
@@ -300,6 +349,10 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
       const files=reviewPaths(value.files,body.files);
       const selection=value.kind==='receive'?{...body,files,repository:value.repository??body.repository,
         revision:value.revision??body.revision,infohash:value.swarm?.infohash}:undefined;
+      if(selection){
+        const prior=saves.find(item=>sameSelection(item.selection,selection));
+        if(prior){viewSave(prior.job);return;}
+      }
       if(selection&&(page?.copy_count??page?.copies.length)){
         const saved=await existingSelection(selection,signal);
         if(!live.current||current!==epoch.current||signal?.aborted)return;
@@ -364,11 +417,19 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
     :page?.library?.path||'This device';
   async function start(){if(!review||storageBlock||insufficientWorkingSpace(review)||(needsConfirmation(review)&&!confirmed)||termsPending(review.terms,termsFor===review.plan_id)||(needsOriginAck(review)&&originAckFor!==review.plan_id))return;const selected=review,current=epoch.current;if(pending.current?.plan!==selected.plan_id)pending.current={plan:selected.plan_id,operation:requestId()};const operation=pending.current.operation;await effect(async()=>{
       if(selected.selection){
+        const prior=saves.find(item=>sameSelection(item.selection,selected.selection!));
+        if(prior){viewSave(prior.job);return;}
         const saved=await existingSelection(selected.selection);
         if(!live.current||current!==epoch.current||pending.current?.operation!==operation)return;
         if(saved){openCopy(saved);setNotice('You already have this copy.');return;}
       }
-      await api('desktop-start',{plan_id:selected.plan_id,operation_id:operation,confirmed:true,...acceptedTerms(selected.terms,termsFor===selected.plan_id),...(needsOriginAck(selected)?{accept_unconfirmed_origin:true}:{})});if(live.current&&current===epoch.current){navigate('activity');setNotice(selected.kind==='receive'
+      const started=await api<LocalJob>('desktop-start',{plan_id:selected.plan_id,operation_id:operation,confirmed:true,...acceptedTerms(selected.terms,termsFor===selected.plan_id),...(needsOriginAck(selected)?{accept_unconfirmed_origin:true}:{})});if(live.current&&current===epoch.current){
+        if(started?.job_id&&selected.selection){
+          const selection=selected.selection;
+          setReceipts(old=>[...old,{scope:libraryScope,selection,job:started}]);
+          setFocusJob(started.job_id);
+        }
+        navigate('activity');setNotice(selected.kind==='receive'
         ?(embedded&&managed?.defaultId&&managed.defaultId!=='device'
           ?'Saving to your Library folder “'+destination+'”. You can close this page.'
           :'Saving your copy to '+(destination||'your Sovereign Library')+'. '+(embedded?'You can close this page.':'Keep Sovereign running until the download finishes.'))
@@ -399,6 +460,42 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
     embedded&&area==='activity'?page?.next_offset:null,
     (offset,signal)=>api<LocalPage>('desktop-find-page',{offset},signal),'activity',hasRunningJobs);
   const jobs=distinct([...(page?.jobs??[]),...activityTail.pages.flatMap(batch=>batch.jobs)],j=>j.job_id);
+  const receiptsHere=receipts.filter(item=>item.scope===libraryScope);
+  // A start receipt can precede the first Activity update, or fall outside
+  // its current page. Keep that exact operation visible until it catches up.
+  const missing=receiptsHere.filter(item=>running(item.job)&&!jobs.some(job=>job.job_id===item.job.job_id));
+  for(const item of missing)jobs.push(item.job);
+  useEffect(()=>{
+    if(!missing.length)return;
+    const abort=new AbortController();
+    for(const {job} of missing){
+      void api<LocalJob>('desktop-job-read',{job_id:job.job_id},abort.signal).then(value=>{
+        if(abort.signal.aborted||value.job_id!==job.job_id)return;
+        setReceipts(old=>old.flatMap(item=>item.job.job_id!==job.job_id?[item]:
+          running(value)?[{...item,job:value}]:[]));
+      }).catch(()=>{}); // A failed observation doesn't prove that a save stopped.
+    }
+    return ()=>abort.abort();
+  },[page,libraryScope]);
+  const saves=receiptsHere.map(item=>({...item,job:jobs.find(job=>job.job_id===item.job.job_id)??item.job}))
+    .filter(({job})=>['running','queued','succeeded'].includes(job.state));
+  useEffect(()=>{
+    setReceipts(old=>{
+      const next=old.flatMap(item=>{
+        if(item.scope!==libraryScope)return [];
+        if(item.completedAt)return item.completedAt===libraryKey?[item]:[];
+        const job=jobs.find(job=>job.job_id===item.job.job_id);
+        if(!job||running(job))return [item];
+        return job.state==='succeeded'&&job.copy_id?[{...item,job,completedAt:libraryKey}]:[];
+      });
+      return next.length===old.length&&next.every((item,i)=>item===old[i])?old:next;
+    });
+  },[libraryScope,libraryKey,page]);
+  function viewSave(job:SaveJob){
+    if(job.state==='succeeded'&&job.copy_id){openCopy({activityReceipt:job.copy_id});return;}
+    setFocusJob(job.job_id);navigate('activity');
+  }
+  if(area==='activity'&&focusJob)jobs.sort((a,b)=>Number(b.job_id===focusJob)-Number(a.job_id===focusJob));
   const active=jobs.filter(running),copies=page?.copies??[];
   // Asked once, on the newest finished save, while sharing is off.
   const askJob=page?.keep_available_ask?jobs.find(job=>['receive','source_receive','kit_import'].includes(job.kind)&&job.state==='succeeded'&&job.copy_id):undefined;
@@ -435,7 +532,7 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
     const registryEmpty=currentRegistry?.results.length===0;
     const showEmptyHelp=registryEmpty&&(!query.trim()||hasIncompleteMatches);
     return <>
-      {!networkOffline&&<DirectFind grouped={grouped} query={query} hubEnabled={Boolean(page?.hub_search)} pirateEnabled={Boolean(page?.pirate_face_search)} swarm={Boolean(page?.pirate_face_swarm)} busy={busy} explainError={localError} onEnableHub={()=>effect(async()=>{await api('desktop-hub-consent',{enabled:true});await refresh();})} onEnablePirate={()=>effect(async()=>{await api('desktop-pirate-face-consent',{enabled:true});await refresh();})} onSwarm={()=>allowPeerDownloads('pirateface')} onPlan={plan} onAdoptPath={embedded?undefined:path=>{setAdoptPath(path);setAdoptOpen(true);}}/>}
+      {!networkOffline&&<DirectFind stopped={stopped} grouped={grouped} query={query} hubEnabled={Boolean(page?.hub_search)} pirateEnabled={Boolean(page?.pirate_face_search)} swarm={Boolean(page?.pirate_face_swarm)} busy={busy} explainError={localError} onEnableHub={()=>effect(async()=>{await api('desktop-hub-consent',{enabled:true});await refresh();})} onEnablePirate={()=>effect(async()=>{await api('desktop-pirate-face-consent',{enabled:true});await refresh();})} onSwarm={()=>allowPeerDownloads('pirateface')} onPlan={plan} onAdoptPath={embedded?undefined:path=>{setAdoptPath(path);setAdoptOpen(true);}}/>}
       {query.trim()?network:null}
       {(remaining.length>0||showEmptyHelp)&&<h2 className="sk-section-title">From Foxlight’s registry <span className="sk-meta">· {count} {count===1?'listing':'listings'}</span></h2>}
       {remaining.length>0&&<CatalogModels catalog={currentRegistry?.catalog_id} models={remaining} busy={busy} explainError={localError} onReview={model=>void plan({kind:'receive',catalog_id:currentRegistry?.catalog_id,card_id:model.card_id})}/>}
@@ -447,8 +544,9 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
       {related}
     </>;
   }
+  const networkVisible=!directLink&&input.terms!==null&&!(embedded&&privateSearch&&input.kind==='path');
   const networkResults=embedded&&privateSearch&&input.kind==='path'?null:input.terms===null?renderResults(null,currentRegistry?.results??[]):
-    <NetworkFind plainQuery={input.kind==='words'} catalog={currentRegistry?.catalog_id} listings={currentRegistry?.results??[]} renderResults={renderResults} openfacePeers={page?.openface_swarm} onOpenFacePeers={()=>allowPeerDownloads('openface')} query={privateSearch&&input.kind==='path'?query:input.terms} hub={Boolean(page?.hub_search)} pirate={Boolean(page?.pirate_face_search)} openface={Boolean(page?.openface_search)} supportsOpenFace={page?.openface_discovery===true} source={page?.openface_source??'https://openface.co'} offline={networkOffline||privateSearch} swarm={page?.sovereign_swarm??Boolean(page?.pirate_face_swarm)} pirateSwarm={Boolean(page?.pirate_face_swarm)} separatePeers={separatePeers} busy={busy} onSovereignPeers={()=>allowPeerDownloads('sovereign')} onPiratePeers={()=>allowPeerDownloads('pirateface')} onPlan={plan} explainError={localError}/>;
+    <NetworkFind key={libraryVersion} stopped={stopped} onProgress={setNetwork} onRepeat={()=>{setHalt(null);setStopNotice(false);setRepeat(n=>n+1);}} plainQuery={input.kind==='words'} catalog={currentRegistry?.catalog_id} listings={currentRegistry?.results??[]} renderResults={renderResults} openfacePeers={page?.openface_swarm} onOpenFacePeers={()=>allowPeerDownloads('openface')} query={privateSearch&&input.kind==='path'?query:input.terms} hub={Boolean(page?.hub_search)} pirate={Boolean(page?.pirate_face_search)} openface={Boolean(page?.openface_search)} supportsOpenFace={page?.openface_discovery===true} source={page?.openface_source??'https://openface.co'} offline={networkOffline||privateSearch} swarm={page?.sovereign_swarm??Boolean(page?.pirate_face_swarm)} pirateSwarm={Boolean(page?.pirate_face_swarm)} separatePeers={separatePeers} busy={busy} onSovereignPeers={()=>allowPeerDownloads('sovereign')} onPiratePeers={()=>allowPeerDownloads('pirateface')} onPlan={plan} explainError={localError}/>;
   const activeCount=page?.active_count??active.length;
   const copyTail=useContinuation<CopyResults>(
     JSON.stringify([area,copyScope,target,copyResults?.stored_total,copyResults?.results.map(c=>c.copy_id),copyResults?.next_offset]),
@@ -466,7 +564,16 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
   const messages=<>{error&&<Callout tone="bad" role="alert">{localError(error)}</Callout>}{notice&&<div className="sk-banner" data-tone="ok" role="status"><span>{notice}</span><button className="sk-icon-btn" aria-label="Dismiss message" onClick={()=>setNotice('')}><Icon name="close"/></button></div>}</> ;
   const content=<>
     <MainRegion embedded={embedded} inert={Boolean(review)||sourceOpen||Boolean(sharingChoice)||Boolean(handoffCopy)||portableOpen||collectionsOpen||Boolean(guideCopy)||journeyOpen||adoptOpen}><PageBanner/>
-      {area==='find'?<FindLibrary copies={copies} count={page?.copy_count??copies.length} open={openCopy} findVersions={findVersions} latest={latestCopy} available={page?.library?.available}><section><div className="sk-hero"><h1><span>Find a model.</span> <span>Keep your own copy.</span></h1><p>Recover it even if its original host disappears.</p>{<div className="sk-page-actions">{/* First launch shows this on the Receive card; browsing hides the cards, so it opens the file chooser here. */}{!embedded&&browse&&<button className="sk-btn sk-outline" onClick={()=>document.querySelector<HTMLInputElement>('#sovereign-sharing-file')?.click()}>Open a sharing file</button>}{!embedded&&browse&&<button className="sk-btn sk-outline" onClick={()=>setCollectionsOpen(true)}>Signed collections</button>}{browse&&!page?.source_choice_pending&&!networkOffline&&<button className="sk-btn sk-quiet" disabled={busy||refreshingCatalog} onClick={()=>void update()}><Icon name="refresh"/>Refresh catalog</button>}</div>}</div>
+      {showFind&&<div hidden={area!=='find'} ref={reading}><Saves.Provider value={{items:saves,view:viewSave}}><FindLibrary copies={copies} count={page?.copy_count??copies.length} open={openCopy} findVersions={findVersions} latest={latestCopy} available={page?.library?.available}><section><div className="sk-hero"><h1><span>Find a model.</span> <span>Keep your own copy.</span></h1><p>Recover it even if its original host disappears.</p>{<div className="sk-page-actions">
+          {browse&&<FindTools
+            receive={embedded?undefined:()=>document.querySelector<HTMLInputElement>('#sovereign-sharing-file')?.click()}
+            collections={embedded?undefined:()=>setCollectionsOpen(true)}
+            refresh={page?.source_choice_pending||networkOffline?undefined:()=>void update()}
+            refreshDisabled={busy||refreshingCatalog}/>}
+          {browse&&!page?.source_choice_pending&&!directLink&&<SearchProgress
+            searching={!!query.trim()&&!stopped&&(registryBusy||(networkVisible&&network.busy))}
+            matches={!!currentRegistry?.results.length||(networkVisible&&network.found)}
+            stopped={stopped&&stopNotice} stop={()=>{setHalt(searchKey);setStopNotice(true);}}/>}</div>}</div>
         {refreshingCatalog&&<div className="sk-inline-loading" role="status"><span className="sk-spinner" aria-hidden="true"/><span>{browse?'Updating model listings…':'Getting model listings from Foxlight’s registry…'}</span></div>}
         {!settled?<Loading size="page"/>:browse&&page?.source_choice_pending?<SourceIntro managed={embedded} busy={busy} choose={chooseSources}/>:!browse?<><NewcomerChoices choose={page?.source_choice_pending?chooseSources:undefined} busy={busy||refreshingCatalog} onBrowse={()=>void update()} onRecover={()=>kitInput.current?.click()} onReceive={()=>document.querySelector<HTMLInputElement>('#sovereign-sharing-file')?.click()}/></>:<>
           <div className="sk-model-toolbar">
@@ -490,8 +597,8 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
             offline={networkOffline} busy={busy} onPlan={plan}/>:<>
           {networkResults}</>}</>}
         {embedded&&page&&!page.source_choice_pending&&<Details summary="Peer downloads"><PeerChoices page={page} busy={busy} explainError={localError} onChange={refresh}/></Details>}
-        {!embedded&&browse&&<p className="sk-hint sk-pad">Search sources, your Hugging Face token and privacy choices are in <button className="sk-btn sk-quiet" onClick={()=>navigate('settings')}><Icon name="settings"/>Settings</button>.</p>}{!embedded&&<SovereignSources version={version} referenceJob={referenceJob} onReferenceClosed={closeReference} onDialogChange={setSourceOpen} onStarted={()=>{navigate('activity');void refresh();}}/>}</section></FindLibrary>
-      :area==='library'?embedded&&!target&&!totalCopies?emptyManagedLibrary:<section className={embedded?'sk-managed-saved':undefined}><div className="sk-page-head"><div><h1>Your Library</h1><p>{target&&opened?.copy&&totalCopies>1?`Showing 1 of ${totalCopies} saved models`:totalCopies===0?'Your saved models, their required companion files and the documents that came with them.':`${totalCopies} saved ${totalCopies===1?'model':'models'} · ${embedded?'search stays in your cluster':'search stays on this device'}`}</p></div>{!embedded&&<div className="sk-page-actions">{totalCopies>0&&<button className="sk-btn sk-outline" disabled={busy} onClick={()=>setPortableOpen(true)}><Icon name="storage"/>Save to USB / Offline Drive</button>}<button className="sk-btn sk-outline" disabled={busy} onClick={()=>{setAdoptPath('');setAdoptOpen(true);}}><Icon name="folder"/>Add from folder</button></div>}{target?<button className="sk-btn sk-outline" onClick={()=>navigate('library')}>Show all saved models</button>:totalCopies>0&&<div className="sk-model-toolbar sk-library-toolbar"><label className="sk-field" htmlFor="library-search"><span className="sk-sr">Search your saved models</span><input id="library-search" className="sk-input" type="search" placeholder="Search your models" maxLength={500} value={libraryQuery} onChange={event=>{setCopyPages(1);setLibraryQuery(event.target.value);}}/></label><PurposeFilter id="library-purpose" value={libraryPurpose} onChange={value=>{setCopyPages(1);setLibraryPurpose(value);}}/></div>}</div>
+        {!embedded&&browse&&<p className="sk-hint sk-pad">Search sources, your Hugging Face token and privacy choices are in <button className="sk-btn sk-quiet" onClick={()=>navigate('settings')}><Icon name="settings"/>Settings</button>.</p>}{!embedded&&<SovereignSources version={version} referenceJob={referenceJob} onReferenceClosed={closeReference} onDialogChange={setSourceOpen} onStarted={()=>{navigate('activity');void refresh();}}/>}</section></FindLibrary></Saves.Provider></div>}
+      {area==='find'?null:area==='library'?embedded&&!target&&!totalCopies?emptyManagedLibrary:<section className={embedded?'sk-managed-saved':undefined}><div className="sk-page-head"><div><h1>Your Library</h1><p>{target&&opened?.copy&&totalCopies>1?`Showing 1 of ${totalCopies} saved models`:totalCopies===0?'Your saved models, their required companion files and the documents that came with them.':`${totalCopies} saved ${totalCopies===1?'model':'models'} · ${embedded?'search stays in your cluster':'search stays on this device'}`}</p></div>{!embedded&&<div className="sk-page-actions">{totalCopies>0&&<button className="sk-btn sk-outline" disabled={busy} onClick={()=>setPortableOpen(true)}><Icon name="storage"/>Save to USB / Offline Drive</button>}<button className="sk-btn sk-outline" disabled={busy} onClick={()=>{setAdoptPath('');setAdoptOpen(true);}}><Icon name="folder"/>Add from folder</button></div>}{target?<button className="sk-btn sk-outline" onClick={()=>navigate('library')}>Show all saved models</button>:totalCopies>0&&<div className="sk-model-toolbar sk-library-toolbar"><label className="sk-field" htmlFor="library-search"><span className="sk-sr">Search your saved models</span><input id="library-search" className="sk-input" type="search" placeholder="Search your models" maxLength={500} value={libraryQuery} onChange={event=>{setCopyPages(1);setLibraryQuery(event.target.value);}}/></label><PurposeFilter id="library-purpose" value={libraryPurpose} onChange={value=>{setCopyPages(1);setLibraryPurpose(value);}}/></div>}</div>
         {embedded
           ?page?.library?.available===false
             ?<Callout tone="bad" role="alert">Sovereign can’t reach your Library. Reconnect the drive or check the folder in Storage.</Callout>
@@ -506,15 +613,19 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
           <div className="sk-cards">{visibleCopies.map(copy=>{
             const adapter=Boolean(copy.details?.adapter_kind||adapters.ids?.has(copy.copy_id));
             const checking=embedded&&needsAdapterCheck(copy)&&!adapters.ids;
-            const base=copy.details?.base_model;
-            const copyScarcity=impact?.by_copy?.[copy.copy_id];return <article className="sk-card sk-saved" key={copy.copy_id} ref={target?focusOpened:undefined} tabIndex={target?-1:undefined} aria-label={target?copy.name:undefined}><div className="sk-model-head"><Monogram text={initials(copy.name)}/><div className="sk-model-title"><h2>{copy.name}</h2><p className="sk-meta">{bytes(copy.size_bytes)} saved · {copy.member_count} saved {copy.member_count===1?'part':'parts'} <Help label="About saved components">The main model and its required companions are kept together. Their original files, model cards, licenses and provenance documents remain in the saved archive.</Help></p></div>{copyScarcity&&<span className="sk-tag" title="Observed across checked sources on this device">{copyScarcity.label}</span>}</div>{adapter&&<AdapterNote name={copy.name} kind={copy.details?.adapter_kind} base={base}/>}
+            const copyScarcity=impact?.by_copy?.[copy.copy_id];return <article className="sk-card sk-saved" key={copy.copy_id} ref={target?focusOpened:undefined} tabIndex={target?-1:undefined} aria-label={target?copy.name:undefined}><div className="sk-model-head"><Monogram text={initials(copy.name)}/><div className="sk-model-title"><h2>{copy.name}</h2><p className="sk-meta">{bytes(copy.size_bytes)} saved · {copy.member_count} saved {copy.member_count===1?'part':'parts'} <Help label="About saved components">The main model and its required companions are kept together. Their original files, model cards, licenses and provenance documents remain in the saved archive.</Help></p></div>{copyScarcity&&<span className="sk-tag" title="Observed across checked sources on this device">{copyScarcity.label}</span>}</div>{adapter&&<AdapterNote name={copy.name} kind={copy.details?.adapter_kind} base={copy.details?.base_model}/>}
               <ModelInformation adapter={adapter} details={copy.details}/>
-            {adapter&&base&&<div className="sk-actions"><button className="sk-btn sk-solid" onClick={()=>{navigate('find');findVersions(base);}}>Find base model</button></div>}
             {checking&&(adapters.failed?<div className="sk-actions"><span>Couldn’t check whether this copy needs a base model.</span><button className="sk-btn sk-outline" onClick={adapters.retry}>Try again</button></div>:<p className="sk-hint" role="status">Checking saved files…</p>)}
-            {embedded&&!checking&&<ManagedCopyActions adapter={adapter} copy={copy} onUse={()=>setHandoffCopy(copy)} onFind={name=>{navigate('find');findVersions(name);}}/>}
-            {!embedded&&<>
-            <div className="sk-actions">{!adapter&&<button className="sk-btn sk-solid" disabled={busy} onClick={()=>setHandoffCopy(copy)}><Icon name="restore"/>Use this model</button>}<button className="sk-btn sk-outline" disabled={busy} onClick={()=>setBackupCopy(copy)}><Icon name="storage"/>Back up</button><button className="sk-btn sk-outline" disabled={busy} onClick={()=>setSharingChoice(copy)}><Icon name="share"/>Share</button><button className="sk-btn sk-outline" disabled={busy} onClick={()=>void saveKit(copy)}><Icon name="download"/>Save recovery kit</button><button className="sk-btn sk-outline" disabled={busy} onClick={()=>void plan({kind:'restore',copy_id:copy.copy_id})}><Icon name="restore"/>Restore files</button></div>
-            <div className="sk-actions"><button className="sk-btn sk-quiet" onClick={()=>setGuideCopy(copy.copy_id)}>Recovery instructions</button><RemoveCopy copy={copy} busy={busy} explainError={localError} onRemoved={refresh}/></div></>}<Details summary="Verification details"><p>This fingerprint identifies the exact saved archive. Saving or restoring checks its contents again. Its signature does not grant registry approval or permission to run model code.</p><Mono value={copy.manifest_id} label="manifest identity"/></Details>
+            {!checking&&<div className="sk-actions">
+              <SavedModelActions adapter={adapter} copy={copy} busy={!embedded&&busy} onUse={()=>setHandoffCopy(copy)} onFind={name=>{navigate('find');findVersions(name);}}/>
+              {!embedded&&<>
+                <button className="sk-btn sk-outline" disabled={busy} onClick={()=>setBackupCopy(copy)}><Icon name="storage"/>Back up</button>
+                <button className="sk-btn sk-outline" disabled={busy} onClick={()=>setSharingChoice(copy)}><Icon name="share"/>Share</button>
+                <button className="sk-btn sk-outline" disabled={busy} onClick={()=>void saveKit(copy)}><Icon name="download"/>Save recovery kit</button>
+                <button className="sk-btn sk-outline" disabled={busy} onClick={()=>void plan({kind:'restore',copy_id:copy.copy_id})}><Icon name="restore"/>Restore files</button>
+              </>}
+            </div>}
+            {!embedded&&<div className="sk-actions"><button className="sk-btn sk-quiet" onClick={()=>setGuideCopy(copy.copy_id)}>Recovery instructions</button><RemoveCopy copy={copy} busy={busy} explainError={localError} onRemoved={refresh}/></div>}<Details summary="Verification details"><p>This fingerprint identifies the exact saved archive. Saving or restoring checks its contents again. Its signature does not grant registry approval or permission to run model code.</p><Mono value={copy.manifest_id} label="manifest identity"/></Details>
           </article>;})}</div>
           {embedded?copyTail.sentinel:<div className="sk-pager">{loadingMoreCopies?<Loading label="Loading more saved models…"/>:copyResults?.next_offset!=null&&<button className="sk-btn sk-outline" onClick={()=>{setLoadingMoreCopies(true);setCopyPages(shownCopyPages.current+1);}}>More saved models</button>}</div>}
           {!target&&copyResults&&!copyResults.next_offset&&visibleCopies.length===0&&<Empty icon="search" title="No saved models match">Try a different search or choose All model types. Your saved copies are still in Library.</Empty>}
@@ -570,7 +681,7 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
   if(embedded)return <SheetHost banner={messages}>{content}</SheetHost>;
   return <SheetHost banner={messages}><div className="sk-app">
     <a className="sk-skip" href="#sovereign-main">Skip to content</a>
-    <header className="sk-header"><div className="sk-header-inner"><span className="sk-brand"><SovereignBrand theme={theme}/></span><nav className="sk-nav" aria-label="Sovereign areas">{(['find','library','sharing','activity','settings'] as Area[]).map(item=><button key={item} className="sk-nav-item" aria-current={area===item?'page':undefined} aria-describedby={item==='activity'&&activeCount>0?'sovereign-activity-count':undefined} onClick={()=>navigate(item)}><Icon name={item==='find'?'search':item==='library'?'library':item==='settings'?'settings':item==='sharing'?'share':'activity'}/><span>{item==='find'?'Find':item==='library'?'Library':item==='settings'?'Settings':item==='sharing'?'Sharing':'Activity'}</span>{item==='activity'&&activeCount>0&&<span className="sk-count" aria-hidden="true">{activeCount}</span>}</button>)}</nav>{activeCount>0&&<span id="sovereign-activity-count" className="sk-sr">{activeCount} {activeCount===1?'job':'jobs'} in progress</span>}<div className="sk-header-actions">{area==="find"&&!browse?/* First launch: the Recover card offers this; its button uses this same input. */<input ref={kitInput} className="sk-sr" aria-label="Open recovery kit" type="file" accept=".foxkit,.kit,application/octet-stream" disabled={busy} onChange={event=>{const file=event.target.files?.[0];if(file)void upload(file);event.target.value='';}}/>:<label className="sk-btn sk-quiet"><Icon name="restore"/><span className="sk-wide-only">Open recovery kit</span><span className="sk-narrow-only" aria-hidden="true">Recovery kit</span><input ref={kitInput} className="sk-sr" aria-label="Open recovery kit" type="file" accept=".foxkit,.kit,application/octet-stream" disabled={busy} onChange={event=>{const file=event.target.files?.[0];if(file)void upload(file);event.target.value='';}}/></label>}<button className="sk-icon-btn" aria-label="Getting started" title="Getting started" onClick={()=>setJourneyOpen(true)}><Icon name="info"/></button><button className="sk-icon-btn" aria-label="Change theme" onClick={toggleTheme}><Icon name={theme==='night'?'sun':'moon'}/></button></div></div></header>
+    <header className="sk-header"><div className="sk-header-inner"><span className="sk-brand"><SovereignBrand theme={theme}/></span><nav className="sk-nav" aria-label="Sovereign areas">{(['find','library','sharing','activity','settings'] as Area[]).map(item=><button key={item} className="sk-nav-item" aria-current={area===item?'page':undefined} aria-describedby={item==='activity'&&activeCount>0?'sovereign-activity-count':undefined} onClick={()=>navigate(item)}><Icon name={item==='find'?'search':item==='library'?'library':item==='settings'?'settings':item==='sharing'?'share':'activity'}/><span>{item==='find'?'Find':item==='library'?'Library':item==='settings'?'Settings':item==='sharing'?'Sharing':'Activity'}</span>{item==='activity'&&activeCount>0&&<span className="sk-count" aria-hidden="true">{activeCount}</span>}</button>)}</nav>{activeCount>0&&<span id="sovereign-activity-count" className="sk-sr">{activeCount} {activeCount===1?'job':'jobs'} in progress</span>}<div className="sk-header-actions">{area==="find"&&!browse?/* First launch: the Recover card offers this; its button uses this same input. */<input ref={kitInput} className="sk-sr" aria-label="Open recovery kit" type="file" accept=".foxkit,.kit,application/octet-stream" disabled={busy} onChange={event=>{const file=event.target.files?.[0];if(file)void upload(file);event.target.value='';}}/>:<label className="sk-btn sk-quiet" title="Open recovery kit"><Icon name="restore"/><span className="sk-wide-only">Open recovery kit</span><span className="sk-narrow-only" aria-hidden="true">Recovery kit</span><input ref={kitInput} className="sk-sr" aria-label="Open recovery kit" type="file" accept=".foxkit,.kit,application/octet-stream" disabled={busy} onChange={event=>{const file=event.target.files?.[0];if(file)void upload(file);event.target.value='';}}/></label>}<button className="sk-icon-btn" aria-label="Getting started" title="Getting started" onClick={()=>setJourneyOpen(true)}><Icon name="info"/></button><button className="sk-icon-btn" aria-label="Change theme" onClick={toggleTheme}><Icon name={theme==='night'?'sun':'moon'}/></button></div></div></header>
     {content}
   </div></SheetHost>;
 }

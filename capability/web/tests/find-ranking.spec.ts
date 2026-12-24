@@ -134,7 +134,7 @@ for(const managed of [false,true]){
     await expect(results.getByText(/0 B|0 reported peers|null|NaN/)).toHaveCount(0);
     expect(requests.sort()).toEqual(['Qwen keyword','Qwen organization']);
     finish();
-    await expect(results.getByRole('article',{name:ids[0],exact:true}).getByText(/4.0 KB/)).toBeVisible();
+    await expect(results.getByRole('article',{name:ids[0],exact:true}).getByText(/4.1 KB/)).toBeVisible();
     await expect(results.getByRole('article',{name:'other/Qwen'})).toHaveCount(1);
     await expect(results.getByRole('article')).toHaveCount(26);
     const more=page.getByRole('button',{name:'More models',exact:true});
@@ -188,7 +188,7 @@ for(const managed of [false,true]){
     await region.getByRole('option',{name:/Q8/}).click();
     release();
     await expect(region.getByText('Pirate Face · Foxlight registry')).toBeVisible();
-    await expect(region.getByText('Q8 · 4.0 KB')).toBeVisible();
+    await expect(region.getByText('Q8 · 4.1 KB')).toBeVisible();
     expect(plans).toEqual([]);
     await region.getByRole('button',{name:'Keep a copy'}).click();
     await expect.poll(()=>plans).toEqual([{kind:'receive',catalog_id:catalogId,card_id:'q8'}]);

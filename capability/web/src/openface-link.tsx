@@ -1,3 +1,4 @@
+import {useSave} from './find-session';
 import {useEffect,useRef,useState} from 'react';
 import {api,requestId,bytes} from './client';
 import {LibraryNote,OtherVersions,useFindLibrary} from './find-library';
@@ -81,6 +82,7 @@ export function DirectOpenFace({link,source,enabled,offline,busy,onPlan}:{
     const limit=bottom&&bottom.top>window.innerHeight/2?bottom.top:window.innerHeight;
     if(card.current.getBoundingClientRect().bottom>limit)card.current.scrollIntoView({block:'center'});
   },[review]);
+  const saving=useSave(input=>!!review&&review.selection_id===input.selection_id&&input.expected_source===source);
   if('error' in link)return <Callout tone="warn">{link.error}</Callout>;
   const saved=review&&library.openface.get(review.selection_id);
   const retry=()=>{setError('');setAttempt(value=>value+1);};
@@ -102,7 +104,7 @@ export function DirectOpenFace({link,source,enabled,offline,busy,onPlan}:{
         :<>
           <p className="sk-meta sk-wrap">{offline?'Saved listing · ':''}Version {review.revision.slice(0,12)} · {bytes(review.size_bytes)}</p>
           {review.subset&&<p className="sk-wrap">{review.part_total?'Part '+review.part_index+' of '+review.part_total+' only':review.subset}</p>}
-          <div className="sk-actions">{saved?<button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open(saved)}>Open in Library</button>
+          <div className="sk-actions">{saving?saving:saved?<button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open(saved)}>Open in Library</button>
             :offline?<p>Turn off “Search saved listings only” to keep a copy.</p>
             :<button className="sk-btn sk-solid" disabled={busy} onClick={()=>void onPlan({kind:'receive',origin:'openface',selection_id:review.selection_id,expected_source:source})}>Keep a copy</button>}</div>
           <Details summary="Versions and files">

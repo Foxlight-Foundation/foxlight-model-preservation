@@ -85,7 +85,7 @@ async function submit(page:Page,button:Locator){
 
 test('private Find saves do not offer an unusable sharing switch',async({page})=>{
   await host(page,{empty:true});
-  await expect(card(page).getByText(/Models saved with Keep a copy in Find are private/)).toBeVisible();
+  await expect(card(page).getByText(/Models saved from Find can’t be shared here yet/)).toBeVisible();
   await expect(card(page).getByRole('button',{name:'Turn on',exact:true})).toHaveCount(0);
   await expect(page.getByText(/Choose Import public bundle/)).toBeVisible();
   await expect(page.getByRole('button',{name:'Import public bundle'})).toBeEnabled();

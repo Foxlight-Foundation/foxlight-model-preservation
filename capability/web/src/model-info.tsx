@@ -3,7 +3,7 @@ import {Select} from './select';
 
 /** Descriptions are captured claims, independent of integrity and runtime trust. */
 export interface ModelDetails {
-  adapter_kind?:string;library?:string|null;
+  upstream_coding?:string;draft_only?:boolean;adapter_kind?:string;library?:string|null;
   description?:string|null;publisher?:string|null;repository?:string|null;base_model?:string|null;
   format?:string|null;quantization?:string|null;workloads?:string[];capabilities?:string[];purposes?:string[];
   context_length?:number|null;languages?:string[];license?:string|null;attribution?:string|null;license_notice?:string|null;runtime_requirements?:string[];
@@ -13,8 +13,8 @@ export interface ModelDetails {
   analysis_notes?:string[];
 }
 export const purposes:Record<string,{label:string;description:string;words:string}>={
-  chat:{label:'Chat & writing',description:'Generates written responses to text prompts.',words:'chat writing write email summarize summarise questions conversation text'},
-  coding:{label:'Coding',description:'The saved metadata lists support for working with code.',words:'coding code programming software'},
+  chat:{label:'Text generation',description:'Generates text for tasks such as answering questions, drafting and summarizing.',words:'chat writing write email summarize summarise questions conversation text'},
+  coding:{label:'Coding',description:'Writes and explains code.',words:'coding code programming software'},
   images:{label:'Images & editing',description:'Creates or changes images from the inputs described in its card.',words:'image images pictures drawing art edit editing'},
   vision:{label:'Understanding images',description:'Uses image inputs to produce written descriptions or answers.',words:'vision understand describe photos photograph visual pictures image screenshot text questions'},
   speech:{label:'Speech & transcription',description:'Works with spoken audio. Check the listed tasks for the direction it supports.',words:'speech voice audio transcription transcribe translation speak listening'},
@@ -24,7 +24,7 @@ export const purposes:Record<string,{label:string;description:string;words:strin
   reasoning:{label:'Reasoning & problem solving',description:'Lists support for working through problems that take several steps.',words:'reasoning thinking solve problems problem solving logic mathematics math'},
   'video-understanding':{label:'Understanding video',description:'Uses video inputs to produce written descriptions or answers.',words:'understand video videos clips questions text visual'},
 };
-const taskPurpose:Record<string,string[]>={textgeneration:['chat'],textgenerate:['chat'],text:['chat'],imagetexttotext:['chat','vision'],code:['coding'],codegeneration:['coding'],textcode:['coding'],texttoimage:['images'],imagetoimage:['images'],imagegen:['images'],imagegenerate:['images'],imageedit:['images'],vision:['vision'],visionunderstand:['vision'],visualquestionanswering:['vision'],imagetotext:['vision'],speechtotext:['speech'],speechtranslation:['speech'],texttospeech:['speech'],stt:['speech'],tts:['speech'],texttomusic:['music'],texttoaudio:['music'],texttovideo:['video'],imagetovideo:['video'],referencetovideo:['video'],videogen:['video'],videogenerate:['video'],textembedding:['search'],textembed:['search'],embedding:['search'],reranking:['search'],featureextraction:['search'],thinking:['reasoning'],reasoning:['reasoning'],textreason:['reasoning'],videotexttotext:['chat','video-understanding'],videototext:['video-understanding'],videounderstand:['video-understanding']};
+const taskPurpose:Record<string,string[]>={textgeneration:['chat'],textgenerate:['chat'],text:['chat'],imagetexttotext:['chat','vision'],coding:['coding'],programming:['coding'],code:['coding'],codegeneration:['coding'],textcode:['coding'],texttoimage:['images'],imagetoimage:['images'],imagegen:['images'],imagegenerate:['images'],imageedit:['images'],vision:['vision'],visionunderstand:['vision'],visualquestionanswering:['vision'],imagetotext:['vision'],speechtotext:['speech'],speechtranslation:['speech'],texttospeech:['speech'],stt:['speech'],tts:['speech'],texttomusic:['music'],texttoaudio:['music'],texttovideo:['video'],imagetovideo:['video'],referencetovideo:['video'],videogen:['video'],videogenerate:['video'],textembedding:['search'],textembed:['search'],embedding:['search'],reranking:['search'],featureextraction:['search'],thinking:['reasoning'],reasoning:['reasoning'],textreason:['reasoning'],videotexttotext:['chat','video-understanding'],videototext:['video-understanding'],videounderstand:['video-understanding']};
 const normalize=(value:string)=>value.toLowerCase().replace(/[^a-z0-9]/g,'');
 export const modalityLabels:Record<string,string>={text:'written text',image:'pictures',video:'video',audio:'audio',embedding:'information for document search',scores:'relevance scores'};
 const sourceLabels:Record<string,string>={upstream_structured:'Source model information',artifact_manifest:'Files listed by the source',agent_analysis:'Automated interpretation'};
@@ -38,6 +38,7 @@ export function modelPurposes(details?:ModelDetails,tasks:string[]=[]):string[] 
 }
 /** Describe captured uses, never a model name, quality rating or runtime test. */
 function descriptionFor(details:ModelDetails|undefined,ids:string[]):string {
+  if(details?.upstream_coding)return 'Generates text and can help with code. The original model was evaluated on programming tasks.';
   if(details?.description)return details.description;
   const features=details?.feature_ids??[];
   let description='';
@@ -56,7 +57,7 @@ function descriptionFor(details:ModelDetails|undefined,ids:string[]):string {
   else if(features.includes('rerank'))description='Helps an app order search results by relevance.';
   else if(features.includes('video-generate'))description=details?.output_modalities?.includes('audio')?'Creates video with audio from the inputs listed below.':'Creates video from the inputs listed below.';
   else if(features.includes('sound-generate'))description='Creates music or sound from the inputs listed below.';
-  else description=ids.slice(0,2).map(id=>purposes[id].description).join(' ');
+  else description=ids.map(id=>purposes[id].description).join(' ');
   if(ids.includes('reasoning')&&!description.includes(purposes.reasoning.description))description+=' Its metadata also lists reasoning support for working through problems.';
   return description.trim();
 }
@@ -71,6 +72,10 @@ export function PurposeFilter({id,value,onChange}:{id:string;value:string;onChan
   return <div className="sk-field sk-purpose"><span id={`${id}-label`}>What would you like to do?</span><Select id={id} label="What would you like to do?" value={value} onChange={onChange} options={[{value:'',label:'All model types'},...Object.entries(purposes).map(([key,item])=>({value:key,label:item.label}))]}/></div>;
 }
 /** Human-readable model context, with technical attributes kept available. */
+export function DraftNote(){
+  return <p className="sk-hint"><strong>Draft model</strong> · Helps a compatible model generate text faster. It can’t run on its own.</p>;
+}
+
 export function ModelInformation({details,tasks=[],format,quantization,installed=false,adapter=false}:{adapter?:boolean;details?:ModelDetails;tasks?:string[];format?:string;quantization?:string;installed?:boolean}) {
   const fromListing=details?.metadata_source==='source-listing';
   const ids=modelPurposes(details,tasks),known=!['unavailable','partial'].includes(details?.metadata_status??'');
@@ -79,7 +84,7 @@ export function ModelInformation({details,tasks=[],format,quantization,installed
   const inputs=(details?.input_modalities??[]).filter(item=>Object.hasOwn(modalityLabels,item)),outputs=(details?.output_modalities??[]).filter(item=>Object.hasOwn(modalityLabels,item));
   const sources=(details?.claim_sources??[]).filter(item=>Object.hasOwn(sourceLabels,item)),notes=details?.artifact_notes??[];
   return <div className="sk-model-info">
-    {!adapter&&<>
+    {details?.draft_only?<DraftNote/>:!adapter&&<>
     <div className="sk-purpose-tags">{ids.length?ids.map(id=><span className="sk-tag" key={id}>{purposes[id].label}</span>):<span className="sk-hint">Purpose not described</span>}<Help label="About model descriptions">{fromListing?'These descriptions come from this source’s listing. They do not amend the signed model card or establish registry trust.':'These uses come from the captured model card and structured source information. Additional automated review notes are labeled separately. These descriptions are not tests of quality, safety or compatibility with your device. A signature authenticates the saved information; it does not prove every claim.'}</Help></div>
     <p className="sk-model-description">{description||(installed?'No readable description is available for this installation.':fromListing?'This source has not supplied a readable description. Review its signed model details before downloading.':'This copy has no readable description yet. Its original documents stay with the archive.')}</p>
     {Boolean(inputs.length||outputs.length)&&<div className="sk-model-io" aria-label="Model inputs and outputs">{inputs.length>0&&<span><strong>Works with:</strong> {inputs.map(item=>modalityLabels[item]).join(', ')}</span>}{outputs.length>0&&<span><strong>Produces:</strong> {outputs.map(item=>modalityLabels[item]).join(', ')}</span>}<Help label="About model inputs and outputs">These are input and output types declared in the captured metadata. Understanding a picture and creating a picture are different capabilities. A compatible model app and any required companion files are still needed.</Help></div>}
@@ -89,7 +94,8 @@ export function ModelInformation({details,tasks=[],format,quantization,installed
     {details?.attribution&&<p className="sk-meta">Model attribution: {details.attribution}</p>}
     {details?.license_notice&&<p className="sk-hint">License note: {details.license_notice}</p>}
     <Details summary={adapter?"About this adapter":"About this model"}>
-      {adapter&&details?.description&&<p>{details.description}</p>}
+      {details?.upstream_coding&&<p>Programming results come from {details.upstream_coding}. This version may perform differently.</p>}
+      {(adapter||details?.upstream_coding)&&details?.description&&<p>{details.description}</p>}
       {!known&&<p>{installed?'Some installed model details could not be read. Preserve still checks the complete installed record.':fromListing?'Some source details are unavailable. Review the signed model details before downloading.':'Some saved model details could not be read. Your copy is kept; restoring and exporting still perform their usual verification.'}</p>}
       <Row k="Model source">{details?.repository||details?.publisher||'Not listed in the saved metadata'}</Row>
       {details?.base_model&&<Row k="Based on">{details.base_model}</Row>}

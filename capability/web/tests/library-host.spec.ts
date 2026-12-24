@@ -80,7 +80,7 @@ test('a stale drive choice must be reviewed again and is never replayed',async({
   await expect(page.getByRole('button',{name:/Network share.*Access denied/})).toBeDisabled();
   await expect(page.getByRole('region',{name:'Offline Mac'})).toContainText('Offline');
   await expect(page.getByRole('region',{name:'PC'})).toContainText('can’t store it here');
-  await page.getByRole('button',{name:/External SSD.*400.0 GB/}).click();
+  await page.getByRole('button',{name:/External SSD.*429.5 GB/}).click();
   await expect(create).toBeEnabled();
   expect(writes).toEqual([{install_id:computer.install_id,drive_id:'disk'}]);
   await create.click();
@@ -150,8 +150,8 @@ test('a second drive stays on the Library computer and earlier copies stay put',
   await expect(page.getByRole('textbox')).toHaveCount(0);
   await page.getByRole('button',{name:/External SSD/}).click();
   await page.getByRole('button',{name:'Use for new copies'}).click();
-  await expect(page.getByRole('article',{name:drive.name})).toContainText('Destination for new copies');
-  await expect(page.getByRole('article',{name:'Internal drive'})).toContainText('Existing copies keep this destination');
+  await expect(page.getByRole('article',{name:drive.name})).toContainText('Sovereign Library · New copies go here');
+  await expect(page.getByRole('article',{name:'Internal drive'})).toContainText('Existing copies stay here');
   expect(writes).toEqual([{install_id:computer.install_id,drive_id:'disk'},{install_id:computer.install_id,review_id:review.review_id,expected_revision:5}]);
 });
 

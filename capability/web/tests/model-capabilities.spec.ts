@@ -53,7 +53,7 @@ test('older metadata can describe image-text-to-text without a new host contract
  await setup(page,[listing('Portable image reader',{workloads:['image-text-to-text'],purposes:[],metadata_status:'available'})]);
  await page.goto('/');await page.getByRole('button',{name:'Find',exact:true}).click();
  const card=page.getByRole('article').filter({has:page.getByRole('heading',{name:'Portable image reader',exact:true})});
- await expect(card.getByText('Chat & writing',{exact:true})).toBeVisible();
+ await expect(card.getByText('Text generation',{exact:true})).toBeVisible();
  await expect(card.getByText('Understanding images',{exact:true})).toBeVisible();
  await expect(card.getByText('Useful for asking questions about images',{exact:false})).toBeVisible();
 });
@@ -68,7 +68,7 @@ test('video reading, image editing and embeddings keep their actual directions',
  await expect(editor.getByText('Understanding images',{exact:true})).toHaveCount(0);
  await expect(editor.getByText('Changes an existing picture',{exact:false})).toBeVisible();
  const embed=page.getByRole('article').filter({has:page.getByRole('heading',{name:'Document finder',exact:true})});
- await expect(embed.getByText('Chat & writing',{exact:true})).toHaveCount(0);
+ await expect(embed.getByText('Text generation',{exact:true})).toHaveCount(0);
  await expect(embed.getByText('Helps an app find documents with similar meaning',{exact:false})).toBeVisible();
  await page.getByRole('combobox',{name:'What would you like to do?'}).click();await page.getByRole('option',{name:'Understanding video'}).click();
  await expect(page.getByRole('heading',{name:'Clip reader',exact:true})).toBeVisible();
@@ -99,4 +99,16 @@ test('automated component notes stay separate from a model’s usable capabiliti
  await card.getByText('Automated review notes',{exact:true}).click();
  await expect(card.getByText('unverified interpretations',{exact:false})).toBeVisible();
  await expect(card.getByText('An automated note about a visual component.',{exact:true})).toBeVisible();
+});
+
+test('the MLX conversion attributes coding evidence to its upstream model',async({page})=>{
+ const details={feature_ids:['text'],purposes:['chat','coding'],upstream_coding:'zai-org/GLM-4.7-Flash',input_modalities:['text']};
+ await setup(page,[listing('GLM-4.7-Flash-4bit',details)],true);
+ await page.goto('/');
+ const card=page.locator('.sk-saved');
+ await expect(card.getByText('Coding',{exact:true})).toBeVisible();
+ await expect(card).toContainText('original model was evaluated on programming tasks');
+ await expect(card).not.toContainText('Understanding images');
+ await card.getByText('About this model',{exact:true}).click();
+ await expect(card.getByText(/Programming results come from zai-org/)).toBeVisible();
 });

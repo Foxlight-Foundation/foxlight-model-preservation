@@ -1,4 +1,5 @@
 import {LibraryNote,OtherVersions,useFindLibrary} from './find-library';
+import {useSave} from './find-session';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './client';
 import {HubFiles} from './hub-find';
@@ -115,7 +116,7 @@ const KIND_LABELS:Record<ResolvedInput['kind'],string>={
 export interface DirectMatch {hub:boolean;pirate:boolean}
 
 /** Universal "paste anything" card when someone pastes a link, magnet, CID, manifest ID, or path into Find. */
-export function DirectFind({grouped,query,hubEnabled,pirateEnabled,swarm,busy,explainError,onEnableHub,onEnablePirate,onSwarm,onPlan,onAdoptPath}:{grouped?:DirectMatch;query:string;hubEnabled:boolean;pirateEnabled:boolean;swarm:boolean;busy:boolean;explainError:(code:string)=>string;onEnableHub:()=>Promise<boolean>;onEnablePirate:()=>Promise<boolean>;onSwarm:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onAdoptPath?:(path:string)=>void}) {
+export function DirectFind({stopped,grouped,query,hubEnabled,pirateEnabled,swarm,busy,explainError,onEnableHub,onEnablePirate,onSwarm,onPlan,onAdoptPath}:{stopped?:boolean;grouped?:DirectMatch;query:string;hubEnabled:boolean;pirateEnabled:boolean;swarm:boolean;busy:boolean;explainError:(code:string)=>string;onEnableHub:()=>Promise<boolean>;onEnablePirate:()=>Promise<boolean>;onSwarm:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onAdoptPath?:(path:string)=>void}) {
   const library=useFindLibrary();
   const trimmed=query.trim();
   const quickRepo=parseDirectRepository(trimmed);
@@ -124,16 +125,17 @@ export function DirectFind({grouped,query,hubEnabled,pirateEnabled,swarm,busy,ex
   const seq=useRef(0);
 
   useEffect(()=>{
+    if(stopped)return;
     setMode(null);
     if(!looksResolvable(trimmed)){setResolved(null);return;}
-    const id=++seq.current;
+    const id=++seq.current,controller=new AbortController();
     const timer=setTimeout(()=>{
-      void api<ResolvedInput>('desktop-resolve-input',{query:trimmed})
+      void api<ResolvedInput>('desktop-resolve-input',{query:trimmed},controller.signal)
         .then(value=>{if(seq.current===id)setResolved({query:trimmed,value});})
         .catch(()=>{if(seq.current===id)setResolved(null);});
     },quickRepo?60:180);
-    return()=>{clearTimeout(timer);seq.current++;};
-  },[trimmed,quickRepo]);
+    return()=>{controller.abort();clearTimeout(timer);seq.current++;};
+  },[trimmed,quickRepo,stopped]);
 
   const matchedResolved=resolved?.query===trimmed?resolved.value:null;
   const effective:ResolvedInput|null=matchedResolved??(quickRepo?{
@@ -143,6 +145,7 @@ export function DirectFind({grouped,query,hubEnabled,pirateEnabled,swarm,busy,ex
     repository:quickRepo,
   }:null);
 
+  const saving=useSave(input=>!!effective?.manifest_id&&input.manifest===effective.manifest_id);
   if(!effective)return null;
 
   if((effective.kind==='huggingface'||effective.kind==='pirateface')&&effective.repository){
@@ -185,7 +188,7 @@ export function DirectFind({grouped,query,hubEnabled,pirateEnabled,swarm,busy,ex
         <div className="sk-model-head"><Monogram text="ID"/><div className="sk-model-title"><h3>{effective.matching_copy_name??effective.display_name}</h3><p className="sk-meta">{copyId?'Already safeguarded in your Library':'Look up this exact verified copy across community mirrors'}</p></div><span className="sk-tag">{KIND_LABELS.manifest_id}</span></div>
         <Mono value={manifest} label="manifest identity"/>
         <div className="sk-actions">
-          {copyId?<button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open({copy_id:copyId,manifest_id:manifest})}>Open in Library</button>
+          {saving?saving:copyId?<button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open({copy_id:copyId,manifest_id:manifest})}>Open in Library</button>
             :<button className="sk-btn sk-solid" disabled={busy} onClick={()=>void onPlan({kind:'receive',origin:'mirror',manifest})}><Icon name="download"/>Fetch from community mirrors</button>}
         </div>
         {copyId&&<Details summary="Versions and files"><OtherVersions repository={saved?.details?.repository}/></Details>}

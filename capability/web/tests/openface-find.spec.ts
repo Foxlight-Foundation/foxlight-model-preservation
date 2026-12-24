@@ -312,7 +312,7 @@ test('an empty network search waits for the selected source and stays distinct f
   await page.getByRole('searchbox',{name:'Search models'}).fill('absent');
   const retry=page.getByRole('button',{name:'Search again',exact:true});
   const empty=page.getByText('No matches on the networks searched.');
-  await expect(page.getByText('Looking for model sources…')).toBeVisible();
+  await expect(page.locator('.sk-search-progress')).toBeVisible();
   await expect(retry).toBeDisabled();
   await expect(empty).toHaveCount(0);
   release();
@@ -1450,11 +1450,17 @@ for(const managed of [false,true]){
   const adapter={...savedArchive,name:adapterRepo,saved_selection:{files},
     details:{repository:adapterRepo,format:'huggingface',metadata_source:'portable-archive',
       ...(!managed&&{adapter_kind:'lora',base_model:'example/Tiny'})}};
-  async function adapterFixture(page:Page,saved:boolean,full=false){
+  async function adapterFixture(page:Page,saved:boolean,kind:'adapter'|'full'|'draft'|'knownBase'='adapter'){
     // On a remote HTTP dashboard crypto.subtle is absent.
     await page.addInitScript(()=>Object.defineProperty(window.crypto,'subtle',{value:undefined}));
     const state=managed?(await managedFind(page,false,true,false,true)).state:await fixture(page,{downloads:false});
-    const copies=saved?[full?{...adapter,details:{repository:adapterRepo,format:'huggingface',metadata_source:'portable-archive'}}:adapter]:[];
+    const full=kind==='full';
+    const copy=kind==='draft'
+      ?{...adapter,name:'Example/DFlash2',details:{draft_only:true,repository:'Example/DFlash2',format:'huggingface',metadata_source:'portable-archive'}}
+      :full?{...adapter,details:{repository:adapterRepo,format:'huggingface',metadata_source:'portable-archive'}}
+      :kind==='knownBase'?{...adapter,details:{...adapter.details,adapter_kind:'lora',base_model:'example/Tiny'}}
+      :adapter;
+    const copies=saved?[copy]:[];
     const home=()=>({copies,copy_count:copies.length,library:{available:true},jobs:[],next_offset:null,hub_search:true,openface_swarm:false});
     if(managed)await page.route('**/api/desktop-find-page',r=>r.fulfill({json:home()}));
     else await page.route('**/api/library*',r=>r.fulfill({json:{host_kind:'sovereign',...home()}}));
@@ -1478,8 +1484,17 @@ for(const managed of [false,true]){
     return {state,copies};
   }
 
+  test(mode+' saved draft models explain why they cannot run independently',async({page})=>{
+    const {state}=await adapterFixture(page,true,'draft');
+    const card=page.locator('.sk-saved').filter({hasText:'Example/DFlash2'});
+    await expect(card).toContainText('Draft model');
+    await expect(card).toContainText('can’t run on its own');
+    await expect(card.getByRole('button',{name:'Use this model'})).toHaveCount(0);
+    expect(state.plans).toBe(0);
+  });
+
   test(mode+' a full model with LoRA in the name keeps its launch action',async({page})=>{
-    await adapterFixture(page,true,true);
+    await adapterFixture(page,true,'full');
     const card=page.locator('.sk-saved').filter({hasText:adapterRepo});
     await expect(card.getByRole('button',{name:'Use this model'})).toBeVisible();
     await expect(card).not.toContainText('can’t run on its own');
@@ -1500,6 +1515,30 @@ for(const managed of [false,true]){
     expect(state.starts).toBe(0);
     await start.click();
     await expect.poll(()=>state.starts).toBe(1);
+  });
+
+  test(mode+' saved model actions stay side by side and search for the selected model',async({page})=>{
+    await adapterFixture(page,true,'knownBase');
+    const baseRepo='example/Tiny';
+    await page.route('**/api/desktop-resolve-input',route=>route.fulfill({json:{
+      kind:'huggingface',repository:baseRepo,display_name:'Tiny',normalized:baseRepo,
+    }}));
+    const card=page.locator('.sk-saved').filter({hasText:adapterRepo});
+    const base=card.getByRole('button',{name:'Find base model'});
+    const other=card.getByRole('button',{name:'Find other versions'});
+    await expect(base).toBeVisible();
+    await expect(other).toBeVisible();
+    await page.evaluate(()=>document.fonts.ready);
+    const [left,right]=await Promise.all([base.boundingBox(),other.boundingBox()]);
+    expect(left!.y).toBe(right!.y);
+    expect(left!.height).toBe(right!.height);
+    expect(left!.x+left!.width).toBeLessThan(right!.x);
+    await base.click();
+    const search=page.getByRole('searchbox',{name:'Search models',exact:true});
+    await expect(search).toHaveValue(baseRepo);
+    await page.getByRole('button',{name:'Library',exact:true}).click();
+    await other.click();
+    await expect(search).toHaveValue('Tiny-LoRA');
   });
 
   test(mode+' adapter Library card explains the dependency and keeps recovery actions',async({page})=>{

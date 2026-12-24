@@ -1,3 +1,4 @@
+import {useSave} from './find-session';
 import {sha256} from '@noble/hashes/sha2.js';
 import {createContext,useContext,useEffect,useMemo,useState,type ReactNode} from 'react';
 import {api} from './client';
@@ -146,11 +147,14 @@ export function defaultSaved(files:Copies,review:{repository:string;revision:str
 /** Match only after a review pins the exact files. Never send the Library to a source. */
 export function useSavedFiles(review:{repository:string;revision?:string|null}|null,selected:Set<string>,torrent=''){
   const {files,open}=useFindLibrary();
-  const key=useMemo(()=>files.size&&review?.revision&&selected.size
+  const key=useMemo(()=>review?.revision&&selected.size
     ?fileKey(review.repository,review.revision,selected):null,[files.size,review,selected]);
   const id=useMemo(()=>key?fileId(key,torrent):null,[key,torrent]);
   const copy=id?files.get(id):undefined;
-  return {openSaved:copy?()=>open(copy):undefined};
+  const saving=useSave(input=>!!key&&input.repository===review?.repository&&input.revision===review?.revision&&
+    (input.infohash??'')===torrent&&Array.isArray(input.files)&&input.files.length===selected.size&&
+    input.files.every(path=>selected.has(path)));
+  return {saving,openSaved:copy?()=>open(copy):undefined};
 }
 
 /** A repository alone never identifies a particular copy. */

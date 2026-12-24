@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {OpenFaceSharing,type OpenFaceState} from './openface-sharing';
-import {api,bytes,errorText} from './client';
+import {api,bytes,budgetBytes,errorText} from './client';
 import {CloudStorage,type BucketProvider,type BucketSummary} from './sovereign-bucket';
 import {Callout,Consent,CopyButton,Details,Pill,Row,Sheet,Step,type Tone} from './ui';
 import type {KeepAsk} from './keep-available-ask';
@@ -153,8 +153,8 @@ export function HelpKeepAvailable({version,ask,onAsked,onDialogChange}:{version:
    <Row k="Licences">{describeLicences(policy.licenses,state.licence_families)}</Row>
    {torrentRow}
    {pirateRow}
-   <Row k="Uploaded today">{bytes(state.uploaded_today_bytes??0)}{policy.daily_upload_bytes===null?' · no limit':<> of {bytes(policy.daily_upload_bytes)}</>}</Row>
-   <Row k="Uploaded this month">{bytes(state.uploaded_this_month_bytes??0)}{policy.monthly_upload_bytes===null?' · no limit':<> of {bytes(policy.monthly_upload_bytes)}</>}</Row>
+   <Row k="Uploaded today">{budgetBytes(state.uploaded_today_bytes??0)}{policy.daily_upload_bytes===null?' · no limit':<> of {budgetBytes(policy.daily_upload_bytes)}</>}</Row>
+   <Row k="Uploaded this month">{budgetBytes(state.uploaded_this_month_bytes??0)}{policy.monthly_upload_bytes===null?' · no limit':<> of {budgetBytes(policy.monthly_upload_bytes)}</>}</Row>
    {policy.consent_expires&&<Row k="Keeps sharing until">{new Date(policy.consent_expires*1000).toLocaleDateString()}, then asks again</Row>}
    <Details summary={`Your backups · ${eligible} of ${state.copies.length} can be shared`}>
     <ul className="sk-community-list">{state.copies.map(item=>{const [text,tone]=(label as Partial<Record<Status,[string,Tone]>>)[item.status]??[item.status,'muted'];const included=policy.share==='chosen'&&policy.chosen.includes(item.copy_id);const pfPill=item.pirate_face==='sharing'?<Pill tone="ok">On Pirate Face</Pill>:item.pirate_face==='partial'?<Pill tone="ok">Partial on Pirate Face</Pill>:item.pirate_face==='checking'?<Pill tone="info">Checking Pirate Face…</Pill>:null;return <li key={item.copy_id}>
@@ -184,7 +184,7 @@ export function HelpKeepAvailable({version,ask,onAsked,onDialogChange}:{version:
     <p><strong>Ready with sensible defaults.</strong> Uses no extra disk space: Sovereign shares directly from your saved backups.</p>
     <Row k="Shares">{share==='eligible'?'Every backup whose licence allows it':'Only the backups you choose'}</Row>
     <Row k="How">{state.dht_available!==false?`Direct mirror + BitTorrent${pirate&&pf?.available?' (including Pirate Face)':''}`:'Direct mirror'}</Row>
-    <Row k="Upload limit">{limits[0]===null&&limits[1]===null?'No limit (uploads are counted)':`${limits[0]!==null?bytes(limits[0])+'/day':''}${limits[0]!==null&&limits[1]!==null?' · ':''}${limits[1]!==null?bytes(limits[1])+'/month':''}`}</Row>
+    <Row k="Upload limit">{limits[0]===null&&limits[1]===null?'No limit (uploads are counted)':`${limits[0]!==null?budgetBytes(limits[0])+'/day':''}${limits[0]!==null&&limits[1]!==null?' · ':''}${limits[1]!==null?budgetBytes(limits[1])+'/month':''}`}</Row>
     <p className="sk-hint">Anyone who downloads from you will see this computer’s network address{state.dht_available!==false?', and shared models are listed on the public BitTorrent DHT under this computer’s key':''}. Sharing isn’t anonymous. Keeps running after restart for one year; turn off anytime.</p>
    </div>
    <Consent checked={agreed} onChange={setAgreed}>Keep sharing these models from this computer until I turn it off{state.dht_available!==false?', and share them over BitTorrent, listed on the BitTorrent DHT':''}{announced.length?`, and announce this computer publicly on ${listed(announced)}`:state.dht_available!==false?', without announcing this computer’s address':', without announcing it publicly'}{pirate&&pf?.available?', and share matching Pirate Face torrents':''}{router&&!address.trim()?`, and ask my router to open port ${policy.port}`:''}.</Consent>

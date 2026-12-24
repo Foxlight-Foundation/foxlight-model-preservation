@@ -50,6 +50,7 @@ class FakeHub:
             "pytorch_model.bin": (b"same weights again", True),
             "README.md": (b"# tiny\n", False),
         }
+        self.config: dict[str, object] = {}
         self.raw_override: dict[str, bytes] = {}
         self.requests: list[str] = []
         hub_state = self
@@ -91,6 +92,7 @@ class FakeHub:
                         "gated": False,
                         "pipeline_tag": "text-generation",
                         "library_name": "transformers",
+                        "config": hub_state.config,
                         "cardData": {"license": "apache-2.0"},
                         "siblings": [
                             _sibling(name, data, lfs=lfs)
@@ -891,6 +893,52 @@ def test_mixed_listing_uses_only_signed_paths(tmp_path, monkeypatch, mismatch):
                 "model.safetensors": [len(WEIGHTS), digest(WEIGHTS)],
             }
             assert review["listing"]["card_id"] == card.card_id
+    finally:
+        owner.close()
+
+
+def test_draft_only_from_pinned_and_saved_config(
+    tmp_path: Path, fake_hub: FakeHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve_origin(monkeypatch, fake_hub)
+    fake_hub.config = {"architectures": ["DFlash2DraftModel"]}
+    fake_hub.files["config.json"] = (json.dumps(fake_hub.config).encode(), False)
+    owner = LocalOwner(tmp_path / "owner")
+    try:
+        hint = owner.control("hub-review", {"repository": REPO, "discovery": True})
+        assert hint["draft_only"] is True
+        review = owner.control("hub-review", {"repository": REPO})
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "receive",
+                "origin": "hub",
+                "repository": REPO,
+                "revision": REVISION,
+                "files": review["default_files"],
+            },
+        )
+        assert plan["details"]["draft_only"] is True
+        job = _finish(
+            owner,
+            owner.control(
+                "start",
+                {
+                    "plan_id": plan["plan_id"],
+                    "operation_id": str(uuid.uuid4()),
+                    "confirmed": True,
+                },
+            ),
+        )
+        assert job["state"] == "succeeded"
+    finally:
+        owner.close()
+    fake_hub.requests.clear()
+    owner = LocalOwner(tmp_path / "owner")
+    try:
+        saved = owner.control("copy-search", {"query": "draft"})
+        assert saved["results"][0]["details"]["draft_only"] is True
+        assert not fake_hub.requests
     finally:
         owner.close()
 

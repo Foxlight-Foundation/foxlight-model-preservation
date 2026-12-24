@@ -5,7 +5,7 @@ const model={card_id:'c'.repeat(64),name,format:'gguf',size_bytes:Math.floor(36.
 const folder={location_id:'folder_nas',label:'My NAS',purpose:'private',reachable:true};
 const empty={copies:[],jobs:[],next_offset:null,openface_swarm:false};
 async function review(page:Page,locationId?:string,free=40999964672,managed=true){
-  await page.addInitScript(()=>Object.defineProperty(crypto,'randomUUID',{value:undefined}));
+  await page.addInitScript(()=>Object.defineProperty(crypto,'randomUUID',{value:undefined,configurable:true}));
   const starts:unknown[]=[];
   await page.route('**/api/**',r=>{
     const action=new URL(r.request().url()).pathname.split('/api/')[1];
@@ -32,14 +32,14 @@ async function review(page:Page,locationId?:string,free=40999964672,managed=true
 test('Keep a copy on an older host never silently uses internal storage',async({page})=>{
   const {dialog,starts,start}=await review(page);
   await expect(dialog).toContainText('Update Skulk on your Library computer');
-  await expect(dialog).not.toContainText('38.2 GB');
+  await expect(dialog).not.toContainText('41.0 GB');
   await expect(start).toBeDisabled();
   expect(starts).toEqual([]);
 });
 test('Keep a copy on a remote dashboard shows the selected storage and submits only after confirmation',async({page})=>{
   const {dialog,starts,start}=await review(page,folder.location_id,Math.floor(2.2*1024**4));
   await expect(dialog).toContainText('My NAS');
-  await expect(dialog).toContainText('2.2 TB');
+  await expect(dialog).toContainText('2.4 TB');
   await expect(dialog.getByRole('alert')).toHaveCount(0);
   expect(starts).toEqual([]);
   await start.click();
@@ -57,8 +57,8 @@ for(const managed of [true,false]){
   test((managed?'managed':'standalone')+' low space gives a single explanation without sending users to Activity',async({page})=>{
     const {dialog,starts,start}=await review(page,managed?folder.location_id:undefined,40999964672,managed);
     await expect(dialog).toContainText(managed?'My NAS':'/Volumes/NAS/My Library');
-    await expect(dialog).toContainText('38.8 GB');
-    await expect(dialog).toContainText('38.2 GB');
+    await expect(dialog).toContainText('41.6 GB');
+    await expect(dialog).toContainText('41.0 GB');
     await expect(dialog).toContainText('No download has started.');
     await expect(dialog).not.toContainText('could not be completed');
     await expect(start).toBeDisabled();
@@ -103,3 +103,13 @@ for(const managed of [true,false]){
     expect(actions).toEqual(['review','review']);
   });
 }
+
+for(const managed of [false,true])test((managed?'managed':'standalone')+' compares exact bytes on the Library drive at the reserve boundary',async({page})=>{
+  const required=41629981320;
+  const {start,dialog}=await review(page,managed?folder.location_id:undefined,required-1,managed);
+  await expect(start).toBeDisabled();
+  await expect(dialog).toContainText('Free up 1 B more');
+  await page.unrouteAll({behavior:'wait'});
+  const exact=await review(page,managed?folder.location_id:undefined,required,managed);
+  await expect(exact.start).toBeEnabled();
+});

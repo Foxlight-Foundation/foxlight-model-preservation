@@ -26,8 +26,24 @@ export async function api<T>(action:string, body?:unknown, signal?:AbortSignal):
   return value as T;
 }
 
-/** Human sizes describe observations rather than invented progress percentages. */
-export function bytes(value:number):string {if (!Number.isFinite(value) || value < 0) return '0 B'; return value < 1024 ? `${value} B` : value < 1024**2 ? `${(value/1024).toFixed(1)} KB` : value < 1024**3 ? `${(value/1024**2).toFixed(1)} MB` : value < 1024**4 ? `${(value/1024**3).toFixed(1)} GB` : `${(value/1024**4).toFixed(1)} TB`;}
+/** Match decimal drive capacities. Admission always compares the original byte counts. */
+export function bytes(value:number):string {
+  return sizeLabel(value,1000);
+}
+
+/** Existing upload controls measure each budget unit in multiples of 1024. */
+export function budgetBytes(value:number):string {
+  return sizeLabel(value,1024);
+}
+
+function sizeLabel(value:number,base:number){
+  if(!Number.isFinite(value)||value<0)return 'Unknown';
+  const units=['B','KB','MB','GB','TB','PB'];
+  let unit=0;
+  while(value>=base&&unit<units.length-1){value/=base;unit++;}
+  return value.toFixed(unit?1:0)+' '+units[unit];
+}
+
 
 /** Stable codes are translated here; raw exceptions never become product copy. */
 export function errorText(code:string):string {
