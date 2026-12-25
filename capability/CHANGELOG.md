@@ -6,6 +6,11 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Sovereign 1.1.7 preview checks whether a Mistral model offers the same
+  layout in one file and in numbered parts. Keep a copy can save just the
+  complete numbered set. You can still choose files or review a full archive.
+  Your existing copies stay intact.
+
 - Sovereign 1.1.6 preview keeps your place in Find when you visit Activity.
   Stop a search without losing results, track an active save on its model,
   and return to the exact copy in Library. Find tools explain their actions
