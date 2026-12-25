@@ -7,11 +7,11 @@ import type {ModelDetails} from './model-info';
 export interface CopyTarget {copy_id:string;manifest_id:string}
 interface SavedCopy extends CopyTarget {
   details?:ModelDetails;
-  saved_selection?:{openface?:string;files?:string;catalog_id?:string;card_id?:string};
+  saved_selection?:{openface?:string;openface_model?:string;files?:string;catalog_id?:string;card_id?:string};
 }
 type Copies=Map<string,SavedCopy>;
-interface Index {manifests:Copies;openface:Copies;files:Copies;cards:Copies;repositories:Map<string,string>}
-const empty=():Index=>({manifests:new Map(),openface:new Map(),files:new Map(),cards:new Map(),repositories:new Map()});
+interface Index {manifests:Copies;openface:Copies;openfaceModels:Copies;files:Copies;cards:Copies;repositories:Map<string,string>}
+const empty=():Index=>({manifests:new Map(),openface:new Map(),openfaceModels:new Map(),files:new Map(),cards:new Map(),repositories:new Map()});
 interface LibraryIndex extends Index {
   open:(target:CopyTarget)=>void;
   findVersions:(repository:string)=>void;
@@ -38,6 +38,7 @@ function indexCopies(copies:SavedCopy[]):Index {
     if(manifest_id&&copy.copy_id&&!index.manifests.has(manifest_id))index.manifests.set(manifest_id,copy);
     const selection=copy.saved_selection;
     if(selection?.openface&&!index.openface.has(selection.openface))index.openface.set(selection.openface,copy);
+    if(selection?.openface_model&&!index.openfaceModels.has(selection.openface_model))index.openfaceModels.set(selection.openface_model,copy);
     if(selection?.files&&!index.files.has(selection.files))index.files.set(selection.files,copy);
     if(selection?.catalog_id&&selection.card_id){
       const key=JSON.stringify([selection.catalog_id,selection.card_id]);
@@ -115,7 +116,7 @@ export async function existingSelection(input:Record<string,unknown>,signal?:Abo
   if(input.kind!=='receive')return;
   let matches:(copy:SavedCopy)=>boolean;
   if(typeof repository==='string'&&typeof revision==='string'&&Array.isArray(files)&&files.length&&
-    files.every(path=>typeof path==='string')&&(origin==='hub'||origin==='pirateface')){
+    files.every(path=>typeof path==='string')&&(origin==='hub'||origin==='pirateface'||(origin==='openface'&&input.indexed_model))){
     if(origin==='pirateface'&&!input.infohash)return;
     const id=fileId(fileKey(repository,revision,files),origin==='pirateface'?String(input.infohash):'');
     matches=copy=>copy.saved_selection?.files===id;

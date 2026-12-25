@@ -56,7 +56,7 @@ export function sameSelection(a:Record<string,unknown>,b:Record<string,unknown>)
   if(a.origin!==b.origin)return false;
   if(a.card_id)return a.card_id===b.card_id&&a.catalog_id===b.catalog_id;
   if(a.manifest)return a.manifest===b.manifest;
-  if(a.selection_id)return a.selection_id===b.selection_id&&a.expected_source===b.expected_source;
+  if(a.selection_id)return a.selection_id===b.selection_id&&a.expected_source===b.expected_source&&!!a.indexed_model===!!b.indexed_model;
   if(!a.repository||!a.revision||a.repository!==b.repository||a.revision!==b.revision||a.infohash!==b.infohash)return false;
   return Array.isArray(a.files)&&Array.isArray(b.files)&&a.files.length>0&&
     JSON.stringify([...a.files].sort())===JSON.stringify([...b.files].sort());

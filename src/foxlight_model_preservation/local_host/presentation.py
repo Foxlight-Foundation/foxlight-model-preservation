@@ -114,6 +114,7 @@ def _bounded(summary: dict[str, JsonValue]) -> dict[str, JsonValue]:
         "license",
         "adapter_kind",
         "draft_only",
+        "multiple_weight_layouts",
         "upstream_coding",
         "purposes",
         "feature_ids",
@@ -137,7 +138,10 @@ def _bounded(summary: dict[str, JsonValue]) -> dict[str, JsonValue]:
         "analysis_notes",
     ):
         value = summary.get(key)
-        if key in {"draft_only", "upstream_coding"} and not value:
+        if (
+            key in {"draft_only", "multiple_weight_layouts", "upstream_coding"}
+            and not value
+        ):
             continue
         if len(json.dumps({**result, key: value}, separators=(",", ":"))) <= 1536:
             result[key] = value
@@ -369,6 +373,11 @@ def copy_metadata(
         searchable = manifest.model_dump_json()
         if len(manifest.members) == 1:
             files = {item.path: item for item in manifest.members[0].files}
+            if {
+                "consolidated.safetensors",
+                "model.safetensors.index.json",
+            } <= files.keys():
+                summary["multiple_weight_layouts"] = True
             # Re-read the signed member’s small configuration for older saves.
             # A repository name alone cannot establish a draft-only artifact.
             model_config = files.get("config.json")

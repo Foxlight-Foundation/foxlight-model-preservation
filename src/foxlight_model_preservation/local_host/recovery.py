@@ -48,6 +48,8 @@ def review_request(plan: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
         request.update(
             selection_id=plan["selection_id"], expected_source=plan["expected_source"]
         )
+        if plan.get("alternate_bytes"):
+            request["prefer_indexed"] = True
     elif origin == "pirateface" and isinstance(files, list):
         request.update(
             repository=plan["repository"],

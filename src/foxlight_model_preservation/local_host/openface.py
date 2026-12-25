@@ -243,6 +243,8 @@ class OpenFaceDiscovery:
                     for row in rows:
                         if isinstance(row, dict):
                             row.pop("source_url", None)
+                            # Older owners require an exact archive request.
+                            row["supports_indexed_save"] = True
                             selected = row.pop("selection", None)
                             if isinstance(selected, dict):
                                 row.update(

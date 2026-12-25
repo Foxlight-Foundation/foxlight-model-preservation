@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import re
 import time
-from collections.abc import Callable
-from contextlib import ExitStack
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import cast
 from urllib.parse import quote, urljoin, urlsplit
@@ -451,6 +452,79 @@ def _place(partial: Path, destination: Path) -> None:
         os.fsync(parent)
 
 
+def _check_origin(repository: str, revision: str) -> None:
+    if not re.fullmatch(
+        r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository
+    ) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise PreservationError("an immutable repository/revision is required")
+
+
+@contextmanager
+def hub_stream(
+    repository: str,
+    revision: str,
+    path: str,
+    control: OperationControl,
+    *,
+    deadline: float,
+    token: str | None,
+    byte_range: str | None,
+) -> Generator[http.client.HTTPResponse]:
+    """Apply one redirect policy to Hub metadata and model downloads."""
+    _check_origin(repository, revision)
+    url = f"https://huggingface.co/{repository}/resolve/{revision}/" + quote(
+        path, safe="/"
+    )
+    for _hop in range(6):
+        control.checkpoint()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PreservationError("download deadline exceeded")
+        parts = urlsplit(url)
+        if (
+            parts.scheme != "https"
+            or not parts.hostname
+            or parts.username
+            or parts.password
+            or parts.fragment
+        ):
+            raise PreservationError("unsafe model download redirect")
+        connection = PinnedConnection(
+            parts.hostname,
+            parts.port or 443,
+            TransferPolicy(timeout=min(15, remaining)),
+            tls=True,
+            control=control,
+        )
+        with ExitStack() as scope:
+            scope.callback(connection.close)
+            headers = {
+                "User-Agent": "Foxlight-Sovereign/0.21",
+                "Accept-Encoding": "identity",
+            }
+            if byte_range:
+                headers["Range"] = byte_range
+            if token is not None and parts.hostname == "huggingface.co":
+                headers["Authorization"] = "Bearer " + token
+            connection.request(
+                "GET",
+                parts.path + ("?" + parts.query if parts.query else ""),
+                headers=headers,
+            )
+            stream = scope.enter_context(read_response(connection, control))
+            if stream.status in {301, 302, 303, 307, 308}:
+                location = stream.getheader("Location")
+                if not location or len(location) > 8192:
+                    raise PreservationError("invalid model download redirect")
+                url = urljoin(url, location)
+                continue
+            if stream.getheader("Content-Encoding", "identity") != "identity":
+                raise PreservationError("model source unavailable")
+            yield stream
+            return
+    raise PreservationError("model download redirect limit exceeded")
+
+
 def download_file(
     repository: str,
     revision: str,
@@ -479,15 +553,9 @@ def download_file(
     ``token`` (a Hugging Face access token) is sent only on a hop whose host is
     exactly ``huggingface.co``; CDN redirect targets never receive it.
     """
-    if not re.fullmatch(
-        r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository
-    ) or not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise PreservationError("an immutable repository/revision is required")
-    url = f"https://huggingface.co/{repository}/resolve/{revision}/" + quote(
-        file.path, safe="/"
-    )
     from ..storage import directory
 
+    _check_origin(repository, revision)
     with (
         directory(destination.parent, create=True),
         directory(partial.parent, create=True),
@@ -505,102 +573,63 @@ def download_file(
         offset = 0
     if not offset:
         sha = hashlib.sha256()
-    for _hop in range(6):
-        control.checkpoint()
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise PreservationError("download deadline exceeded")
-        parts = urlsplit(url)
-        if (
-            parts.scheme != "https"
-            or not parts.hostname
-            or parts.username
-            or parts.password
-            or parts.fragment
-        ):
-            raise PreservationError("unsafe model download redirect")
-        connection = PinnedConnection(
-            parts.hostname,
-            parts.port or 443,
-            TransferPolicy(timeout=min(15, remaining)),
-            tls=True,
-            control=control,
-        )
-        with ExitStack() as scope:
-            scope.callback(connection.close)
-            headers = {
-                "User-Agent": "Foxlight-Sovereign/0.21",
-                "Accept-Encoding": "identity",
-            }
-            if offset:
-                headers["Range"] = f"bytes={offset}-"
-            if token is not None and parts.hostname == "huggingface.co":
-                headers["Authorization"] = "Bearer " + token
-            connection.request(
-                "GET",
-                parts.path + ("?" + parts.query if parts.query else ""),
-                headers=headers,
+    with hub_stream(
+        repository,
+        revision,
+        file.path,
+        control,
+        deadline=deadline,
+        token=token,
+        byte_range=f"bytes={offset}-" if offset else None,
+    ) as stream:
+        if stream.status == 200 and offset:
+            # The origin ignored the range: start over from the first byte.
+            offset, sha = 0, hashlib.sha256()
+            partial.unlink(missing_ok=True)
+        elif stream.status == 206 and offset:
+            expected = f"bytes {offset}-{file.size_bytes - 1}/{file.size_bytes}"
+            if stream.getheader("Content-Range") != expected:
+                raise PreservationError("model source returned a different range")
+        elif stream.status != 200:
+            raise OriginHTTPError(stream.status)
+        if stream.getheader("Content-Length") not in {
+            None,
+            str(file.size_bytes - offset),
+        }:
+            raise PreservationError("model source length changed")
+        if on_offset is not None:
+            on_offset(offset)
+        count = offset
+        with directory(partial.parent) as parent:
+            descriptor = safefs.open_at(
+                parent, partial.name, os.O_WRONLY | os.O_CREAT | os.O_APPEND
             )
-            stream = scope.enter_context(read_response(connection, control))
-            if stream.status in {301, 302, 303, 307, 308}:
-                location = stream.getheader("Location")
-                if not location or len(location) > 8192:
-                    raise PreservationError("invalid model download redirect")
-                url = urljoin(url, location)
-                continue
-            if stream.getheader("Content-Encoding", "identity") != "identity":
-                raise PreservationError("model source unavailable")
-            if stream.status == 200 and offset:
-                # The origin ignored the range: start over from the first byte.
-                offset, sha = 0, hashlib.sha256()
-                partial.unlink(missing_ok=True)
-            elif stream.status == 206 and offset:
-                expected = f"bytes {offset}-{file.size_bytes - 1}/{file.size_bytes}"
-                if stream.getheader("Content-Range") != expected:
-                    raise PreservationError("model source returned a different range")
-            elif stream.status != 200:
-                raise OriginHTTPError(stream.status)
-            if stream.getheader("Content-Length") not in {
-                None,
-                str(file.size_bytes - offset),
-            }:
-                raise PreservationError("model source length changed")
-            if on_offset is not None:
-                on_offset(offset)
-            count = offset
-            with directory(partial.parent) as parent:
-                descriptor = safefs.open_at(
-                    parent, partial.name, os.O_WRONLY | os.O_CREAT | os.O_APPEND
-                )
-            with os.fdopen(descriptor, "ab") as output:
-                # A trickling response must reach cancellation and rate checks
-                # without waiting to fill a whole application buffer.
-                while chunk := stream.read1(
-                    min(256 * 1024, file.size_bytes - count + 1)
-                ):
-                    control.checkpoint()
-                    if time.monotonic() >= deadline:
-                        raise PreservationError("download deadline exceeded")
-                    count += len(chunk)
-                    if count > file.size_bytes:
-                        raise PreservationError("model source exceeds selected length")
-                    sha.update(chunk)
-                    output.write(chunk)
-                    control.advance(received=len(chunk))
-                output.flush()
-                os.fsync(output.fileno())
-            # Stop can coincide with the last read or an early EOF.
-            control.checkpoint()
-            if count < file.size_bytes:
-                # The host closed the connection early (Hugging Face's CDN
-                # does after a few minutes): the kept prefix resumes.
-                raise PreservationError("model download interrupted")
-            if file.object_id != "sha256:" + sha.hexdigest():
-                partial.unlink(missing_ok=True)
-                raise PreservationError("model bytes differ from signed file identity")
-            _place(partial, destination)
-            return
-    raise PreservationError("model download redirect limit exceeded")
+        with os.fdopen(descriptor, "ab") as output:
+            # A trickling response must reach cancellation and rate checks
+            # without waiting to fill a whole application buffer.
+            while chunk := stream.read1(min(256 * 1024, file.size_bytes - count + 1)):
+                control.checkpoint()
+                if time.monotonic() >= deadline:
+                    raise PreservationError("download deadline exceeded")
+                count += len(chunk)
+                if count > file.size_bytes:
+                    raise PreservationError("model source exceeds selected length")
+                sha.update(chunk)
+                output.write(chunk)
+                control.advance(received=len(chunk))
+            output.flush()
+            os.fsync(output.fileno())
+        # Stop can coincide with the last read or an early EOF.
+        control.checkpoint()
+        if count < file.size_bytes:
+            # The host closed the connection early (Hugging Face's CDN
+            # does after a few minutes): the kept prefix resumes.
+            raise PreservationError("model download interrupted")
+        if file.object_id != "sha256:" + sha.hexdigest():
+            partial.unlink(missing_ok=True)
+            raise PreservationError("model bytes differ from signed file identity")
+        _place(partial, destination)
+        return
 
 
 def hub_recipe(

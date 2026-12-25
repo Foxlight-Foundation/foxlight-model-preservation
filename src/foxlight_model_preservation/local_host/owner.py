@@ -152,6 +152,7 @@ from .sharing import Sharing
 from .sources import HandoffReference, SourceLibrary
 from .swarm_routes import held_routes, reviewed_sources
 from .updates import check_for_updates, installed_software
+from .weight_layout import CONSOLIDATED, preferred_files
 
 
 def recipe_task(plan: dict[str, JsonValue]) -> str | None:
@@ -995,11 +996,13 @@ class LocalOwner:
             return None
         if not isinstance(plan, dict) or plan.get("kind") != "receive":
             return None
+        selection: dict[str, JsonValue] = {}
         if plan.get("origin") == "openface":
             key = plan.get("selection_id")
             if isinstance(key, str) and re.fullmatch(r"[a-f0-9]{64}", key):
-                return {"openface": key}
-        selection: dict[str, JsonValue] = {}
+                if not plan.get("alternate_bytes"):
+                    return {"openface": key}
+                selection["openface_model"] = key
         listing = plan.get("listing") or plan
         if isinstance(listing, dict):
             catalog, card = listing.get("catalog_id"), listing.get("card_id")
@@ -1018,7 +1021,7 @@ class LocalOwner:
             if isinstance(artifact, str) and re.fullmatch(
                 r"hub:[a-f0-9]{64}", artifact
             ):
-                if plan.get("origin") == "hub":
+                if plan.get("origin") == "hub" or "openface_model" in selection:
                     selection["files"] = artifact
                 elif plan.get("origin") == "pirateface":
                     swarm = plan.get("swarm")
@@ -4772,7 +4775,9 @@ class LocalOwner:
                 {
                     **pinned.view(),
                     **self._dependency_summary(pinned),
-                    "default_files": pinned.default_selection(variant),
+                    "default_files": preferred_files(
+                        pinned, pinned.default_selection(variant), self._hub_token()
+                    ),
                     "dedup": self._dedup_preview(pinned.files),
                 },
             )
@@ -4791,14 +4796,18 @@ class LocalOwner:
         if body.get("kind") == "receive" and body.get("origin") == "openface":
             key, source = body.get("selection_id"), body.get("expected_source")
             if (
-                set(body) != {"kind", "origin", "selection_id", "expected_source"}
+                set(body) - {"prefer_indexed"}
+                != {"kind", "origin", "selection_id", "expected_source"}
+                or not isinstance(body.get("prefer_indexed", False), bool)
                 or not isinstance(key, str)
                 or not re.fullmatch(r"[a-f0-9]{64}", key)
                 or not isinstance(source, str)
             ):
                 raise PreservationError("invalid_control")
             self._open_check()
-            return self._openface_plan(key, source)
+            return self._openface_plan(
+                key, source, prefer_indexed=body.get("prefer_indexed") is True
+            )
         if body.get("kind") == "receive" and body.get("origin") == "pirateface":
             if set(body) != {"kind", "origin", "repository", "files"}:
                 raise PreservationError("invalid_control")
@@ -5159,7 +5168,9 @@ class LocalOwner:
                     result["swarm"] = {"infohash": entry.infohash}
         return result
 
-    def _openface_plan(self, key: str, source: str) -> dict[str, JsonValue]:
+    def _openface_plan(
+        self, key: str, source: str, *, prefer_indexed: bool = False
+    ) -> dict[str, JsonValue]:
         """Review one archive. A different upstream file is never substituted."""
         candidate = self.openface.for_download(key, source, time.monotonic() + 30)
         selected = candidate.selection
@@ -5191,6 +5202,20 @@ class LocalOwner:
             if pinned
             else "The owner accepted that Hugging Face could not confirm this origin."
         )
+        # Validate the entire source first. Only an ordinary model save can
+        # select less than an exact archive, never an explicit archive request.
+        alternate: dict[str, JsonValue] = {}
+        if (
+            prefer_indexed
+            and pinned
+            and not selected.subset
+            and CONSOLIDATED in exact
+            and CONSOLIDATED
+            not in preferred_files(pinned, sorted(exact), self._hub_token())
+        ):
+            alternate["alternate_bytes"] = exact[CONSOLIDATED][0]
+            exact = {path: fact for path, fact in exact.items() if path != CONSOLIDATED}
+            evidence += " Indexed model files only. Excludes consolidated.safetensors."
         decision = (
             f"OpenFace selection {key}. Entry SHA-256 {digest(candidate.entry)}. "
             f"Torrent SHA-256 {digest(candidate.metainfo)}. {evidence} "
@@ -5216,6 +5241,7 @@ class LocalOwner:
                 "kind": "receive",
                 "compiler_inventory": compiler_inventory(pinned),
                 "origin": "openface",
+                **alternate,
                 "selection_id": key,
                 "expected_source": source,
                 "name": recipe.name,
@@ -5233,7 +5259,7 @@ class LocalOwner:
                 "details": {
                     "license": licence,
                     "origin_check": "matches" if pinned else "unconfirmed",
-                    "file_list": "openface",
+                    "file_list": "openface_model" if alternate else "openface",
                     "subset": selected.subset,
                     "part_index": selected.part_index,
                     "part_total": selected.part_total,

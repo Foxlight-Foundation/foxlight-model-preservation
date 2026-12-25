@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {api,requestId,bytes} from './client';
 import {Callout,Details,Mono,Pill} from './ui';
 
-export interface OpenFaceResult {selection_id:string;repository:string;revision:string;subset:string;part_index:number;part_total:number;size_bytes:number;reported_full_copies:number|null;reported_partial_copies:number|null;observed_at:string}
+export interface OpenFaceResult {supports_indexed_save?:boolean;selection_id:string;repository:string;revision:string;subset:string;part_index:number;part_total:number;size_bytes:number;reported_full_copies:number|null;reported_partial_copies:number|null;observed_at:string}
 interface Witness {fingerprint:string;label:string;label_bound:boolean;signed_at:string|null;enrolled:boolean}
 export interface Review extends OpenFaceResult {include_prefixes:string[];file_count:number;files:{path:string;size_bytes:number;sha256:string}[];files_next_offset:number|null;entry_sha256:string;metainfo_sha256:string;infohash_v1:string;infohash_v2:string;cached:boolean;witness_verification:{status:string;valid_key_count:number;enrolled_key_count:number;witnesses:Witness[]}}
 

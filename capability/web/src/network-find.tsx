@@ -260,7 +260,7 @@ function KeepResult({paused,discover,directPirate,group,catalog,source,busy,swar
   const saved=[...new Set([
     ...listed,
     ...held.flatMap(item=>library.manifests.get(item.manifest)??[]),
-    ...openface.flatMap(item=>library.openface.get(item.selection_id)??[]),
+    ...openface.flatMap(item=>library.openface.get(item.selection_id)??library.openfaceModels.get(item.selection_id)??[]),
   ])];
   const exact=saved.length===1?saved[0]:undefined;
   // An extra provider is never a quantization. Only genuine alternatives
@@ -293,8 +293,9 @@ function KeepResult({paused,discover,directPirate,group,catalog,source,busy,swar
     const ids=body.origin==='hub'&&openfacePeers?openface.filter(item=>item.revision===body.revision).slice(0,4).map(item=>item.selection_id):[];
     return onPlan(ids.length?{...body,openface_ids:ids,openface_source:source}:body);
   }
-  function fromArchive(row:OpenFaceResult){
-    return plan({kind:'receive',origin:'openface',selection_id:row.selection_id,expected_source:source});
+  function fromArchive(row:OpenFaceResult,exactArchive=false){
+    return plan({kind:'receive',origin:'openface',selection_id:row.selection_id,expected_source:source,
+      ...(row.supports_indexed_save&&!exactArchive&&!row.subset&&!row.part_total?{prefer_indexed:true}:{})});
   }
   async function fromHeld(row:HeldModel){
     if(row.mirror_count===0&&(row.computers??0)>0&&!swarm){setChoice({kind:'held',row});return;}
@@ -429,7 +430,7 @@ function KeepResult({paused,discover,directPirate,group,catalog,source,busy,swar
       <div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={async()=>{if(await onSovereignPeers())await plan({kind:'receive',origin:'mirror',manifest:choice.row.manifest});}}>Allow Sovereign peers and review</button><button className="sk-btn sk-quiet" onClick={close}>Cancel</button></div>
     </>}
     {choice?.kind==='openface'&&<>
-      <OpenFaceReview row={choice.row} offline={false} canSave busy={busy} onSave={()=>void fromArchive(choice.row)} explainError={explainError} onClose={close}/>
+      <OpenFaceReview row={choice.row} offline={false} canSave busy={busy} onSave={()=>void fromArchive(choice.row,true)} explainError={explainError} onClose={close}/>
     </>}
     {!openfacePeers&&openface.length>0&&(!hub.length||choice?.kind==='openface')&&<Details summary="Get help from OpenFace peers">
       <p>Public peers can see this computer’s address. This lets Sovereign download matching files from them. It doesn’t turn on sharing.</p>

@@ -1602,3 +1602,26 @@ test('an OpenFace archive with adapter files explains the dependency before down
   await expect(sheet.getByRole('button',{name:'Start download'})).toBeEnabled();
   expect(state.starts).toBe(0);
 });
+
+test('Keep prefers one weight layout and offers the original archive before saving',async({page})=>{
+  const state=await fixture(page,{enabled:true,otherSources:false,downloads:false});
+  await page.route('**/api/desktop-openface-search',route=>route.fulfill({json:{results:[{...row(),supports_indexed_save:true}],next_offset:null}}));
+  const choices:boolean[]=[];
+  await page.route('**/api/desktop-plan',route=>{
+    const {prefer_indexed,selection_id}=route.request().postDataJSON();
+    expect(selection_id).toBe(first);
+    choices.push(prefer_indexed);
+    return route.fulfill({json:{kind:'receive',origin:'openface',plan_id:prefer_indexed?first:second,
+      name:repo,repository:repo,revision,size_bytes:prefer_indexed?47000000000:94000000000,
+      alternate_bytes:prefer_indexed?47000000000:undefined,expires_at:Date.now()/1000+600,
+      details:{origin_check:'matches'},file_count:prefer_indexed?12:13}});
+  });
+  await page.goto('/');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('demo');
+  await page.getByRole('button',{name:'Keep a copy',exact:true}).click();
+  await expect(page.getByText(/one complete set of weights/)).toBeVisible();
+  await page.getByRole('button',{name:'Review full archive'}).click();
+  await expect(page.getByText(/one complete set of weights/)).toHaveCount(0);
+  expect(choices).toEqual([true,false]);
+  expect(state.starts).toBe(0);
+});
