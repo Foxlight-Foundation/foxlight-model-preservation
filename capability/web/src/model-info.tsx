@@ -3,7 +3,7 @@ import {Select} from './select';
 
 /** Descriptions are captured claims, independent of integrity and runtime trust. */
 export interface ModelDetails {
-  upstream_coding?:string;draft_only?:boolean;adapter_kind?:string;library?:string|null;
+  upstream_coding?:string;multiple_weight_layouts?:boolean;draft_only?:boolean;adapter_kind?:string;library?:string|null;
   description?:string|null;publisher?:string|null;repository?:string|null;base_model?:string|null;
   format?:string|null;quantization?:string|null;workloads?:string[];capabilities?:string[];purposes?:string[];
   context_length?:number|null;languages?:string[];license?:string|null;attribution?:string|null;license_notice?:string|null;runtime_requirements?:string[];

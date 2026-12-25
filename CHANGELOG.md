@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Keep a copy can save one complete set of Mistral weights when the publisher
+  provides both a single file and indexed parts. Find checks the index and
+  tensor headers before choosing the parts. You can still select individual
+  files on Hugging Face or review the full OpenFace archive. Existing copies
+  stay intact.
+
 - Folders on a macOS network share can be set up as a Library. The share's
   64-bit file numbers no longer exceed what the state files can keep.
 
