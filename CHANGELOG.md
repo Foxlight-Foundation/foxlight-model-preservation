@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Find checks a saved model list once and reuses that work while the list is
+  unchanged, instead of checking it again on every search. A changed list,
+  proof or licence file is still checked again or refused.
+
 - Keep a copy can save one complete set of Mistral weights when the publisher
   provides both a single file and indexed parts. Find checks the index and
   tensor headers before choosing the parts. You can still select individual

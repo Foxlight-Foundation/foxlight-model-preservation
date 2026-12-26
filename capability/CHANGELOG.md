@@ -6,6 +6,9 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Sovereign 1.1.9 opens Find reliably on slower computers. The first search
+  after a start has time to finish, and later searches are much faster.
+
 - Sovereign 1.1.8 preview keeps usable OpenFace results when another listing
   is incomplete. In Find, More models distinguishes new models from updates
   to existing ones and takes you to the visible card. Status messages and
