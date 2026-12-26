@@ -9,7 +9,7 @@ The managed capability and standalone Library are versioned independently.
 The managed manifest follows the version in `managed/pyproject.toml`. The
 standalone wheel follows `capability/pyproject.toml`.
 
-The 1.1.8 candidate uses the public SDK **1.0.4**, public author
+The 1.1.8 release uses the public SDK **1.0.4**, public author
 tools **0.2.5**, owner **0.18.3**, and native kernel **0.7.2**. These are
 immutable published packages. See [the installation guide](../../docs/sovereign-in-skulk.md).
 The managed runtime targets CPython 3.13 on macOS ARM64, glibc Linux x86_64/ARM64
@@ -29,7 +29,7 @@ The source adapter in [managed_openface.py](../src/foxlight_preservation_library
 reuses the Sharing screen when the first managed mirror page explicitly returns
 `openface_sharing: "sovereign.openface-sharing.v1"`. Without this marker the
 controls stay hidden and no OpenFace requests are made. The adapter tests use
-a synthetic host. The 0.38.1 Store capability lacks this operation.
+a synthetic host. Store capability 0.38.1 lacks this operation.
 
 The adapter uses the existing operator ticket and local Core client. Each
 `POST /preservation/mirror/openface` carries `schema_version` (the marker),
