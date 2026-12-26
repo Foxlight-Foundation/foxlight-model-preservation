@@ -106,7 +106,8 @@ async def test_find_host_waits_for_each_long_running_control():
             "held-refresh": 90,
             "pirate-face-review": 60,
             "plan": 120,
-            "search": 45,
+            "search": 60,
+            "held-search": 45,
         }[action]
         assert request.extensions["timeout"]["read"] == expected
         assert expected >= CONTROL_TIMEOUTS.get("desktop-" + action, 12)
@@ -118,7 +119,13 @@ async def test_find_host_waits_for_each_long_running_control():
     server = LibraryServer(object(), client, asyncio.get_running_loop())
     try:
         await server.dispatch("library?offset=0", {})
-        for action in ("held-refresh", "pirate-face-review", "plan", "search"):
+        for action in (
+            "held-refresh",
+            "pirate-face-review",
+            "plan",
+            "search",
+            "held-search",
+        ):
             await server.dispatch("desktop-" + action, {})
     finally:
         await client.close()
