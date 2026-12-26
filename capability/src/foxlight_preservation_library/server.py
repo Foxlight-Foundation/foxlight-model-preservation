@@ -131,6 +131,9 @@ CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     # Hugging Face search and review make bounded Hub requests; a Hub save plan
     # also fetches the commit's small files to hash them before any download.
     "desktop-hub-search": 30,
+    # The first search after a start checks every signed listing, which takes
+    # several seconds on a small computer. Later searches reuse that work.
+    "desktop-search": 60,
     **{"desktop-" + name: seconds for name, seconds in FIND_TIMEOUTS.items()},
     "desktop-held-search": 30,
     "desktop-hub-review": 30,
