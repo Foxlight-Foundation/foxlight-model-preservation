@@ -96,7 +96,7 @@ provides the saved copy’s public verification identifiers for separate compari
   (revision 23) includes Library 0.38.1 and Core 0.41.1. The graphical and
   terminal Ubuntu installers both install revision 23.
 - **[Sovereign in Skulk](docs/sovereign-in-skulk.md)** is available separately
-  as capability 0.38.1. Skulk supplies the preservation service in that mode.
+  as capability 1.1.8. Skulk supplies the preservation service in that mode.
 
 - **Library 0.38.1** includes Core 0.41.1 in its independent desktop profile.
   It keeps Pirate Face file lists complete when torrents include padding,

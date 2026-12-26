@@ -8,19 +8,21 @@ live on its own computer and drive.
 ## Before you install
 
 Use the [Skulk Store](https://apps.foxlight.ai/capabilities/foxlight.model-preservation/)
-on a compatible Skulk host. The signed 0.38.1 release specifies
-`>=2.0.3,<3` and includes packages for Apple silicon, Linux x86-64 and ARM64
-(glibc 2.34 or newer), and Windows x64. Check that your Store offers the
-package for your host.
+to install Sovereign 1.1.8. We recommend Skulk 2.6 or later on every computer
+in the cluster. Choosing where the Library lives and starting saved models
+from another computer both need it. The package itself accepts Skulk
+`>=2.0.3,<3` and runs on Apple silicon Macs, Linux x86-64 and ARM64 (glibc 2.34
+or newer) and Windows x64.
 
-Installed tests on Mac and Linux covered file operations. The Windows
-capability checks covered installation, settings and restart. For standalone
-Windows installation, see [the signed MSI guide](windows-distribution.md).
+To update an earlier version, open **Plugins**, choose **Sovereign** and install
+the update. Your Library stays where it is.
 
-## Choosing a Library in the 1.1.8 candidate
+To use Sovereign without Skulk, see the [desktop app guide](sovereign-desktop.md).
 
-This flow requires a Skulk 2.6 build with independent Library placement.
-Earlier builds use the Model Store computer for the managed Library.
+## Choose where the Library lives
+
+Choosing the computer and drive requires Skulk 2.6 or later.
+Earlier versions use the Model Store computer for the managed Library.
 
 Install Sovereign on any supported computer in the cluster. A Mac or Linux
 computer running Skulk can hold the Library, even if the capability runs
@@ -63,8 +65,8 @@ upstream model authorship or permission to redistribute it.
 
 ## Find a model and use it in Skulk
 
-These steps are for the 1.1 capability with Skulk 2.6. If your Store still
-offers 0.38.1, some of these choices will be absent.
+These steps are for Sovereign 1.1.8 with Skulk 2.6 or later. Earlier versions
+lack some of these choices.
 
 After you choose sources, opening **Find** refreshes the shared Foxlight catalog
 if it is missing or over 24 hours old. You can search the saved listings while
@@ -84,7 +86,7 @@ listings only** to pause automatic updates in this view.
    model on this cluster. If the registry already uses the same name,
    Skulk shows the separate name it will use. Wait for **Ready in Skulk**.
 
-With Skulk 2.6 and the updated capability, you can start a saved model from
+You can start a saved model from
 another computer in the same cluster, including Windows. Open Sovereign
 directly from Skulk. You can also open **Model Store → From Sovereign** and
 press Play. Skulk sends your selection to the computer that holds your
