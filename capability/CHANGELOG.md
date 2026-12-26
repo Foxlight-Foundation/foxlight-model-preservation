@@ -6,6 +6,11 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+- Sovereign 1.1.8 preview keeps usable OpenFace results when another listing
+  is incomplete. In Find, More models distinguishes new models from updates
+  to existing ones and takes you to the visible card. Status messages and
+  buttons stay aligned, including when you retry a failed page.
+
 - Sovereign 1.1.7 preview checks whether a Mistral model offers the same
   layout in one file and in numbered parts. Keep a copy can save just the
   complete numbered set. You can still choose files or review a full archive.

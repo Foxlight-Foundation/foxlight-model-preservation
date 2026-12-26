@@ -205,7 +205,7 @@ class CopyResult(Contract):
     member_count: int | None = Field(default=None, ge=1)
 
 
-BUNDLE_VERSION = "1.1.7"
+BUNDLE_VERSION = "1.1.8"
 """Managed bundle version checked against the managed runtime recipe."""
 
 

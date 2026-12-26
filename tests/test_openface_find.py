@@ -205,7 +205,53 @@ def test_search_requires_consistent_bounded_page_metadata(service, field, value)
         openface_find.search("demo", source=source, policy=LOCAL)
 
 
-def test_versions_are_distinct_and_duplicate_exact_rows_refuse(service):
+def test_mixed_catalog_keeps_pins_and_pages_by_source_offset(service, tmp_path):
+    source, state = service
+    cache = OpenFaceCache(tmp_path / "cache")
+    items = [copy.deepcopy(state["entry"]) for _ in range(24)]
+    items[0]["manifest"]["revision"] = "main"
+    for index, item in enumerate(items[1:], 1):
+        item["manifest"]["revision"] = f"{index:040x}"
+    state["page"].update(items=items, count=24, total=28)
+    page = openface_find.search("muse", source=source, policy=LOCAL, cache=cache)
+    assert page["next_offset"] == 24 and page["skipped"] == 1
+    assert len(page["results"]) == 23
+    row = page["results"][-1]
+    assert (
+        openface_find.cached_selection(
+            cache, row["selection_id"], source=source
+        ).revision
+        == f"{23:040x}"
+    )
+    offline = openface_find.search("", source=source, offline=True, cache=cache)
+    assert {r["selection_id"] for r in offline["results"]} == {
+        r["selection_id"] for r in page["results"]
+    }
+    state["page"].update(items=items[1:5], count=4, offset=24)
+    last = openface_find.search("muse", source=source, policy=LOCAL, offset=24)
+    assert len(last["results"]) == 4 and last["next_offset"] is None
+    assert "offset=24" in state["requests"][-1]
+
+
+def test_unusable_page_advances_and_review_stays_strict(service, tmp_path):
+    source, state = service
+    bad = copy.deepcopy(state["entry"])
+    bad["manifest"]["total_size_bytes"] = -1
+    state["entry"]["manifest"]["revision"] = "main"
+    state["page"].update(items=[None, state["entry"], bad], count=3, total=4)
+    cache = OpenFaceCache(tmp_path / "cache")
+    page = openface_find.search("demo", source=source, policy=LOCAL, cache=cache)
+    assert page["results"] == []
+    offline = openface_find.search("", source=source, cache=cache, offline=True)
+    assert offline["results"] == []
+    with pytest.raises(PreservationError, match="openface_not_cached"):
+        openface_find.cached_selection(cache, state["selection"].key, source=source)
+    assert page["skipped"] == 3 and page["next_offset"] == 3
+    with pytest.raises(PreservationError, match="openface_response_invalid"):
+        openface_find.lookup(state["selection"], source=source, policy=LOCAL)
+
+
+def test_versions_are_distinct_and_duplicate_exact_rows_collapse(service, tmp_path):
     source, state = service
     another = copy.deepcopy(state["entry"])
     another["manifest"]["revision"] = "b" * 40
@@ -213,9 +259,13 @@ def test_versions_are_distinct_and_duplicate_exact_rows_refuse(service):
     page = openface_find.search("demo", source=source, policy=LOCAL)
     assert page["next_offset"] == 2
     assert len({r["selection_id"] for r in page["results"]}) == 2
+    cache = OpenFaceCache(tmp_path / "cache")
     state["page"]["items"] = [state["entry"], state["entry"]]
-    with pytest.raises(PreservationError, match="openface_response_invalid"):
-        openface_find.search("demo", source=source, policy=LOCAL)
+    repeated = openface_find.search("demo", source=source, policy=LOCAL, cache=cache)
+    assert repeated["next_offset"] == 2 and repeated["skipped"] == 1
+    assert len(repeated["results"]) == 1
+    offline = openface_find.search("", source=source, cache=cache, offline=True)
+    assert offline["results"] == repeated["results"]
 
 
 @pytest.mark.parametrize(

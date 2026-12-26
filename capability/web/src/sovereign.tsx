@@ -56,10 +56,10 @@ interface LocalPage {openface_links?:boolean;skulk_start?:boolean;openface_swarm
 interface Results {matching_total?:number;ready_total?:number;catalog_id:string|null;results:CatalogListing[];total:number;next_offset:number|null;anchor_sha256?:string}
 // New results are sorted back into the list. Keep the control in place and
 // offer a jump to the first new card, even when it ranked above this page.
-function FindPager({network,registry,loading,load}:{network?:NetworkPage;registry:Results|null;loading:boolean;load:()=>void}){
+function FindPager({network,registry,loading,load,registryFailed}:{network?:NetworkPage;registry:Results|null;loading:boolean;registryFailed:boolean;load:()=>void}){
   const pager=useRef<HTMLDivElement>(null);
-  const before=useRef<{ids:Set<string>;versions:number}|null>(null);
-  const [notice,setNotice]=useState<{text:string;first?:string}|null>(null);
+  const before=useRef<{counts:Map<string,number>;versions:number}|null>(null);
+  const [notice,setNotice]=useState<{text:string;first?:string;updated?:boolean}|null>(null);
   const [paging,setPaging]=useState(false);
   const busy=loading||Boolean(network?.loading);
   const versions=(network?.versions??0)+(registry?.results.length??0);
@@ -71,7 +71,7 @@ function FindPager({network,registry,loading,load}:{network?:NetworkPage;registr
   }
   function more(){
     if(busy||before.current)return;
-    before.current={ids:new Set(cards().map(card=>card.dataset.findId!)),versions};
+    before.current={counts:new Map(cards().map(card=>[card.dataset.findId!,Number(card.dataset.findCount)])),versions};
     setPaging(true);setNotice(null);
     if(registry?.next_offset!=null)load();
     network?.load?.();
@@ -80,12 +80,19 @@ function FindPager({network,registry,loading,load}:{network?:NetworkPage;registr
     if(busy||!before.current)return;
     const previous=before.current;
     before.current=null;setPaging(false);
-    const added=cards().filter(card=>!previous.ids.has(card.dataset.findId!));
-    const count=added.length;
-    setNotice(count?{text:count===1?'Added 1 model.':`Added ${count} models.`,first:added[0].dataset.findId}:
-      {text:versions>previous.versions?'Added versions to existing or related models.':
-        network?.failed?'Couldn’t load more from OpenFace. Try again.':'No new models in this batch.'});
-  },[busy,versions,network?.failed]);
+    const current=cards();
+    const added=current.filter(card=>!previous.counts.has(card.dataset.findId!));
+    const updated=current.filter(card=>Number(card.dataset.findCount)>(previous.counts.get(card.dataset.findId!)??Infinity));
+    const first=added[0]??updated[0];
+    const messages:string[]=[];
+    if(added.length)messages.push(added.length===1?'Added 1 model.':`Added ${added.length} models.`);
+    if(updated.length)messages.push(updated.length===1?'Updated 1 existing model.':`Updated ${updated.length} existing models.`);
+    if(registryFailed||network?.failed)messages.push('Couldn’t load more models. Try again.');
+    else if(!first&&versions>previous.versions)messages.push('Additional listings matched existing or related models.');
+    else if(!first&&canLoad)messages.push('No new models in this batch.');
+    if(!canLoad&&!registryFailed&&!network?.failed)messages.push('You’ve reached the end of the results.');
+    setNotice({text:messages.join(' '),first:first?.dataset.findId,updated:!added.length});
+  },[busy,versions,network?.failed,registryFailed,canLoad]);
   function jump(){
     const card=cards().find(item=>item.dataset.findId===notice?.first);
     if(!card)return;
@@ -94,9 +101,9 @@ function FindPager({network,registry,loading,load}:{network?:NetworkPage;registr
     heading.focus({preventScroll:true});
     card.scrollIntoView({block:'center'});
   }
-  return <div className="sk-pager" ref={pager}>
+  return <div className="sk-pager sk-find-pager" ref={pager}>
     {notice&&<span className="sk-hint" role="status">{notice.text}</span>}
-    {notice?.first&&<button className="sk-btn sk-quiet" onClick={jump}>Show new models</button>}
+    {notice?.first&&<button className="sk-btn sk-quiet" onClick={jump}>{notice.updated?'Show updated models':'Show new models'}</button>}
     {paging&&busy?<Loading label="Loading more models…"/>:
       canLoad&&<button className="sk-btn sk-outline" disabled={busy} onClick={more}>More models</button>}
   </div>;
@@ -254,6 +261,7 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
   const [receipts,setReceipts]=useState<(Receipt&{scope:string;job:LocalJob;completedAt?:string})[]>([]);
   const [focusJob,setFocusJob]=useState('');
   const [network,setNetwork]=useState({busy:false,found:false});
+  const [failedPage,setFailedPage]=useState<string|null>(null);
   const [registryBusy,setRegistryBusy]=useState(false);
   const [halt,setHalt]=useState<string|null>(null);
   const [repeat,setRepeat]=useState(0);
@@ -281,7 +289,7 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
   useEffect(()=>{let active=true;const sequence=++searches.current;if(registryQuery===null||stopped){setRegistryBusy(false);setLoadingMore(false);return;}
     setRegistryBusy(true);
     const abort=new AbortController();
-    const timer=setTimeout(()=>{void throughPages(offset=>api<Results>('desktop-search',{query:registryQuery,offset,purpose,ready_only:readyOnly},abort.signal),pages,(card:CatalogListing)=>card.card_id,value=>value.catalog_id,loadingMore&&pages===shownPages.current+1&&currentRegistry?.catalog_id?currentRegistry:undefined).then(value=>{if(active&&live.current&&sequence===searches.current){shownPages.current=pages;setResults({...value,scope:registryScope});setLoadingMore(false);}}).catch(err=>{if(active&&live.current&&sequence===searches.current){setLoadingMore(false);setPages(shownPages.current);setError(err instanceof Error?err.message:'host_unavailable');} }).finally(()=>{if(active&&sequence===searches.current)setRegistryBusy(false);});},180);
+    const timer=setTimeout(()=>{void throughPages(offset=>api<Results>('desktop-search',{query:registryQuery,offset,purpose,ready_only:readyOnly},abort.signal),pages,(card:CatalogListing)=>card.card_id,value=>value.catalog_id,loadingMore&&pages===shownPages.current+1&&currentRegistry?.catalog_id?currentRegistry:undefined).then(value=>{if(active&&live.current&&sequence===searches.current){shownPages.current=pages;setResults({...value,scope:registryScope});setLoadingMore(false);}}).catch(err=>{if(active&&live.current&&sequence===searches.current){setLoadingMore(false);setPages(shownPages.current);if(loadingMore&&currentRegistry)setFailedPage(registryScope);else setError(err instanceof Error?err.message:'host_unavailable');} }).finally(()=>{if(active&&sequence===searches.current)setRegistryBusy(false);});},180);
     return()=>{active=false;abort.abort();clearTimeout(timer);};
   },[registryQuery,registryScope,pages,purpose,readyOnly,listingRevision,catalogRevision,stopped,repeat]);
   const copyScope=JSON.stringify([libraryQuery,libraryPurpose]);
@@ -540,7 +548,7 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
       {showEmptyHelp&&<Empty icon="search" title={hasIncompleteMatches?'No complete registry listings':'No matching registry listings'}>{hasIncompleteMatches?<><p>These matching listings do not yet identify every file needed to save and check the complete model. Open a complete sharing file or recovery kit, or inspect what is missing.</p><button className="sk-btn sk-outline" onClick={()=>{setPages(1);setReadyOnly(false);}}>Show listings Sovereign can’t save yet</button></>:<>Try a model name or an everyday use such as writing, images or voice. You can also choose All model types.</>}</Empty>}
       {!query.trim()?network:null}
       <FindPager key={JSON.stringify([registryScope,networkPage?.scope])} network={networkPage}
-        registry={currentRegistry} loading={loadingMore} load={()=>{setLoadingMore(true);setPages(shownPages.current+1);}}/>
+        registry={currentRegistry} registryFailed={failedPage===registryScope} loading={loadingMore} load={()=>{setFailedPage(null);setLoadingMore(true);setPages(shownPages.current+1);}}/>
       {related}
     </>;
   }
