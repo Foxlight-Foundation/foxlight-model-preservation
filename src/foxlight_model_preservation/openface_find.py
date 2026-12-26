@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import cast
@@ -102,9 +103,8 @@ def _selection(entry: dict[str, JsonValue]) -> OpenFaceSelection:
 
 
 def _listing(
-    entry: dict[str, JsonValue], observed: str, source: str
+    entry: dict[str, JsonValue], observed: str, source: str, selected: OpenFaceSelection
 ) -> dict[str, JsonValue]:
-    selected = _selection(entry)
     model = cast(dict[str, JsonValue], entry["manifest"])
     slices = entry.get("slice_health")
     if slices is not None and not isinstance(slices, dict):
@@ -130,9 +130,7 @@ def _listing(
     }
 
 
-def _page(
-    data: bytes, limit: int, offset: int
-) -> tuple[list[dict[str, JsonValue]], int]:
+def _page(data: bytes, limit: int, offset: int) -> tuple[list[JsonValue], int]:
     raw = _object(data)
     items = raw.get("items")
     if items is None:
@@ -150,17 +148,45 @@ def _page(
     total = _number(raw.get("total"))
     if items and total < offset + len(items):
         raise PreservationError("openface_response_invalid")
-    rows: list[dict[str, JsonValue]] = []
+    return items, total
+
+
+def _search_rows(
+    items: list[JsonValue], observed: str, source: str
+) -> Iterator[tuple[OpenFaceSelection, dict[str, JsonValue]]]:
+    # A catalog can mix pinned revisions with moving branches. Apply the same
+    # row checks to the original cached page as to the live response. Archive
+    # review and individual cached records still require exact identities.
     seen: set[str] = set()
     for item in items:
         if not isinstance(item, dict):
-            raise PreservationError("openface_response_invalid")
-        key = _selection(item).key
+            continue
+        try:
+            selected = _selection(item)
+            row = _listing(item, observed, source, selected)
+        except PreservationError:
+            continue
+        key = selected.key
         if key in seen:
-            raise PreservationError("openface_response_invalid")
+            continue
         seen.add(key)
-        rows.append(item)
-    return rows, total
+        yield selected, row
+
+
+def _retained_rows(
+    blobs: dict[str, bytes], observed: str, source: str
+) -> Iterator[tuple[OpenFaceSelection, dict[str, JsonValue]]]:
+    if "search" in blobs:
+        items = _object(blobs["search"]).get("items")
+        if items is None:
+            return
+        if not isinstance(items, list):
+            raise PreservationError("openface_cache_invalid")
+        yield from _search_rows(items, observed, source)
+    else:
+        entry = _object(blobs.get("entry", b"{}"))
+        selected = _selection(entry)
+        yield selected, _listing(entry, observed, source, selected)
 
 
 class _Reader:
@@ -249,6 +275,7 @@ def search(
         raise PreservationError("openface_query_invalid")
     words = " ".join(query.split())
     control = control or OperationControl()
+    skipped = 0
     with control.operation("openface_search"):
         if offline:
             rows: dict[str, dict[str, JsonValue]] = {}
@@ -256,15 +283,7 @@ def search(
                 cache.records(digest(source.encode())) if cache else []
             ):
                 control.checkpoint()
-                raw = _object(blobs.get("search", blobs.get("entry", b"{}")))
-                entries = (raw.get("items") or []) if "search" in blobs else [raw]
-                if not isinstance(entries, list):
-                    raise PreservationError("openface_cache_invalid")
-                for entry in entries:
-                    if not isinstance(entry, dict):
-                        raise PreservationError("openface_cache_invalid")
-                    row = _listing(entry, observed, source)
-                    selected = _selection(entry)
+                for selected, row in _retained_rows(blobs, observed, source):
                     if all(
                         word in (selected.repository + " " + selected.subset).casefold()
                         for word in words.casefold().split()
@@ -289,7 +308,8 @@ def search(
             data = reader.read(path, MAX_SEARCH_BYTES)
             entries, total = _page(data, limit, offset)
             observed = datetime.now(UTC).isoformat()
-            results = [_listing(e, observed, source) for e in entries]
+            results = [row for _, row in _search_rows(entries, observed, source)]
+            skipped = len(entries) - len(results)
             control.checkpoint()
             if cache:
                 cache.put(
@@ -308,15 +328,16 @@ def search(
                     namespace=digest(source.encode()),
                 )
         control.checkpoint()
-        next_offset = offset + len(results)
+        next_offset = offset + len(results) + skipped
         return {
             "source": "openface",
             "source_url": source,
             "cached": offline,
             "results": cast(list[JsonValue], results),
             "total": total,
+            "skipped": skipped,
             "next_offset": next_offset
-            if results and next_offset < total and next_offset <= 10_000
+            if offset < next_offset < total and next_offset <= 10_000
             else None,
         }
 
@@ -348,7 +369,7 @@ class OpenFaceCandidate:
         ]
         end = files_offset + len(selected)
         return {
-            **_listing(raw, self.observed_at, self.source),
+            **_listing(raw, self.observed_at, self.source, _selection(raw)),
             **self.inspection,
             "witness_verification": self.witnesses,
             "witness_signatures_checked": True,
@@ -505,14 +526,8 @@ def cached_selection(
 ) -> OpenFaceSelection:
     """Resolve a previously displayed exact selection without a network lookup."""
     source = source_url(source)
-    for blobs, _observed in cache.records(digest(source.encode())):
-        raw = _object(blobs.get("search", blobs.get("entry", b"{}")))
-        entries = (raw.get("items") or []) if "search" in blobs else [raw]
-        if not isinstance(entries, list):
-            raise PreservationError("openface_cache_invalid")
-        for entry in entries:
-            if isinstance(entry, dict):
-                selected = _selection(entry)
-                if selected.key == selection_id:
-                    return selected
+    for blobs, observed in cache.records(digest(source.encode())):
+        for selected, _ in _retained_rows(blobs, observed, source):
+            if selected.key == selection_id:
+                return selected
     raise PreservationError("openface_not_cached")

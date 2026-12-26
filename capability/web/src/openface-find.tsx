@@ -10,6 +10,7 @@ export interface Review extends OpenFaceResult {include_prefixes:string[];file_c
 /** Translate bounded discovery failures without exposing raw supplier errors. */
 export function openFaceError(code:string):string{
   const messages:Record<string,string>={
+    openface_response_invalid:'Some results couldn’t be displayed. Try searching again.',
     openface_source_changed:'The OpenFace catalog changed. Search again to see its current listings.',
     openface_source_invalid:'Review the HTTPS catalog address in Settings and save it again.',
     openface_search_not_enabled:'Turn on OpenFace search first, or search saved listings only.',
@@ -30,7 +31,7 @@ export function openFaceError(code:string):string{
     openface_witness_threshold_not_met:'The selected metadata-witness policy was not satisfied.',
     openface_witness_profile_invalid:'This witness record uses an unsupported or invalid metadata profile.',
   };
-  return messages[code]??'This OpenFace metadata could not be checked. No model was saved or shared.';
+  return messages[code]??'The OpenFace listing couldn’t be checked. Try again.';
 }
 
 /** Review the exact observed selection; only subsequent file pages use cache. */

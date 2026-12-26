@@ -55,8 +55,11 @@ type Source=keyof Rows;
 const empty=():Rows=>({held:[],hub:[],pirate:[],openface:[]});
 const labels:Record<Source,string>={held:'Sovereign',hub:'Hugging Face',pirate:'Pirate Face',openface:'OpenFace'};
 interface Group extends Rows {listings:CatalogListing[];key:string;repository:string;name:string}
+function listingCount(group:Group){
+  return group.held.length+group.hub.length+group.pirate.length+group.openface.length+group.listings.length;
+}
 function multipleChoices(group:Group){
-  return group.held.length+group.hub.length+group.pirate.length+group.openface.length+group.listings.length>1;
+  return listingCount(group)>1;
 }
 function SavedVersion({group,listed}:{group:Group;listed?:boolean}){
   const library=useFindLibrary();
@@ -65,7 +68,7 @@ function SavedVersion({group,listed}:{group:Group;listed?:boolean}){
 }
 type Open={kind:'hub';repository:string}|{kind:'pirate';repository:string}|{kind:'openface';repository:string;row:OpenFaceResult};
 export interface NetworkPage {scope:string; loading:boolean; load?:()=>void; versions:number; failed:boolean}
-interface OpenFacePage {results:OpenFaceResult[];next_offset:number|null}
+interface OpenFacePage {skipped?:number;results:OpenFaceResult[];next_offset:number|null}
 
 /** Group repository claims for presentation, without merging exact selections. */
 export function NetworkFind({stopped,onProgress,onRepeat,plainQuery,catalog,listings,renderResults,openfacePeers,onOpenFacePeers,query,hub,pirate,openface,supportsOpenFace,source,offline,swarm,pirateSwarm,separatePeers,busy,onSovereignPeers,onPiratePeers,onPlan,explainError}:{
@@ -76,6 +79,7 @@ export function NetworkFind({stopped,onProgress,onRepeat,plainQuery,catalog,list
   const library=useFindLibrary();
   const [rows,setRows]=useState<Rows>(empty),[pending,setPending]=useState<Partial<Record<Source,boolean>>>({}),[errors,setErrors]=useState<Partial<Record<Source,string>>>({});
   const [open,setOpen]=useState<Open|null>(null),[next,setNext]=useState<number|null>(null),[shown,setShown]=useState('');
+  const [partialOpenFace,setPartialOpenFace]=useState(false);
   const [pirateLimit,setPirateLimit]=useState(piratePageSize);
   const [round,setRound]=useState(0);
   const controller=useRef<AbortController|null>(null);
@@ -94,7 +98,7 @@ export function NetworkFind({stopped,onProgress,onRepeat,plainQuery,catalog,list
       pirate:Boolean(pirate&&!offline&&words),
       openface:supportsOpenFace&&(offline||Boolean(openface&&words)),
     };
-    setPirateLimit(piratePageSize);setRows(empty());setErrors({});setPending(scheduled);setNext(null);setOpen(null);setShown(key);
+    setPirateLimit(piratePageSize);setRows(empty());setErrors({});setPartialOpenFace(false);setPending(scheduled);setNext(null);setOpen(null);setShown(key);
     function load<K extends Source>(provider:K,read:()=>Promise<Rows[K]>){
       setPending(old=>({...old,[provider]:true}));
       void read().then(found=>{if(sequence.current===current)setRows(old=>({...old,[provider]:found}));})
@@ -110,7 +114,9 @@ export function NetworkFind({stopped,onProgress,onRepeat,plainQuery,catalog,list
       },signal));
       if(scheduled.openface)load('openface',()=>{
         const request_id=requestId();active.add(request_id);
-        return api<OpenFacePage>('desktop-openface-search',{query:words,offline,request_id},signal).then(value=>{if(sequence.current===current)setNext(value.next_offset);return value.results;}).finally(()=>active.delete(request_id));
+        return api<OpenFacePage>('desktop-openface-search',{query:words,offline,request_id},signal).then(value=>{if(sequence.current===current){
+          setPartialOpenFace(Boolean(value.skipped));setNext(value.next_offset);
+        }return value.results;}).finally(()=>active.delete(request_id));
       });
     },450);
     return()=>{abort.abort();clearTimeout(timer);sequence.current++;reloadHeld.current=()=>{};for(const request_id of active)void api('desktop-openface-cancel',{request_id}).catch(()=>{});};
@@ -149,7 +155,9 @@ export function NetworkFind({stopped,onProgress,onRepeat,plainQuery,catalog,list
     if(next===null)return;
     setErrors(old=>{const copy={...old};delete copy.openface;return copy;});
     const current=sequence.current,request_id=requestId();requests.current.add(request_id);setPending(old=>({...old,openface:true}));
-    try{const value=await api<OpenFacePage>('desktop-openface-search',{query:words,offline,offset:next,request_id},controller.current?.signal);if(sequence.current===current){setRows(old=>({...old,openface:[...new Map([...old.openface,...value.results].map(row=>[row.selection_id,row])).values()]}));setNext(value.next_offset!=null&&value.next_offset>next?value.next_offset:null);}}
+    try{const value=await api<OpenFacePage>('desktop-openface-search',{query:words,offline,offset:next,request_id},controller.current?.signal);if(sequence.current===current){
+      if(value.skipped)setPartialOpenFace(true);
+      setRows(old=>({...old,openface:[...new Map([...old.openface,...value.results].map(row=>[row.selection_id,row])).values()]}));setNext(value.next_offset!=null&&value.next_offset>next?value.next_offset:null);}}
     catch(err){if(sequence.current===current)setErrors(old=>({...old,openface:err instanceof Error?err.message:'openface_unavailable'}));}
     finally{requests.current.delete(request_id);if(sequence.current===current)setPending(old=>({...old,openface:false}));}
   }
@@ -165,7 +173,7 @@ export function NetworkFind({stopped,onProgress,onRepeat,plainQuery,catalog,list
         swarm={swarm} pirateSwarm={pirateSwarm} openfacePeers={openfacePeers}
         onSovereignPeers={onSovereignPeers} onOpenFacePeers={onOpenFacePeers} onPiratePeers={onPiratePeers}
         onPlan={onPlan} explainError={explainError}/>:
-      <article className="sk-card sk-result" data-find-id={group.key} key={group.key} aria-label={group.repository||group.name}>
+      <article className="sk-card sk-result" data-find-id={group.key} data-find-count={listingCount(group)} key={group.key} aria-label={group.repository||group.name}>
       <div className="sk-model-head"><Monogram text={initials(group.name)}/><div className="sk-model-title"><h3>{group.name}</h3><p className="sk-meta sk-wrap">{group.repository||'Origin not stated'}</p><SavedVersion group={group}/></div></div>
       <ul className="sk-list">
         {group.held.map(item=>{const saved=library.manifests.get(item.manifest);const needsPeers=!saved&&item.mirror_count===0&&(item.computers??0)>0&&!swarm;return <li className="sk-list-row" key={item.manifest} aria-label={item.name}><div className="sk-wrap"><strong>Sovereign</strong><p className="sk-meta">{item.name}</p>{multipleChoices(group)&&<LibraryNote manifests={[item.manifest]}/>}<p className="sk-meta">{item.origin_revision?.slice(0,12)||'Revision not stated'} · {item.format.toUpperCase()} · {bytes(item.size_bytes)} · {item.mirror_count} {item.mirror_count===1?'mirror':'mirrors'}, {item.computers??0} peer {(item.computers??0)===1?'listing':'listings'}</p>{needsPeers&&<p className="sk-hint">Public peers can see this computer’s address. Receiving does not enable sharing.</p>}</div>{saved?<button className="sk-btn sk-outline" disabled={busy} onClick={()=>library.open(saved)}>Open in Library</button>
@@ -212,7 +220,7 @@ export function NetworkFind({stopped,onProgress,onRepeat,plainQuery,catalog,list
   if(words&&!stopped&&!offline&&!searching){
     if(hub&&!errors.hub&&!rows.hub.length)emptySources.push(labels.hub);
     if(pirate&&!errors.pirate&&!rows.pirate.length)emptySources.push(labels.pirate);
-    if(openface&&supportsOpenFace&&!errors.openface&&!rows.openface.length&&next===null)emptySources.push(labels.openface);
+    if(openface&&supportsOpenFace&&!partialOpenFace&&!errors.openface&&!rows.openface.length&&next===null)emptySources.push(labels.openface);
   }
   const network=<section className="sk-hub" aria-label="Model network results">
     <div className="sk-network-heading">
@@ -220,6 +228,7 @@ export function NetworkFind({stopped,onProgress,onRepeat,plainQuery,catalog,list
       <button className="sk-btn sk-quiet" disabled={busy||searching||(!words&&!offline)} onClick={()=>{onRepeat();setRound(value=>value+1);}}>{offline?'Search saved listings again':'Search again'}</button>
     </div>
     {Object.entries(errors).map(([provider,code])=><Callout key={provider} tone="bad" role="alert">{labels[provider as Source]}: {explainError(code)}</Callout>)}
+    {partialOpenFace&&!errors.openface&&<p className="sk-hint sk-pad" role="status">Some OpenFace results couldn’t be displayed.</p>}
     {emptySources.length>0&&(groups.length>0||listings.length>0)&&<p className="sk-hint sk-pad">No matches on {new Intl.ListFormat('en',{type:'disjunction'}).format(emptySources)}.</p>}
     {searching&&!words&&<p className="sk-hint sk-pad" role="status">Looking for model sources…</p>}
     {words&&!stopped&&!searching&&!groups.length&&(!ranked||!remaining.length)&&!Object.keys(errors).length&&next===null&&<p className="sk-hint" role="status">
@@ -234,7 +243,7 @@ export function NetworkFind({stopped,onProgress,onRepeat,plainQuery,catalog,list
     </Details>,{
       scope:key,loading:shown===key&&Boolean(pending.openface),
       load:!stopped&&(next!==null||visiblePirate.length<rows.pirate.length)&&shown===key?()=>void more():undefined,
-      versions:rows.openface.length+visiblePirate.length,failed:Boolean(errors.openface),
+      versions:rows.openface.length+visiblePirate.length,failed:next!==null&&Boolean(errors.openface),
     })}</RegistryPicks>;
 }
 
@@ -384,7 +393,7 @@ function KeepResult({paused,discover,directPirate,group,catalog,source,busy,swar
     })}
     {pirate.length>0&&<li className="sk-list-row"><button className="sk-btn sk-outline" disabled={disabled} onClick={()=>setChoice({kind:'pirate'})}>Review Pirate Face version</button></li>}
   </ul>;
-  return <article ref={discovery.ref} className="sk-card sk-result" data-find-id={group.key} aria-label={repository||group.name}>
+  return <article ref={discovery.ref} className="sk-card sk-result" data-find-id={group.key} data-find-count={listingCount(group)} aria-label={repository||group.name}>
     <div className="sk-model-head"><Monogram text={initials(group.name)}/><div className="sk-model-title"><h3>{group.name}</h3><p className="sk-meta sk-wrap">{repository||'Origin not stated'}</p><SavedVersion group={group} listed={listed.length>0}/></div></div>
     <p className="sk-hint sk-wrap">{names.join(' · ')}</p>
     {options?.draft_only&&<DraftNote/>}

@@ -1,4 +1,4 @@
-import {expect,test,type Page} from '@playwright/test';
+import {expect,test,type Locator,type Page} from '@playwright/test';
 
 const catalogId='a'.repeat(64);
 const listing=(name:string,match?:string)=>({
@@ -238,4 +238,83 @@ for(const managed of [false,true]){
     expect(lookups).not.toContain(rows.at(-1)!.repository);
     expect(unexpected).toEqual([]);
   });
+}
+
+for(const managed of [false,true]){
+  const host=managed?'managed':'standalone';
+  test(host+' More models counts a merged registry listing once and jumps to the visible model',async({page,isMobile})=>{
+    await search(page,managed);
+    await page.route('**/api/desktop-search',r=>{
+      const {offset}=r.request().postDataJSON();
+      return r.fulfill({json:{catalog_id:catalogId,results:[listing(offset?'Muse-Glimmer':'Muse-First','prefix')],
+        total:2,next_offset:offset?null:1}});
+    });
+    await page.route('**/api/desktop-pirate-face-search',r=>r.fulfill({json:{
+      results:[{repository:'demo/Muse-Glimmer',name:'Muse-Glimmer',size_bytes:400,seeds:2}]}}));
+    await page.route('**/api/desktop-openface-search',r=>r.fulfill({json:{results:[],skipped:1,next_offset:null}}));
+    await page.getByRole('searchbox',{name:'Search models',exact:true}).fill('muse');
+    const card=page.getByRole('article',{name:'demo/Muse-Glimmer',exact:true});
+    await expect(card.getByText('Pirate Face',{exact:true})).toBeVisible();
+    await expect(page.getByText('Some OpenFace results couldn’t be displayed.')).toBeVisible();
+    await expect(page.getByText(/No matches on OpenFace/)).toHaveCount(0);
+    const visible=page.locator('article[data-find-id]:visible');
+    const count=await visible.count();
+    await page.getByRole('button',{name:'More models',exact:true}).click();
+    await expect(card.getByText('Pirate Face · Foxlight registry')).toBeVisible();
+    await expect(visible).toHaveCount(count);
+    const footer=page.locator('.sk-find-pager');
+    const notice=footer.getByRole('status');
+    await expect(notice).toContainText('Updated 1 existing model.');
+    await expect(notice).toContainText('You’ve reached the end');
+    await expect(footer.getByRole('button',{name:'Show new models'})).toHaveCount(0);
+    const jump=footer.getByRole('button',{name:'Show updated models'});
+    await aligned(footer,isMobile);
+    await jump.click();
+    const heading=card.getByRole('heading',{name:'Muse-Glimmer',exact:true});
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+  });
+
+  test(host+' More models aligns a failed page with retry and keeps the first page',async({page,isMobile})=>{
+    await search(page,managed);
+    let fail=true;
+    await page.route('**/api/desktop-openface-search',r=>{
+      if(r.request().postDataJSON().offset&&fail){
+        fail=false;
+        return r.fulfill({status:409,json:{error:'openface_response_invalid'}});
+      }
+      const offset=r.request().postDataJSON().offset??0;
+      return r.fulfill({json:{results:[{repository:'demo/Muse-'+offset,revision:'a'.repeat(40),
+        selection_id:'a'.repeat(63)+offset,size_bytes:123}],next_offset:offset?null:1}});
+    });
+    await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:catalogId,results:[],total:0,next_offset:null}}));
+    await page.getByRole('searchbox',{name:'Search models',exact:true}).fill('muse');
+    const footer=page.locator('.sk-find-pager');
+    const more=footer.getByRole('button',{name:'More models',exact:true});
+    await more.click();
+    await expect(footer.getByRole('status')).toContainText('Couldn’t load more models.');
+    await expect(page.getByText(/No model was saved or shared/)).toHaveCount(0);
+    await expect(page.getByRole('heading',{name:'Muse-0'})).toBeVisible();
+    await aligned(footer,isMobile);
+    await more.click();
+    await expect(footer.getByRole('status')).toContainText('Added 1 model.');
+    await expect(page.getByRole('heading',{name:'Muse-1'})).toBeVisible();
+    await expect(more).toHaveCount(0);
+    await aligned(footer,isMobile);
+  });
+}
+
+async function aligned(footer:Locator,mobile:boolean){
+  await footer.page().evaluate(()=>document.fonts.ready);
+  // Read both rectangles in one frame, even if the browser is still scrolling.
+  const [text,button]=await footer.evaluate(node=>['[role="status"]','button'].map(selector=>{
+    const {x,y,width,height}=node.querySelector(selector)!.getBoundingClientRect();
+    return {x,y,width,height};
+  }));
+  if(mobile){
+    expect(text.y+text.height).toBeLessThanOrEqual(button.y);
+    expect(Math.abs((text.x+text.width/2)-(button.x+button.width/2))).toBeLessThan(2);
+  }else{
+    expect(Math.abs((text.y+text.height/2)-(button.y+button.height/2))).toBeLessThan(2);
+  }
 }
