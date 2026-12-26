@@ -27,6 +27,9 @@ FIND_TIMEOUTS: Final[dict[str, float]] = {
     "held-refresh": 90,
     "pirate-face-review": 60,
     "plan": 120,
+    # The first search after a start checks every signed listing, which takes
+    # several seconds on a small computer. Later searches reuse that work.
+    "search": 60,
 }
 
 
