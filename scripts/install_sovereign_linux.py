@@ -21,8 +21,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-SETUP_VERSION = "1.0.0"
-VERSION = "1.0.0-23"
+SETUP_VERSION = "1.1.9"
+VERSION = "1.1.9-29"
 REPOSITORY = "https://apt.foxlight.ai"
 RELEASE = (
     "https://github.com/Foxlight-Foundation/foxlight-model-preservation/"
@@ -30,8 +30,8 @@ RELEASE = (
 )
 KEY_SHA256 = "f9a76cf4131603e3b7d905868efcf53f7ebea98ccdbfaf0d47ae0ac825cfd338"
 PACKAGES = {
-    "amd64": "7009dba57e35bd0acbdada4286da0da2ea9a16429488f4c83cdcf709fa5f47d2",
-    "arm64": "f79baaa3a5b70cd7fe83eefcf26e04d3f4c9c14d1571d05307581e282f624c97",
+    "amd64": "91155a3b22a58d2775d97b21af3be58859f02fefde270991378b47dd39527b2f",
+    "arm64": "3fffdd855d5e1128f8aa106f8e993002ef3d382aa92464da2b20b8d3f084adfc",
 }
 KEY_PATH = Path("/usr/share/keyrings/sovereign-archive-keyring.gpg")
 SOURCE_PATH = Path("/etc/apt/sources.list.d/sovereign.list")

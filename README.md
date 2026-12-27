@@ -94,9 +94,8 @@ provides the saved copy’s public verification identifiers for separate compari
 
 - **Sovereign 1.1.9** for Mac (build 43), Windows (build 22) and Linux
   (revision 29) includes Library 1.1.9 and Core 1.1.1. The graphical and
-  terminal Ubuntu installers still install 1.0.0 (revision 23) until the signed
-  Ubuntu channel is updated; download the Linux package directly for 1.1.9.
-  This release replaces 1.0.0, whose Find page could stay on "Loading" on slower computers. Upgrading
+  terminal Ubuntu installers both install revision 29. This release replaces
+  1.0.0, whose Find page could stay on "Loading" on slower computers. Upgrading
   keeps your saved copies.
 - **[Sovereign in Skulk](docs/sovereign-in-skulk.md)** is available separately
   as capability 1.1.8. Skulk supplies the preservation service in that mode.
