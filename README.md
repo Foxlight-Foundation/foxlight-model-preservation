@@ -25,12 +25,12 @@ No Skulk, hosted account, GPU or manual Python setup is required by the native a
 New here? Follow [your first model with Sovereign](docs/getting-started.md):
 install, find, preserve, send a kit and recover on another computer.
 
-- **Mac (Apple silicon):** [download Sovereign 1.0.0 build 28](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.0.0-build28),
+- **Mac (Apple silicon):** [download Sovereign 1.1.9 build 43](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.1.9-build43),
   open the DMG and drag **Sovereign** to **Applications**. The app requires
   macOS 13 or later. For Pirate Face swarm downloads and BitTorrent sharing,
   use macOS 14 or later.
   [Verification and installation](docs/macos-distribution.md).
-- **Windows 11 (x64):** [download Sovereign 1.0.0 build 6](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.0.0-build6),
+- **Windows 11 (x64):** [download Sovereign 1.1.9 build 22](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.1.9-build22),
   open the MSI and start **Sovereign** from the Start menu. It installs for
   your account only and is signed by FoxlightAI Inc.
   [Verification and installation](docs/windows-distribution.md).
@@ -72,9 +72,9 @@ licence before redistributing it.
 
 The [independent Library](docs/sovereign-desktop.md) also supports signed catalog
 browsing, independent source following and offline search. The public Library
-0.38.1 installation archive includes Core 0.41.1 and the independent interface.
+1.1.9 installation archive includes Core 1.1.1 and the independent interface.
 For the independent interface, authenticate and extract the
-[Library 0.38.1 archive](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/library-v0.38.1),
+[Library 1.1.9 archive](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/library-v1.1.9),
 then select its desktop profile:
 
 ```sh
@@ -85,19 +85,22 @@ python3 install.py --directory "$HOME/sovereign-desktop" \
 
 This Python installation path needs Python 3.13+ and uv. Follow the
 [verification and offline installation guide](docs/installation.md) before
-executing the helper. The 0.38.1 desktop profile offers first-launch choices for **Browse public models**,
+executing the helper. The 1.1.9 desktop profile offers first-launch choices for **Browse public models**,
 **Open a recovery kit** and **Open a sharing file**, with reusable **Getting started** help.
 **Share** separates a kit to send from public-mirror review; **Recovery instructions**
 provides the saved copy’s public verification identifiers for separate comparison. No Skulk or managed SDK is required.
 
 ## Sovereign releases
 
-- **Sovereign 1.0.0** for Mac (build 28), Windows (build 6) and Linux
-  (revision 23) includes Library 0.38.1 and Core 0.41.1. The graphical and
-  terminal Ubuntu installers both install revision 23.
+- **Sovereign 1.1.9** for Mac (build 43), Windows (build 22) and Linux
+  (revision 29) includes Library 1.1.9 and Core 1.1.1. The graphical and
+  terminal Ubuntu installers both install revision 29. This release replaces
+  1.0.0, whose Find page could stay on "Loading" on slower computers. Upgrading
+  keeps your saved copies.
 - **[Sovereign in Skulk](docs/sovereign-in-skulk.md)** is available separately
   as capability 1.1.8. Skulk supplies the preservation service in that mode.
 
+- **Library 1.1.9** includes Core 1.1.1 in its independent desktop profile.
 - **Library 0.38.1** includes Core 0.41.1 in its independent desktop profile.
   It keeps Pirate Face file lists complete when torrents include padding,
   reuses connected peers across files and explains what sharing exposes.
