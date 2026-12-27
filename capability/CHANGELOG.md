@@ -6,6 +6,13 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+## Sovereign desktop 1.1.9
+
+- Mac build 43, Windows build 22 and Linux revision 29 include Library 1.1.9
+  with Core 1.1.1. Upgrading keeps your saved copies.
+
+## 1.1.9
+
 - Sovereign 1.1.9 opens Find reliably on slower computers. The first search
   after a start has time to finish, and later searches are much faster.
 

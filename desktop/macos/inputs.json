@@ -5,7 +5,7 @@
   "architecture": "arm64",
   "minimum_macos": "13.0",
   "library": {
-    "url": "file:foxlight-preservation-library-1.1.9-install.zip",
+    "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v1.1.9/foxlight-preservation-library-1.1.9-install.zip",
     "sha256": "dca2eb0abbc3238697a6eab549df0aaf8ef39b592321cacb3dc15e6875c79679",
     "source_revision": "f489fbf2aaa5a6ee09b37dcede10515e28e02e18"
   },

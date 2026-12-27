@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## Sovereign desktop 1.1.9
+
+- Mac build 43, Windows build 22 and Linux revision 29 include Library 1.1.9
+  with Core 1.1.1.
+
+## 1.1.1
+
 - Find checks a saved model list once and reuses that work while the list is
   unchanged, instead of checking it again on every search. A changed list,
   proof or licence file is still checked again or refused.

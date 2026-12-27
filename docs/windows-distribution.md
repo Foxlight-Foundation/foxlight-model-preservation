@@ -10,16 +10,23 @@ Uninstalling removes the app and keeps the Library's saved models, keys and
 settings in `%LOCALAPPDATA%\Foxlight\Sovereign`. Windows on ARM and Windows 10
 are not supported.
 
-**Sovereign 1.0.0 for Windows (build 6)** packages Library 0.38.1 and
-Core 0.41.1. It keeps the full file list in padded Pirate Face torrents,
-improves multi-file saves and clarifies sharing consent. The
-[publication record](../desktop/windows/releases/1.0.0-build6.json) binds
-the MSI to its recipe, inputs and [signing record](../desktop/windows/releases/1.0.0-build6-signing-record.json).
-Use the [build 6 release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.0.0-build6)
+**Sovereign 1.1.9 for Windows (build 22)** packages Library 1.1.9 and
+Core 1.1.1. Find searches Hugging Face, Pirate Face, OpenFace and
+Foxlight listings together and loads more as you scroll. Library shows your
+saved copies, and you can keep it on another drive. Sharing gathers what you
+share in one place and stays off until you turn it on. The
+[publication record](../desktop/windows/releases/1.1.9-build22.json) binds
+the MSI to its recipe, inputs and [signing record](../desktop/windows/releases/1.1.9-build22-signing-record.json).
+Use the [build 22 release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.1.9-build22)
 once the installer and verification files are public. A published source
 record alone does not establish availability.
 
 ## Earlier builds
+
+Build 6 (Sovereign 1.0.0) packages Library 0.38.1 and Core 0.41.1. Its
+[publication record](../desktop/windows/releases/1.0.0-build6.json) and
+[release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.0.0-build6)
+remain unchanged.
 
 Build 4 pairs the authenticated public core 0.41.0 / Library 0.37.0
 cohort with universal paste-anything intake, zero-copy local runtime discovery
@@ -83,7 +90,7 @@ release tag. Download the MSI and the neighboring `SHA256SUMS`,
 In PowerShell, check the MSI's checksum and Windows' own view of its signature:
 
 ```powershell
-$File = 'Sovereign-1.0.0-build6-windows-x64.msi'
+$File = 'Sovereign-1.1.9-build22-windows-x64.msi'
 (Get-FileHash $File -Algorithm SHA256).Hash.ToLower()  # compare SHA256SUMS
 $Signature = Get-AuthenticodeSignature $File
 $Signature.Status                       # Valid
@@ -94,8 +101,8 @@ $Signature.SignerCertificate.Subject    # CN=FoxlightAI Inc, O=FoxlightAI Inc, .
 Then authenticate it with GitHub CLI:
 
 ```sh
-PUBLISHER_TAG=sovereign-windows-publisher-v1.0.0-build6
-FILE=Sovereign-1.0.0-build6-windows-x64.msi
+PUBLISHER_TAG=sovereign-windows-publisher-v1.1.9-build22
+FILE=Sovereign-1.1.9-build22-windows-x64.msi
 gh attestation verify "$FILE" \
   --repo Foxlight-Foundation/foxlight-model-preservation \
   --signer-workflow Foxlight-Foundation/foxlight-model-preservation/.github/workflows/windows-release.yml \
