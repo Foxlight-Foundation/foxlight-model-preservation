@@ -7,7 +7,7 @@
 **Golden test vectors:** [omd-v1-golden-vectors.json](vectors/omd-v1-golden-vectors.json) · [verify_omd_vectors.py](vectors/verify_omd_vectors.py)
 
 > **Questions for Community Reviewers (Draft 0.1):**
-> 1. **Chunking granularity:** Is 256 deterministic prefix chunks the right default for balancing BitTorrent swarm deduplication (~120 KB/chunk at 100k models) against per-relay blocklist divergence?
+> 1. **Chunking & compression profile:** Is 256 deterministic prefix chunks the right default, and should BitTorrent chunk payloads stay canonical uncompressed `.jsonl` (100% cross-implementation deterministic; HTTP uses `Content-Encoding: gzip`) or define a pinned `zstd` compression profile in Draft 0.2?
 > 2. **Hash encoding:** Benchmarks below show lowercase hex is only ~8.8% larger than base64url after `gzip`. Do implementers prefer keeping lowercase hex everywhere?
 > 3. **Intake anti-abuse:** Is domain-separated SHA-256 Hashcash (20 to 22 bits, ~0.2 to 1.1 s solve vs. 0.3 us verify) acceptable alongside per-subnet rate limits, or should a memory-hard option also be specified in RFC-002?
 > 4. **Direct zero-VPS handshake (RFC-003):** Should the peer-to-peer listing handshake target an HTTP locator first, a BitTorrent BEP 10 extension, or libp2p?
@@ -43,7 +43,7 @@ flowchart TD
   A --> E["2. Immutable Signed Evidence (DSSE + RFC 8785)"]
   D --> R["Optional Relays, Mirrors & Helpers"]
   E --> R
-  R --> C["Rebuildable Catalog Projection (Chunked .jsonl.gz)"]
+  R --> C["Rebuildable Catalog Projection (Chunked .jsonl)"]
   R --> O["3. Content-Addressed Distribution (BitTorrent / Buckets / HTTP)"]
   C --> B["4. Local Decision (Offline SQLite FTS5 Find + Local Trust)"]
   O --> V["Local Cryptographic Verification"]
@@ -142,7 +142,7 @@ A **Portable Catalog Evidence Bundle** packages a versioned JSON inventory with 
 
 ### 4.2 Derived Catalog Record (`omd.catalog-record.v1`)
 
-A catalog projection contains at most one RFC 8785 canonical JSON line per `manifest_id` inside gzipped chunk files. All display fields are untrusted hints until resolved against original signed evidence. Home desktop IP addresses `MUST NOT` appear in replicated catalog records.
+A catalog projection contains at most one RFC 8785 canonical JSON line per `manifest_id` inside canonical `.jsonl` chunk files. All display fields are untrusted hints until resolved against original signed evidence. Home desktop IP addresses `MUST NOT` appear in replicated catalog records.
 
 ```json
 {
@@ -176,9 +176,9 @@ A catalog projection contains at most one RFC 8785 canonical JSON line per `mani
 
 Independent publishers and relays may apply different local blocklists, licence filters, or retention policies, so two relays do not produce globally identical monolithic snapshots. Publishing one monolithic snapshot per relay fragments BitTorrent swarms and defeats peer-to-peer scaling during traffic spikes.
 
-To preserve swarm sharing across independently filtered relays:
-- Publishers `SHOULD` partition sorted `omd.catalog-record.v1` lines into **256 deterministic prefix chunks** (`"00"` through `"ff"`, assigned by the first byte of `sha256(manifest_id_ascii)`).
-- Each chunk `MUST` be compressed deterministically (`gzip`, `mtime=0`, empty filename, level 6) so identical record sets produce byte-identical `.jsonl.gz` chunks across platforms and languages, sharing a single BitTorrent v2 swarm across all relays whose chunk matches.
+To preserve cross-implementation byte identity and swarm sharing across independently filtered relays:
+- Publishers `SHOULD` partition sorted `omd.catalog-record.v1` lines (each terminated by LF `0x0a`) into **256 deterministic prefix chunks** (`"00"` through `"ff"`, assigned by the first byte of `sha256(manifest_id_ascii)`).
+- Chunk `sha256` and `size_bytes` in `omd.catalog-head.v1` `MUST` be computed over the **canonical uncompressed RFC 8785 `.jsonl` bytes**. Because different `gzip`/DEFLATE libraries and OS header bytes produce non-identical compressed streams from identical inputs, `omd.v1` Draft 0.1 hashes canonical uncompressed `.jsonl` for cross-language determinism: HTTP servers `SHOULD` apply standard transport compression (`Content-Encoding: gzip`), and BitTorrent chunk torrents hash canonical uncompressed `.jsonl` so independent implementations in Python, Rust, Go, and TypeScript derive identical chunk digests and BitTorrent v2 infohashes without pinning a specific C `zlib` implementation. (A future pinned `zstd` profile may be added in Draft 0.2 if compressed-torrent wire savings warrant a normative compressor profile.)
 - `omd.catalog-head.v1` is signed inside a DSSE envelope (`application/vnd.open-model-discovery.catalog-head.v1+json`) and lists the chunk digests, sizes, BitTorrent v2 infohashes, optional static bucket URLs (such as R2/S3-compatible object storage), and optional incremental deltas:
 
 ```json
@@ -193,10 +193,10 @@ To preserve swarm sharing across independently filtered relays:
   "record_count": 48210,
   "chunks": [
     {
-      "id": "00",
+      "id": "96",
       "record_count": 188,
       "sha256": "57aa3749...",
-      "size_bytes": 59120,
+      "size_bytes": 199280,
       "torrent_v2": "82ba104f..."
     }
   ],
@@ -228,9 +228,9 @@ HTTP mirrors, relays, and static buckets `MAY` expose the following read-only pa
 | Path | Recommended Cap | Content |
 | --- | --- | --- |
 | `peers.json` | 1 MiB | Signed mirror/relay cards for peer discovery. |
-| `catalog/head.json` | 64 KiB | Signed `omd.catalog-head.v1` DSSE envelope. |
-| `catalog/chunks/<00..ff>.jsonl.gz` | 2 MiB | Deterministic gzipped catalog chunk matching `head.chunks`. |
-| `catalog/deltas/<id>.jsonl.gz` | 2 MiB | Optional incremental delta bound to exact base and target roots. |
+| `catalog/head.json` | 256 KiB | Signed `omd.catalog-head.v1` DSSE envelope (sized for 256 chunks, deltas, and DSSE base64 overhead). |
+| `catalog/chunks/<00..ff>.jsonl` | 8 MiB uncompressed | Canonical RFC 8785 `.jsonl` chunk matching `head.chunks` (served with HTTP `Content-Encoding: gzip`). |
+| `catalog/deltas/<id>.jsonl` | 4 MiB uncompressed | Optional incremental delta bound to exact base and target roots (served with HTTP `Content-Encoding: gzip`). |
 | `evidence/<evidence_id>.json` | 8 MiB | Immutable signed evidence envelope verified by `sha256(rfc8785(envelope)) == evidence_id`. |
 | `manifests/<manifest_id>.json` | 8 MiB | Original signed manifest envelope; verify canonical payload identity == `manifest_id`. |
 | `torrents/<infohash>.torrent` | 8 MiB | Verified `.torrent` metainfo blob. |

@@ -154,6 +154,24 @@ def verify_vectors_file(path: Path = DEFAULT_VECTORS) -> dict[str, str]:
         v4["head_evidence_id"],
     )
     _require(p4["schema_version"] == "omd.catalog-head.v1", "v4 schema mismatch")
+    expected_chunk_id = hashlib.sha256(
+        str(v3["record"]["manifest_id"]).encode("ascii")
+    ).hexdigest()[:2]
+    expected_chunk_bytes = record_canon + b"\n"
+    chunks = cast(list[dict[str, Any]], p4["chunks"])
+    _require(len(chunks) == 1, "v4 must contain exactly 1 chunk")
+    _require(
+        chunks[0]["id"] == expected_chunk_id,
+        f"v4 chunk id mismatch: {chunks[0]['id']} != {expected_chunk_id}",
+    )
+    _require(
+        chunks[0]["size_bytes"] == len(expected_chunk_bytes),
+        "v4 chunk uncompressed size mismatch",
+    )
+    _require(
+        chunks[0]["sha256"] == hashlib.sha256(expected_chunk_bytes).hexdigest(),
+        "v4 chunk canonical sha256 mismatch",
+    )
     bep44 = cast(dict[str, Any], v4["bep44"])
     bep_bytes = bytes.fromhex(str(bep44["value_hex"]))
     _require(len(bep_bytes) == BEP44_LENGTH, "BEP 44 pointer must be 92 bytes")
