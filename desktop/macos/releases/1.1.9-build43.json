@@ -1,0 +1,36 @@
+{
+  "team": "ZP9J3449GF",
+  "certificate_sha1": "A148825F0E5B1F0F29C7A314129AB6D090EF9FF5",
+  "inputs": {
+    "schema_version": "sovereign.macos-inputs.v1",
+    "version": "1.1.9",
+    "build_number": "43",
+    "architecture": "arm64",
+    "minimum_macos": "13.0",
+    "library": {
+      "url": "file:foxlight-preservation-library-1.1.9-install.zip",
+      "sha256": "dca2eb0abbc3238697a6eab549df0aaf8ef39b592321cacb3dc15e6875c79679",
+      "source_revision": "f489fbf2aaa5a6ee09b37dcede10515e28e02e18"
+    },
+    "python": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260408/cpython-3.13.13%2B20260408-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "0a1956c23fcc2a800fc5ffe61632dbade3d8e1b4ab94aeb0cc47e028892cac97"
+    }
+  },
+  "source_revision": "cf777c5550419fd36e63707ed0dd8a13e4364b60",
+  "app_codedirectory_sha256": "751548206677eb95e6f94ae794b965b35c61e5855ee153a1f6362bfa9b78d7b1",
+  "app_notarization": "08720513-e2a9-46e4-b468-07c44bf5b7b2",
+  "artifacts": {
+    "Sovereign-1.1.9-macos-arm64.dmg": "3aae2d41a90d4f8e49f6717f1435b43b404e6fe5096d6b05da8040f04c95a34b",
+    "Sovereign-1.1.9-macos-arm64.zip": "6d9e2ad1976f9942fcb58e34543562150cfe770c401713cda53732677a93db51"
+  },
+  "dmg_notarization": "7a56c389-aee8-460d-9d3a-6fcd2d1ceec1",
+  "schema_version": "sovereign.macos-publication.v1",
+  "tag": "sovereign-macos-v1.1.9-build43",
+  "predicate_type": "https://foxlight.ai/attestations/macos-verification/v1",
+  "qualification_limits": [
+    "Apple silicon only. The declared minimum is macOS 13. The bundled libtorrent targets macOS 14, so public DHT features may be unavailable on macOS 13.",
+    "The DMG and ZIP contain the same Developer ID signed, notarized and stapled app, build 43 with Core 1.1.1 and Library 1.1.9.",
+    "Container verification covers Gatekeeper, signatures, receipts, bundled offline CLI recovery and tamper refusal. These checks do not cover every macOS version, a complete clean-host GUI journey, model inference or public-network privacy."
+  ]
+}

@@ -111,13 +111,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'MD'
-          Sovereign 1.0.0 for Ubuntu 24.04 on amd64 and arm64 bundles Library 0.38.1, Core 0.41.1 and Python. No Skulk, account or GPU is required.
+          Sovereign 1.1.9 for Ubuntu 24.04 on amd64 and arm64 bundles Library 1.1.9, Core 1.1.1 and Python. No Skulk, account or GPU is required.
 
-          This version keeps complete file lists in padded Pirate Face torrents, reuses connected peers for multi-file saves and improves update checks. When you opt into sharing, matching files can help people using Pirate Face’s original magnets. The sharing review explains metadata lookups and address visibility. Saving a model does not enable public sharing.
+          Find searches Hugging Face, Pirate Face, OpenFace and Foxlight listings together, groups every version of a model and loads more as you scroll. Choose a quantization, keep a complete copy and follow each step in Activity. Library shows your saved copies and can hand a model to Skulk on the same computer. You can keep the Library on another drive. If that drive is missing, Sovereign says so and does not save elsewhere unless you choose to. Sharing stays off until you turn it on.
 
-          Download the package for your architecture, `SHA256SUMS`, and `linux-release.sigstore.json`. Verify the checksums and GitHub attestation before `sudo apt install ./foxlight-sovereign_1.0.0-23_ARCH.deb`. Launch **Sovereign** from your applications menu or run `sovereign`.
+          Download the package for your architecture, `SHA256SUMS`, and `linux-release.sigstore.json`. Verify the checksums and GitHub attestation before `sudo apt install ./foxlight-sovereign_1.1.9-29_ARCH.deb`. Launch **Sovereign** from your applications menu or run `sovereign`.
 
           Native installation, sandboxed window, file-chooser cancellation, PMF companion/provenance restoration and tamper refusal were tested on both architectures. Models are restored as files; model execution and other distributions are unqualified. Removing the package retains your Library. See [installation and verification](https://github.com/Foxlight-Foundation/foxlight-model-preservation/blob/main/docs/linux-distribution.md). Signed apt repository publication is separate from these attested packages.
           MD
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --latest=false --title 'Sovereign for Linux 1.0.0-23' --notes-file notes.md
+            --verify-tag --latest=false --title 'Sovereign for Linux 1.1.9-29' --notes-file notes.md

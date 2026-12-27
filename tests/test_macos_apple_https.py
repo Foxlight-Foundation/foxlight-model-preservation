@@ -57,7 +57,7 @@ def environment(tmp_path: Path) -> dict[str, str]:
         **os.environ,
         "PATH": str(binary) + os.pathsep + os.defpath,
         "GITHUB_ACTIONS": "true",
-        "GITHUB_REF": "refs/tags/sovereign-macos-publisher-v1.0.0-build28",
+        "GITHUB_REF": "refs/tags/sovereign-macos-publisher-v1.1.9-build43",
         "GITHUB_REPOSITORY": "Foxlight-Foundation/foxlight-model-preservation",
         "RUNNER_ENVIRONMENT": "github-hosted",
         "GITHUB_RUN_ID": "42",

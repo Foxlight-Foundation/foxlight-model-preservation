@@ -81,8 +81,8 @@ jobs:
           if expected := os.environ.get('LIBRARY_SHA256'):
               assert hashlib.sha256(archive.read_bytes()).hexdigest() == expected
           assert software['version'] == '1.1.9'
-          assert int(lock['revision']) < 28
-          lock.update(version=software['version'], revision='28', library={
+          assert int(lock['revision']) < 30
+          lock.update(version=software['version'], revision='30', library={
               'url': archive.as_uri(),
               'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
               'source_revision': software['source_revision'],
@@ -147,7 +147,7 @@ jobs:
       - name: Verify the installed upgrade and previous Library
         if: inputs.test_checkout
         run: |
-          test "$(dpkg-query -W -f='${Version}' foxlight-sovereign)" = 1.1.9-28
+          test "$(dpkg-query -W -f='${Version}' foxlight-sovereign)" = "$(dpkg-deb -f /tmp/sovereign-linux-a/*.deb Version)"
           cd /tmp
           sha256sum --quiet -c previous-checksums
           sha256sum sovereign-linux-a/*.deb

@@ -160,7 +160,7 @@ jobs:
               software = json.loads(z.read('INSTALL.json'))
           assert software['source_revision'] == os.environ['GITHUB_SHA']
           assert software['version'] == '1.1.9'
-          lock.update(version=software['version'], build_number='7', library={
+          lock.update(version=software['version'], build_number='23', library={
               'url': archive.as_uri(),
               'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
               'source_revision': software['source_revision'],
@@ -217,8 +217,7 @@ jobs:
           python - <<'PY'
           import json, pathlib, urllib.request
           from scripts.build_macos import check_input
-          import os
-          prior = '1.0.0-build6' if os.environ['LIBRARY'] == 'checkout' else '0.1.0-build4'
+          prior = '1.0.0-build6'
           record = json.loads(pathlib.Path(f'desktop/windows/releases/{prior}.json').read_bytes())
           (name, digest), = record['artifacts'].items()
           url = f"https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/{record['tag']}/{name}"

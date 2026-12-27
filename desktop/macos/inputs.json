@@ -1,13 +1,13 @@
 {
   "schema_version": "sovereign.macos-inputs.v1",
-  "version": "1.0.0",
-  "build_number": "28",
+  "version": "1.1.9",
+  "build_number": "43",
   "architecture": "arm64",
   "minimum_macos": "13.0",
   "library": {
-    "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.38.1/foxlight-preservation-library-0.38.1-install.zip",
-    "sha256": "e0eed9b80a378fdc3f7b230a3236e4ad90a9d37cee99be27fbb6532ccc6cf25b",
-    "source_revision": "5eec5254fbd897c937ef8d0b339a350dabf26551"
+    "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v1.1.9/foxlight-preservation-library-1.1.9-install.zip",
+    "sha256": "dca2eb0abbc3238697a6eab549df0aaf8ef39b592321cacb3dc15e6875c79679",
+    "source_revision": "f489fbf2aaa5a6ee09b37dcede10515e28e02e18"
   },
   "python": {
     "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260408/cpython-3.13.13%2B20260408-aarch64-apple-darwin-install_only_stripped.tar.gz",
