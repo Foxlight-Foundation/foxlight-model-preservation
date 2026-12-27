@@ -17,11 +17,83 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 DEFAULT_VECTORS = Path(__file__).resolve().parent / "omd-v1-golden-vectors.json"
 BEP44_MAGIC = b"omd-head-v1:"
 BEP44_LENGTH = 92
+BEP52_BLOCK_BYTES = 16384
+BEP52_PIECE_LENGTH = 65536
 
 
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
+
+
+def bencode(value: Any) -> bytes:
+    """Encode integers, bytes, lists, and byte-keyed dicts using BitTorrent bencode."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return b"i" + str(value).encode("ascii") + b"e"
+    if isinstance(value, bytes):
+        return str(len(value)).encode("ascii") + b":" + value
+    if isinstance(value, list):
+        return b"l" + b"".join(bencode(item) for item in value) + b"e"
+    if isinstance(value, dict):
+        items = cast(dict[bytes, Any], value)
+        return (
+            b"d"
+            + b"".join(bencode(k) + bencode(items[k]) for k in sorted(items))
+            + b"e"
+        )
+    raise TypeError(f"unsupported bencode value type: {type(value).__name__}")
+
+
+def bep52_pieces_root(data: bytes, piece_length: int = BEP52_PIECE_LENGTH) -> bytes:
+    """Compute the BEP 52 Merkle pieces root for a single file."""
+    if not data:
+        return b""
+    leaves = [
+        hashlib.sha256(data[i : i + BEP52_BLOCK_BYTES]).digest()
+        for i in range(0, len(data), BEP52_BLOCK_BYTES)
+    ]
+    blocks_per_piece = piece_length // BEP52_BLOCK_BYTES
+    if len(leaves) == 1:
+        return leaves[0]
+
+    def _merkle(nodes: list[bytes], pad_node: bytes) -> bytes:
+        size = 1
+        while size < len(nodes):
+            size <<= 1
+        layer = nodes + [pad_node] * (size - len(nodes))
+        while len(layer) > 1:
+            layer = [
+                hashlib.sha256(layer[i] + layer[i + 1]).digest()
+                for i in range(0, len(layer), 2)
+            ]
+        return layer[0]
+
+    if len(leaves) <= blocks_per_piece:
+        return _merkle(leaves, b"\x00" * 32)
+    piece_hashes: list[bytes] = []
+    for i in range(0, len(leaves), blocks_per_piece):
+        chunk = leaves[i : i + blocks_per_piece]
+        chunk += [b"\x00" * 32] * (blocks_per_piece - len(chunk))
+        piece_hashes.append(_merkle(chunk, b"\x00" * 32))
+    pad_piece = _merkle([b"\x00" * 32] * blocks_per_piece, b"\x00" * 32)
+    return _merkle(piece_hashes, pad_piece)
+
+
+def bep52_v2_infohash(
+    filename: str, data: bytes, piece_length: int = BEP52_PIECE_LENGTH
+) -> str:
+    """Compute the canonical BEP 52 v2-only single-file infohash (64 lowercase hex)."""
+    name_bytes = filename.encode("utf-8")
+    attr: dict[bytes, Any] = {b"length": len(data)}
+    if data:
+        attr[b"pieces root"] = bep52_pieces_root(data, piece_length)
+    info: dict[bytes, Any] = {
+        b"file tree": {name_bytes: {b"": attr}},
+        b"meta version": 2,
+        b"name": name_bytes,
+        b"piece length": piece_length,
+    }
+    return hashlib.sha256(bencode(info)).hexdigest()
 
 
 def key_id_for_public_key(public_key_raw: bytes) -> str:
@@ -172,7 +244,21 @@ def verify_vectors_file(path: Path = DEFAULT_VECTORS) -> dict[str, str]:
         chunks[0]["sha256"] == hashlib.sha256(expected_chunk_bytes).hexdigest(),
         "v4 chunk canonical sha256 mismatch",
     )
+    expected_chunk_v2 = bep52_v2_infohash(
+        f"omd-v1-chunk-{expected_chunk_id}.jsonl", expected_chunk_bytes
+    )
+    _require(
+        chunks[0]["torrent_v2"] == expected_chunk_v2,
+        f"v4 chunk BEP 52 torrent_v2 mismatch: {chunks[0]['torrent_v2']}",
+    )
     bep44 = cast(dict[str, Any], v4["bep44"])
+    expected_head_v2 = bep52_v2_infohash(
+        "omd-v1-head.json", rfc8785.dumps(v4["envelope"])
+    )
+    _require(
+        bep44["head_torrent_v2_hex"] == expected_head_v2,
+        "BEP 44 head_torrent_v2_hex does not match canonical BEP 52 v2 infohash",
+    )
     bep_bytes = bytes.fromhex(str(bep44["value_hex"]))
     _require(len(bep_bytes) == BEP44_LENGTH, "BEP 44 pointer must be 92 bytes")
     _require(
