@@ -1,9 +1,9 @@
 # Independent Sovereign Library
 
 For the everyday install/find/preserve/share/recover journey, start with
-[Getting started](getting-started.md). This page covers Sovereign 1.0.0
-with Core 0.41.1 and Library 0.38.1 on Mac (build 28), Windows (build 6) and
-Linux (revision 23). It includes guided
+[Getting started](getting-started.md). This page covers Sovereign 1.1.9
+with Core 1.1.1 and Library 1.1.9 on Mac (build 43), Windows (build 22) and
+Linux (revision 29). It includes guided
 entry choices, separate kit/public-mirror sharing, copyable recipient
 verification instructions, backup folders and **Help keep models available**
 with cloud storage, a public address, DHT/Nostr choices and receiving through
@@ -341,7 +341,7 @@ them pauses serving only while that pool itself is copied and checked.
 
 ## Backup folders and public sharing
 
-These controls are included in Sovereign 1.0.0 and Library 0.38.1.
+These controls are included in Sovereign 1.1.9 and Library 1.1.9.
 **Help keep models available** first appeared in Library 0.23;
 cloud storage, the public address, the DHT/Nostr choices and the bundled DHT
 binding arrived in Library 0.24. Earlier native apps and Python archives do not
