@@ -24,7 +24,7 @@ import (
 	"github.com/openface-ai/openface/pkg/torrentpack"
 )
 
-const revision = "9f08b54b074d5fda180979219d8cdb173f6b5544"
+const revision = "74647592937bb662343e095d93c2b694445bafac"
 
 type request struct {
 	ID      string         `json:"id"`
@@ -47,6 +47,7 @@ func run() error {
 	}
 	args := flag.NewFlagSet(os.Args[1], flag.ContinueOnError)
 	directory := args.String("directory", "", "owned synthetic data directory")
+	profile := args.String("profile", "", "canonical packing version for pack")
 	name := args.String("name", "", "canonical archive root for pack")
 	seed := args.Bool("seed", false, "serve existing synthetic files")
 	uploadRate := args.Int64("upload-rate", 0, "payload bytes per second")
@@ -61,7 +62,7 @@ func run() error {
 			return fmt.Errorf("invalid archive name")
 		}
 		packed, err := torrentpack.PackDirectory(*directory, torrentpack.PackOptions{
-			Name: *name, PieceLength: 256 * 1024, CreatedAt: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC),
+			Name: *name, Profile: *profile, PieceLength: 256 * 1024, CreatedAt: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC),
 			// Upstream's outer envelope assumes a nonempty tracker list. Use
 			// an inert loopback hint, then remove all hints without touching
 			// the original raw info dictionary or its v1/v2 identities.

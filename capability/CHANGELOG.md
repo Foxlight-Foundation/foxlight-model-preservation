@@ -6,6 +6,13 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+## 1.1.10
+
+- Sovereign can check newer OpenFace archives with numbered padding, nested
+  folders and larger pieces. Older archives remain supported. Missing file
+  hashes still prevent saving an unverified copy.
+- Added compatibility tests with OpenFace and Pirate Face using synthetic files.
+
 ## Sovereign desktop 1.1.9
 
 - Mac build 43, Windows build 22 and Linux revision 29 include Library 1.1.9

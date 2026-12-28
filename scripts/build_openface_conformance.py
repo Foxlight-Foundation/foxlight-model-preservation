@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-OPENFACE_REVISION = "9f08b54b074d5fda180979219d8cdb173f6b5544"
+OPENFACE_REVISION = "74647592937bb662343e095d93c2b694445bafac"
 GO_VERSION = "go1.27.5"
 
 

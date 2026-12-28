@@ -27,7 +27,7 @@ checksum. Preview setup keeps its existing refusal and ownership checks for
 older or unrecognized installations; it does not delete their saved data.
 
 Portable handoffs, finite peer sharing, PMF, peer receiving and I2P source/receiving controls are included in
-the independent Library 1.1.9 desktop profile with Core 1.1.1, including persistent mirror,
+the independent Library 1.1.10 desktop profile with Core 1.1.2, including persistent mirror,
 retained-copy recovery and offline pending-copy checks. Install the verified
 [hash-locked release archive](../docs/installation.md), then explicitly run
 `foxlight-preservation-preview setup` from that environment. The installer retains
@@ -66,7 +66,7 @@ recovery kits do not contain the runtime and its dependencies; retain those
 separately for offline recovery.
 
 ```sh
-uv tool install --python 3.13 https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v1.1.9/foxlight_preservation_library-1.1.9-py3-none-any.whl
+uv tool install --python 3.13 https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v1.1.10/foxlight_preservation_library-1.1.10-py3-none-any.whl
 foxlight-preservation-preview setup
 ```
 

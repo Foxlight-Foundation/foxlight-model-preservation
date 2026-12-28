@@ -168,7 +168,7 @@ The [operator limits](#operator-preview-share-an-exact-held-copy) also apply.
 
 `openface_witness.verify_witnesses` implements the closed Go manifest/v1 digest
 and legacy/v2 Ed25519 witness domains at
-[OpenFace 22b196a](https://github.com/openface-ai/openface/tree/22b196a6db34180dac74947a3e9de7b61dcc2a1f/pkg/manifest).
+[OpenFace v0.5.1](https://github.com/openface-ai/openface/tree/74647592937bb662343e095d93c2b694445bafac/pkg/manifest).
 This digest is distinct from Sovereign signed identities. It includes Go's
 field order, omitted empty fields, HTML escaping and UTC whole-second creation
 time. OpenFace excludes attestations and editorial summary/tier changes from
@@ -234,7 +234,21 @@ daemon is needed.
 ## Supported scope
 
 The input is a model archive using `openface.manifest.v1` and the
-[OpenFace hybrid packing layout](https://github.com/openface-ai/openface/blob/fd43c9f529bcc5f47255fa095e47f30b333817f7/spec/CANONICAL_PACKING.md).
+[OpenFace hybrid packing layout](https://github.com/openface-ai/openface/blob/74647592937bb662343e095d93c2b694445bafac/spec/CANONICAL_PACKING.md).
+Sovereign checks paths one component at a time, so `a/b` comes before
+`a.txt`. An absent or empty `packing_version` and explicit `1.0` use the
+legacy layout. Version `1.1` numbers padding by real file position and
+pads the last file of a multi-file archive when needed. An explicit
+version is part of the witness digest. Unknown versions fail review.
+
+[Pirate Face 1.2](https://github.com/pirateface/pirateface_cli/blob/3ecb138ecd766d6b18471d61eaf8f522c7670bcb/docs/PACKING_SPEC.md)
+numbers padding by the number of pads emitted. Empty files and files
+ending exactly on a piece boundary can therefore give identical content
+different torrent identities. Retain each source's original metadata.
+Only verified pieces of held files are eligible under a sharing grant.
+
+The inspector accepts power-of-two piece sizes from 16 KiB through 256 MiB
+for packing 1.1 and through 32 MiB for older archives.
 The command and Python inspector limit each input to 8 MiB and support up to
 10,000 real files, 20,000 total rows and 128 declared include prefixes.
 Unsupported layouts, datasets and differing selections stop inspection. No file
@@ -277,6 +291,9 @@ and part archives with Core's libtorrent adapter in both directions. It runs
 only with an explicitly selected local test binary. Normal tests never fetch
 the Go sources or launch that process. The dedicated CI workflow exercises
 the same loopback profile on Linux, macOS and Windows.
+
+An [optional two-client test](../tests/native/pirateface/README.md) checks
+full and selected PMF restores against OpenFace and Pirate Face together.
 
 The harness covers real corrupt-piece traffic, receive-only behavior under a
 competing reader, cancellation, conservative failed-attempt allowances,

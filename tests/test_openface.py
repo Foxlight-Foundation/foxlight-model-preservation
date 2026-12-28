@@ -436,3 +436,66 @@ def test_api_bounds_inputs_before_parsing(oversized, monkeypatch):
     inputs[oversized] = b"x" * 17
     with pytest.raises(PreservationError, match="metadata_too_large"):
         inspect_openface(**inputs, repository=REPO, revision=REV)
+
+
+@pytest.mark.parametrize("version", ["", "1.0", "1.1"])
+def test_component_order_and_single_file_without_padding(version):
+    _inspect(*_example(("only.gguf",)), packing_version=version)
+    with pytest.raises(PreservationError, match="openface_file_layout_invalid"):
+        _inspect(*_example(("a.txt", "a/b")), packing_version=version)
+    model, info = _example(("a/b", "a.txt"))
+    if version == "1.1":
+        info["files"][1]["path"][1] = f"1-{PIECE - 1}"
+        info["files"].append(
+            {"length": PIECE - 1, "attr": "p", "path": [".pad", f"2-{PIECE - 1}"]}
+        )
+    _inspect(model, info, packing_version=version)
+
+
+def test_indexed_padding_counts_empty_files_and_requires_the_final_pad():
+    model, info = _example(("a", "b", "c"))
+    model["packing_version"] = "1.1"
+    model["files"][0].update(size_bytes=0, sha256=digest(b""), pieces_root="")
+    model["total_size_bytes"] = 2
+    info["files"][0]["length"] = 0
+    info["file tree"]["a"][""] = {"length": 0}
+    del info["files"][1]
+    info["pieces"] = b"x" * 40
+    info["files"][2]["path"][1] = f"2-{PIECE - 1}"
+    info["files"].append(
+        {"length": PIECE - 1, "attr": "p", "path": [".pad", f"3-{PIECE - 1}"]}
+    )
+    _inspect(model, info)
+    with pytest.raises(PreservationError, match="openface_file_table_differs"):
+        _inspect(model, info, packing_version="1.0")
+    info["files"][2]["path"][1] = f"1-{PIECE - 1}"
+    with pytest.raises(PreservationError, match="openface_file_table_differs"):
+        _inspect(model, info)
+    info["files"][2]["path"][1] = f"2-{PIECE - 1}"
+    info["files"].pop()
+    with pytest.raises(PreservationError, match="openface_file_table_differs"):
+        _inspect(model, info)
+
+
+@pytest.mark.parametrize("version", ["1", "v1.1", " 1.1", "1.2", None, 1])
+def test_unrecognized_packing_never_falls_back_to_legacy(version):
+    with pytest.raises(PreservationError, match="openface_entry_invalid"):
+        _inspect(*_example(), packing_version=version)
+
+
+@pytest.mark.parametrize("mib", [64, 128, 256])
+def test_large_piece_sizes_require_modern_packing(mib):
+    model, info = _example(("weights",))
+    model["piece_length"] = info["piece length"] = mib << 20
+    _inspect(model, info, packing_version="1.1")
+    for legacy in ("", "1.0"):
+        with pytest.raises(PreservationError, match="openface_size_invalid"):
+            _inspect(model, info, packing_version=legacy)
+
+
+@pytest.mark.parametrize("mib", [65, 512])
+def test_modern_piece_sizes_are_still_bounded_powers_of_two(mib):
+    model, info = _example(("weights",))
+    model["piece_length"] = info["piece length"] = mib << 20
+    with pytest.raises(PreservationError):
+        _inspect(model, info, packing_version="1.1")

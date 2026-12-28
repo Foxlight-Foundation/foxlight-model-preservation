@@ -19,7 +19,7 @@ from pathlib import Path
 from foxlight_model_preservation.openface import inspect_openface
 from foxlight_model_preservation.pirateface_find import SwarmTorrent, parse_torrent
 
-REVISION = "9f08b54b074d5fda180979219d8cdb173f6b5544"
+REVISION = "74647592937bb662343e095d93c2b694445bafac"
 MODEL_REVISION = "a" * 40
 REPOSITORY = "example/synthetic"
 LARGE = "weights/shard-b.safetensors"
@@ -102,15 +102,26 @@ class Archive:
         return tuple(mapping)
 
 
-def archive(binary: Path, home: Path, scope: str = "full") -> Archive:
+def archive(
+    binary: Path,
+    home: Path,
+    scope: str = "full",
+    *,
+    profile: str = "",
+    files: dict[str, bytes] | None = None,
+) -> Archive:
     """Generate a tiny padded hybrid archive with the actual upstream Go packer."""
-    contents = {
-        "config.json": b'{"model":"synthetic"}',
-        "tokenizer.json": b'{"vocab":[]}',
-        "weights/empty.bin": b"",
-        "weights/shard-a.safetensors": bytes(range(256)) * 1024,
-        LARGE: (bytes(range(255, -1, -1)) * 2049)[: 524288 + 17],
-    }
+    contents = (
+        files
+        if files is not None
+        else {
+            "config.json": b'{"model":"synthetic"}',
+            "tokenizer.json": b'{"vocab":[]}',
+            "weights/empty.bin": b"",
+            "weights/shard-a.safetensors": bytes(range(256)) * 1024,
+            LARGE: (bytes(range(255, -1, -1)) * 2049)[: 524288 + 17],
+        }
+    )
     subset, part, total, prefixes = "", 0, 0, []
     if scope != "full":
         subset, prefixes = "weights", ["weights/"]
@@ -131,7 +142,16 @@ def archive(binary: Path, home: Path, scope: str = "full") -> Archive:
         target.write_bytes(data)
     result = json.loads(
         subprocess.check_output(  # noqa: S603 - explicitly selected sealed test driver
-            [str(binary), "pack", "--directory", str(root), "--name", name],
+            [
+                str(binary),
+                "pack",
+                "--directory",
+                str(root),
+                "--name",
+                name,
+                "--profile",
+                profile,
+            ],
             timeout=30,
         )
     )
@@ -159,6 +179,8 @@ def archive(binary: Path, home: Path, scope: str = "full") -> Archive:
             for f in result["Files"]
         ],
     }
+    if profile:
+        model["packing_version"] = profile
     entry = {"manifest": model}
     receipt = inspect_openface(
         json.dumps(entry).encode(),

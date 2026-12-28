@@ -133,10 +133,11 @@ def approve_held_archive(home, packed, *, partial=False, pirate=False):
     "scope,partial",
     [("full", False), ("full", True), ("weights", False), ("part", False)],
 )
+@pytest.mark.parametrize("profile", ["", "1.1"])
 def test_explicit_openface_held_sharing_reaches_real_go_peer(
-    tmp_path, binary, scope, partial
+    tmp_path, binary, profile, scope, partial
 ):
-    packed = archive(binary, tmp_path / "source", scope)
+    packed = archive(binary, tmp_path / "source", scope, profile=profile)
     ledger, _identity, approved = approve_held_archive(
         tmp_path / "held", packed, partial=partial
     )
@@ -350,10 +351,11 @@ def test_go_driver_refuses_external_peers_and_routing_hints(tmp_path, binary):
     "scope,reverse",
     [("full", False), ("full", True), ("weights", False), ("part", False)],
 )
+@pytest.mark.parametrize("profile", ["", "1.1"])
 def test_go_packed_selected_files_reach_sovereign_receive_only(
-    tmp_path, binary, scope, reverse
+    tmp_path, binary, profile, scope, reverse
 ):
-    packed = archive(binary, tmp_path / "source", scope)
+    packed = archive(binary, tmp_path / "source", scope, profile=profile)
     before = stored_snapshot(packed.root)
     with Peer(binary, packed.root.parent, seed=True) as source:
         source.add(packed, seed=True)
@@ -1043,7 +1045,10 @@ def test_http_recovery_of_go_packed_file_is_independent_of_peer_success(
     assert budget.remaining == 0
 
 
-def test_find_openface_to_private_kit_and_fresh_restore(binary, tmp_path, monkeypatch):
+@pytest.mark.parametrize("profile", ["", "1.1"])
+def test_find_openface_to_private_kit_and_fresh_restore(
+    binary, tmp_path, monkeypatch, profile
+):
     """Go seed → actual reviewed download → offline recovery without a peer."""
     import uuid
 
@@ -1058,7 +1063,7 @@ def test_find_openface_to_private_kit_and_fresh_restore(binary, tmp_path, monkey
     from foxlight_model_preservation.signing import canonical_bytes
     from foxlight_model_preservation.transfer import SourcesExhausted
 
-    packed = archive(binary, tmp_path / "source")
+    packed = archive(binary, tmp_path / "source", profile=profile)
     model = packed.entry["manifest"]
     model.update(
         created_at="2026-12-12T00:00:00Z",

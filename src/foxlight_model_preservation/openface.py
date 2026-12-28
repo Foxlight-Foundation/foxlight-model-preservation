@@ -131,11 +131,12 @@ class _Model(_Scope):
     # from this projection or use optional ratings or links as policy.
     model_config = ConfigDict(strict=True, frozen=True)
     schema_version: Literal["openface.manifest.v1"]
+    packing_version: Literal["", "1.0", "1.1"] = ""
     repo_type: Literal["model"]
     repo_id: str
     revision: str = Field(pattern=r"^[a-f0-9]{40}$")
     total_size_bytes: int = Field(gt=0, le=MAX_TOTAL_BYTES)
-    piece_length: int = Field(ge=16384, le=32 * 1024**2)
+    piece_length: int = Field(ge=16384, le=256 * 1024**2)
     infohash_v1: str = Field(pattern=r"^[a-f0-9]{40}$")
     infohash_v2: Digest
     files: list[_File] = Field(min_length=1, max_length=MAX_TORRENT_FILES)
@@ -162,12 +163,16 @@ def _check_files(model: _Model, torrent: RepositoryTorrent) -> None:
     """Require identical v1 rows, v2 tree, padding, and piece layer roots."""
     paths = [canonical_path(item.path) for item in model.files]
     check_file_paths(paths)
-    if paths != sorted(paths) or any(
+    # BEP 52 traverses each directory before its next sibling, so a/b
+    # precedes a.txt. Compare components without reordering signed rows.
+    if paths != sorted(paths, key=lambda path: path.split("/")) or any(
         p.split("/")[0].casefold() == ".pad" for p in paths
     ):
         raise PreservationError("openface_file_layout_invalid")
     total = sum(item.size_bytes for item in model.files)
     piece = model.piece_length
+    if model.packing_version != "1.1" and piece > 32 * 1024**2:
+        raise PreservationError("openface_size_invalid")
     if total != model.total_size_bytes or piece & (piece - 1):
         raise PreservationError("openface_size_invalid")
     layers_raw = torrent.top.get(b"piece layers", {})
@@ -180,7 +185,8 @@ def _check_files(model: _Model, torrent: RepositoryTorrent) -> None:
     rows: list[dict[bytes, object]] = []
     remaining = total
     piece_count = 0
-    for item in model.files:
+    indexed = model.packing_version == "1.1"
+    for position, item in enumerate(model.files, start=1):
         if model.include_prefixes and not any(
             item.path.startswith(prefix) for prefix in model.include_prefixes
         ):
@@ -219,9 +225,14 @@ def _check_files(model: _Model, torrent: RepositoryTorrent) -> None:
         rows.append({b"length": size, b"path": parts})
         remaining -= size
         pad = (-size) % piece
-        if pad and remaining:
+        # OpenFace 1.1 numbers by real file position, including empty and
+        # aligned files. Only multi-file archives pad the final file.
+        # Legacy entries use bare lengths and omit the final pad.
+        needs_pad = len(model.files) > 1 if indexed else remaining > 0
+        if pad and needs_pad:
+            label = f"{position}-{pad}" if indexed else str(pad)
             rows.append(
-                {b"length": pad, b"attr": b"p", b"path": [b".pad", str(pad).encode()]}
+                {b"length": pad, b"attr": b"p", b"path": [b".pad", label.encode()]}
             )
     if layers.keys() != checked.keys():
         raise PreservationError("openface_piece_layers_invalid")

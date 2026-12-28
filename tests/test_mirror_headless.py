@@ -2338,6 +2338,8 @@ def test_deploy_files_default_to_this_release_image():
         text = (deploy / name).read_text()
         tags = set(re.findall(re.escape(image) + r"([0-9][0-9A-Za-z.\-]*)", text))
         assert tags == {version}, (name, tags, version)
+    guide = (deploy / "README.md").read_text()
+    assert re.findall(r"--source-ref (\S+)", guide) == [f"refs/tags/v{version}"]
 
 
 # Server mirrors announce and share by default ------------------------------------
