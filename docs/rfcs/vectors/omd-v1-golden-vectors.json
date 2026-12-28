@@ -1,18 +1,15 @@
 {
-  "warning": "TEST-ONLY DETERMINISTIC KEYS AND VECTORS. NEVER USE THESE KEYS IN PRODUCTION.",
+  "warning": "Public test vectors only. Never enroll these identities in production.",
   "keys": {
     "publisher": {
-      "seed_hex": "9510fe5e87649ff822e46e3ab5f2a1b9cbecbdd8c8a2f03ab839070228f54c11",
       "public_key_b64": "SwkaOT9pEYNqm8qLBMLulJ5Hg1tKILSelbElpn5dcek=",
       "key_id": "ed25519:39a29fabcd1dd03418942c3d9e8c164025f4ba814007e66f46e598fc2f0032b0"
     },
     "curator": {
-      "seed_hex": "4474545a520078ff9656a60fbbd47d7da79fa5d8d49fe135b13f6209eace7ddf",
       "public_key_b64": "+7fPm7CDB967JVHfhPJnuxD3a6zLRp0WSRqDV33qcKs=",
       "key_id": "ed25519:6d037202f1992e35efe43463fde01082610b32c61bfc04a4bceb2e3f47cc238a"
     },
     "relay": {
-      "seed_hex": "9646c8d235c4ad3532ce7738fb9bd8f6eea74278df71cc028b6955d96f81dc53",
       "public_key_b64": "/T949QSf1L83VnOcvBnHHuqOUdelbaRL74FM7uf6G7M=",
       "key_id": "ed25519:b7c87f47b1b67d3bf0c738cac7a485927a725466375f091ef9a3868c96b36c04"
     }
@@ -110,7 +107,10 @@
       "salt_ascii": "omd.catalog-head.v1",
       "value_hex": "6f6d642d686561642d76313ae1c6d1d89693c871b14f242c59649210f19c3924c46ae944b240739905dce7a455e846e854f6469ba1a5bb26d40507f5ec4cf2a6786358fc1c73daa0c4612cc7000000000000002a000000006b3aa348",
       "value_len_bytes": 92,
-      "head_torrent_v2_hex": "55e846e854f6469ba1a5bb26d40507f5ec4cf2a6786358fc1c73daa0c4612cc7"
+      "head_torrent_v2_hex": "55e846e854f6469ba1a5bb26d40507f5ec4cf2a6786358fc1c73daa0c4612cc7",
+      "seq": 42,
+      "target_hex": "158bf88c78dfa61781305edf13cf5ef898408c68",
+      "signature_hex": "92360e926ea6b4b3c8e8af9c941a9aab76200abb599d0d6b4fd10f8ad8f5cd4511d066707c53fb2b718e4e5a13658adb5cb4d92353d54d3ab86a36231fb93501"
     }
   },
   "vector_5_pow_announce_frame": {

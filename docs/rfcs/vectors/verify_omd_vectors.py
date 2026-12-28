@@ -129,6 +129,8 @@ def verify_dsse_envelope(
     envelope: dict[str, Any],
     public_key_b64: str,
     expected_evidence_id: str,
+    expected_schema: str,
+    role: str,
     expected_payload_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Verify DSSE v1 signature, RFC 8785 Evidence ID, and canonical payload hash."""
@@ -156,6 +158,15 @@ def verify_dsse_envelope(
         "decoded payload bytes are not RFC 8785 canonical JSON",
     )
 
+    expected_type = (
+        "application/vnd.open-model-discovery."
+        + expected_schema.removeprefix("omd.")
+        + "+json"
+    )
+    _require(envelope["payloadType"] == expected_type, "unexpected signing domain")
+    _require(payload_obj["schema_version"] == expected_schema, "schema mismatch")
+    _require(payload_obj[role + "_key_id"] == expected_kid, "issuer mismatch")
+    _require(payload_obj[role + "_public_key"] == public_key_b64, "key mismatch")
     pae = dsse_pae(str(envelope["payloadType"]), payload_bytes)
     pub = Ed25519PublicKey.from_public_bytes(public_raw)
     signatures = cast(list[dict[str, Any]], envelope["signatures"])
@@ -170,9 +181,18 @@ def verify_dsse_envelope(
     return payload_obj
 
 
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    _require(len(result) == len(pairs), "duplicate JSON key")
+    return result
+
+
 def verify_vectors_file(path: Path = DEFAULT_VECTORS) -> dict[str, str]:
     """Validate all five OMD v1 golden test vectors and return summary digests."""
-    raw = cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+    raw = cast(
+        dict[str, Any],
+        json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique),
+    )
     keys = cast(dict[str, dict[str, str]], raw["keys"])
 
     for role, info in keys.items():
@@ -187,6 +207,8 @@ def verify_vectors_file(path: Path = DEFAULT_VECTORS) -> dict[str, str]:
         v1["envelope"],
         keys["publisher"]["public_key_b64"],
         v1["evidence_id"],
+        "omd.evidence.holding.v1",
+        "issuer",
         v1["canonical_payload_sha256"],
     )
     _require(p1["schema_version"] == "omd.evidence.holding.v1", "v1 schema mismatch")
@@ -198,6 +220,8 @@ def verify_vectors_file(path: Path = DEFAULT_VECTORS) -> dict[str, str]:
         v2["envelope"],
         keys["curator"]["public_key_b64"],
         v2["evidence_id"],
+        "omd.evidence.curator-attestation.v1",
+        "curator",
         v2["canonical_payload_sha256"],
     )
     _require(
@@ -208,6 +232,20 @@ def verify_vectors_file(path: Path = DEFAULT_VECTORS) -> dict[str, str]:
 
     # Vector 3: Derived catalog record
     v3 = cast(dict[str, Any], raw["vector_3_catalog_record"])
+    record = v3["record"]
+    mid = record["manifest_id"]
+    _require(record["schema_version"] == "omd.catalog-record.v1", "wrong record")
+    _require(mid == p1["manifest_id"] == p2["manifest_id"], "manifest mismatch")
+    refs = [(entry["kind"], entry["sha256"]) for entry in record["evidence"]]
+    _require(
+        refs
+        == [
+            ("manifest", mid),
+            ("holding", v1["evidence_id"]),
+            ("attestation", v2["evidence_id"]),
+        ],
+        "evidence reference mismatch",
+    )
     record_canon = rfc8785.dumps(v3["record"])
     _require(
         len(record_canon) == v3["canonical_bytes_len"],
@@ -224,6 +262,8 @@ def verify_vectors_file(path: Path = DEFAULT_VECTORS) -> dict[str, str]:
         v4["envelope"],
         keys["relay"]["public_key_b64"],
         v4["head_evidence_id"],
+        "omd.catalog-head.v1",
+        "publisher",
     )
     _require(p4["schema_version"] == "omd.catalog-head.v1", "v4 schema mismatch")
     expected_chunk_id = hashlib.sha256(
@@ -278,15 +318,32 @@ def verify_vectors_file(path: Path = DEFAULT_VECTORS) -> dict[str, str]:
     _require(seq == p4["seq"], "BEP 44 seq mismatch")
     _require(expires_at == p4["expires_at"], "BEP 44 expires_at mismatch")
 
+    # A BEP 44 mutable item has its own signature outside the DSSE head.
+    public = base64.b64decode(keys["relay"]["public_key_b64"], validate=True)
+    salt = b"omd.catalog-head.v1"
+    _require(bep44["salt_ascii"].encode("ascii") == salt, "unexpected salt")
+    _require(bep44["publisher_pubkey_hex"] == public.hex(), "publisher mismatch")
+    _require(bep44["seq"] == seq, "outer sequence mismatch")
+    target = hashlib.sha1(public + salt).hexdigest()  # noqa: S324 - BEP 44 address
+    _require(bep44["target_hex"] == target, "BEP 44 target mismatch")
+    signed = bencode({b"salt": salt, b"seq": seq, b"v": bep_bytes})[1:-1]
+    signature = bytes.fromhex(bep44["signature_hex"])
+    Ed25519PublicKey.from_public_bytes(public).verify(signature, signed)
+
     # Vector 5: 20-bit Hashcash listing announce frame
     v5 = cast(dict[str, Any], raw["vector_5_pow_announce_frame"])
     frame = cast(dict[str, Any], v5["frame"])
+    _require(frame["schema_version"] == "omd.listing-announce.v1", "wrong frame")
+    _require(frame["evidence_id"] == v1["evidence_id"], "announcement mismatch")
+    _require(frame["pow_bits"] == 20, "unexpected fixture difficulty")
     frame_canon = rfc8785.dumps(frame)
     _require(len(frame_canon) == v5["frame_bytes_len"], "v5 frame byte length mismatch")
     verify_dsse_envelope(
         frame["listing_envelope"],
         keys["publisher"]["public_key_b64"],
         frame["evidence_id"],
+        "omd.evidence.holding.v1",
+        "issuer",
     )
     pow_input = (
         b"omd.listing-announce.v1:"
