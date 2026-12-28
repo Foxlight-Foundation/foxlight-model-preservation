@@ -1,7 +1,7 @@
 """OpenFace witness verification, separate from publisher and runtime authority.
 
 This bounded profile implements the Go manifest/v1 digest and witness/v2 domain
-at upstream 22b196a6db34180dac74947a3e9de7b61dcc2a1f. No keys are enrolled by
+at upstream 74647592937bb662343e095d93c2b694445bafac. No keys are enrolled by
 an endpoint, environment variable, embedded attestation or upstream default.
 """
 
@@ -92,6 +92,7 @@ class _Attestation(_Closed):
 class _Manifest(_Closed):
     # Declaration order and omitempty behavior below are part of Go's digest.
     schema_version: Literal["openface.manifest.v1"]
+    packing_version: Literal["", "1.0", "1.1"] = ""
     repo_id: str
     repo_type: Literal["model", "dataset"]
     revision: str
@@ -131,6 +132,7 @@ def _canonical(model: _Manifest) -> bytes:
     value["tier"] = 0
     value["created_at"] = _utc_second(model.created_at)
     for name in (
+        "packing_version",
         "subset",
         "include_prefixes",
         "part_index",

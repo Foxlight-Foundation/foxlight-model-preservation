@@ -16,3 +16,12 @@ Go digest and original signatures without running Go or a peer engine.
 The file-table hashes are synthetic witness payload, not a torrent or weights
 fixture. A valid witness signature alone does not establish torrent consistency,
 model-file integrity, independent trust or publisher/runtime authority.
+
+## OpenFace packing version
+
+`openface-packing-1.1.json` was signed by the upstream Go manifest package
+at `74647592937bb662343e095d93c2b694445bafac`. To produce an equivalent
+fixture, unmarshal the previous vector's `v2` record, clear `Attestations`,
+set `PackingVersion` to `"1.1"`, and call `Manifest.Sign` with a new disposable
+test key. The signature, public key and signing time vary. The manifest
+digest stays constant. Only the public attestation is retained.
