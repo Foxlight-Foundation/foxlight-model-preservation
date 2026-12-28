@@ -1,15 +1,14 @@
 # RFC-001 · Open Model Discovery
 
-**Draft 0.2** · 27 December 2026 · Foxlight Foundation · Apache-2.0
-**For review** · No deployed OMD wire contract. Independent implementations and co-authors welcome.
+**Standards proposal · Draft 0.2** · 27 December 2026 · Apache-2.0
 
-**Remove Foxlight, the model hub, the original publisher and the largest directory. Can a new user still find a model by name, verify its history and recover its files? Can a new publisher still make another model discoverable?**
+Open Model Discovery (OMD) proposes an open standard for discovering and recovering AI models across independently operated catalogs. It defines how publishers exchange signed catalogs, how readers search them locally, and how clients verify and recover the files for an exact model revision.
 
-Open Model Discovery (OMD) proposes a way for independent peers to answer both questions. Any participant can build a searchable catalog from public evidence, sign it with their own key and tell other peers where to find it. Readers combine catalogs locally and decide which capture signers and curators to trust. No common operator has to approve a publisher, issue an account or agree on a global list.
+**Suppose the original model hub, publisher and largest directory all go offline.** Can a new user still find a model by name, check the evidence for its origin and recover its files? Can a new publisher make another model discoverable during the outage?
 
-A working network needs a way in, surviving evidence and reachable copies of every selected file. A user can start with an address from another participant. No bootstrap contact has to be trusted to authenticate model files. A clean install with no contacts, no reachable network and no imported data has no way to discover anything.
+Any participant can publish a catalog under their own key. Readers choose which catalogs to combine and which capture signers and curators to trust. Participation requires no central registry, shared account or approval from a particular operator. Recovery still requires a way to reach a catalog, surviving evidence and reachable copies of every selected file.
 
-**What works today.** The [loopback experiment](../../tests/test_omd_exchange.py) exercises a fresh reader, a peer that supplies only an address, and a previously unknown catalog publisher. It restores a synthetic capture separately from two replicas after deleting the source store. A second test publishes a new capture while the original source is absent. A reader finds it even when the first contact omits it. Both routes run on one machine. Public discovery, independent operators and sustained availability still need field testing. Sovereign already supports [mirror discovery](../mirror-discovery.md) under its own protocol. This RFC does not change that protocol.
+**Open for public review.** The wire format is still under discussion. Independent implementations, test results and co-authors are welcome. The [initial experiments](#11-run-the-existing-fixtures) cover recovery and new publication on one machine. The [redundancy and recovery tests](#9-redundancy-and-recovery-tests) describe what independent operators still need to demonstrate.
 
 [Walkthrough](#1-start-with-one-recovery) · [Identifiers](#2-know-which-identifier-you-have) · [Catalog sync](#3-publish-and-sync-a-snapshot) · [Recovery](#5-resolve-evidence-and-recover-files) · [Test suite](#9-redundancy-and-recovery-tests) · [Fixtures](#11-run-the-existing-fixtures)
 
@@ -64,7 +63,9 @@ A deployment claiming decentralized discovery and recovery MUST demonstrate the 
 
 ### Status and scope
 
-This revision builds on [Draft 0.1](https://github.com/Foxlight-Foundation/foxlight-model-preservation/blob/a3a5024188abbb3aef7dfc2e58ced3fbdd03a9cc/docs/rfcs/0001-open-model-discovery.md) and the existing [Portable Model Preservation v1 contract](../protocol.md). It leaves preservation manifests, signatures, stored objects, recovery kits and existing [followed-source update verification](../discovery.md) unchanged. An OMD head cannot replace a required TUF update check.
+The proposed standard covers peer introductions, catalog exchange and the steps a client takes to locate and verify a selected capture. A capture is the set of files and dependencies described by a signed manifest. Implementers can use any software that produces and verifies the specified data.
+
+This draft uses [Portable Model Preservation v1](../protocol.md) for signed manifests and stored files. Its rules for signatures, object identity and recovery kits remain unchanged. Clients that [follow a source for updates](../discovery.md) must continue to perform all required checks under The Update Framework (TUF). An OMD head cannot replace those checks.
 
 **Changes for reviewers.** This proposal separates reader and transport roles, adds digest-addressed exchange paths, defines snapshot retry behavior and makes independent failure tests explicit. The five fixtures retain the Draft 0.1 examples with an added outer BEP 44 signature. Their field names remain documented for comparison.
 
@@ -96,7 +97,9 @@ Two people can sign the same manifest payload. They produce the same `manifest_i
 
 OMD uses 64 lowercase hexadecimal characters for SHA-256 in JSON, standard padded base64 for new Ed25519 keys and DSSE binary fields, and integer UTC seconds for time. Counts, sizes, sequences and times MUST be integers from 0 through 9,007,199,254,740,991. Pointer fields have the same range even when stored in eight bytes. Existing preservation objects retain their own decoding rules.
 
-The preservation manifest keeps `application/vnd.foxlight.model-preservation.v1+json` and `foxlight.model-preservation.v1`. For OMD signed objects substitute the suffix below into `application/vnd.open-model-discovery.<suffix>+json` and `omd.<suffix>`.
+For a preservation manifest, require the exact DSSE `payloadType` specified as the [v1 bundle type](../protocol.md#identity-and-signatures) and the exact `schema_version` constant in the [v1 manifest schema](../schemas/Manifest.json). Preserve both values when exchanging signed manifests.
+
+For signed objects defined by OMD, substitute the suffix below into `application/vnd.open-model-discovery.<suffix>+json` and `omd.<suffix>`.
 
 | Suffix | Signer and content | Status |
 | --- | --- | --- |
@@ -408,8 +411,6 @@ These tests cover a one-record exchange in one implementation. They do not demon
 3. **How do new clients learn publisher keys and withdrawals?** Compare imported contacts with signed listing cards over reachable HTTPS, a BEP 10 extension or a libp2p stream. Define the challenge, identity binding, privacy cost and fallback behavior before choosing one. A NAT traversal technique cannot guarantee connectivity.
 4. **Which optional formats should ship first?** Prioritize manifest evidence, withdrawals and torrent mappings. Defer delta exchange until base digest, target digest, policy, operation ordering and atomic fallback are specified. Full verified chunks remain the fallback.
 
-### Implementation notes
+### How to contribute
 
-An archivist can capture a pinned repository revision and retain the files and their checksums. Public torrent communities can contribute exact mappings for eligible swarms. Static buckets, institutional mirrors, IPFS or removable drives can carry identical objects. Inference tools consume verified files subject to their own format and runtime requirements.
-
-Sovereign is a prospective implementation. Its existing [preservation core](../protocol.md) and [public sharing workflow](../public-sharing.md) provide a starting point. An OMD relay, direct desktop handshake and full recovery suite remain proposals.
+The most useful first contribution is an independent reader or publisher. Exchange a small signed catalog with another implementation, take the original publisher offline and try to recover the selected files. Repeat with one required file missing. Report the draft version, the trust inputs, the results of both runs and any decisions the specification left unclear. Use the [full test suite](#9-redundancy-and-recovery-tests) when evaluating a deployment across independent operators.
