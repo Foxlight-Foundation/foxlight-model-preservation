@@ -8,12 +8,13 @@ It requires no Skulk Core, capability SDK, account or GPU.
 
 The native recipe produces reproducible Debian packages. Public packages are
 published by the reviewed `linux-release.yml` workflow at
-`sovereign-linux-v1.1.9-29`, with exact source/input receipts, qualification evidence,
+`sovereign-linux-v1.1.10-30`, with exact source/input receipts, qualification evidence,
 checksums and detached GitHub build provenance. The signed APT repository is a
 separate publication step; CI artifacts alone are not that channel.
 
-Sovereign **1.1.9** (Ubuntu revision 29) packages Library 1.1.9 and
-Core 1.1.1. Find searches Hugging Face, Pirate Face, OpenFace and Foxlight
+Sovereign **1.1.10** (Ubuntu revision 30) packages Library 1.1.10 and
+Core 1.1.2. This release restores support for newer OpenFace archives with
+nested folders and larger pieces. Find searches Hugging Face, Pirate Face, OpenFace and Foxlight
 listings together and loads more as you scroll. Library shows your saved
 copies, and you can keep it on another drive. Saving a model does not turn on
 sharing. Upgrading keeps your saved copies.
@@ -107,7 +108,7 @@ support.
 ## Graphical setup (recommended)
 
 On a compatible **Linux desktop using APT**, download the small
-[**Install Sovereign (.deb)**](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/sovereign-graphical-setup-v1.1.9/foxlight-sovereign-setup_1.1.9-1_all.deb).
+[**Install Sovereign (.deb)**](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/sovereign-graphical-setup-v1.1.10/foxlight-sovereign-setup_1.1.10-1_all.deb).
 The same file supports 64-bit Intel/AMD and ARM computers. No terminal commands,
 Skulk, account or GPU are required.
 
@@ -146,7 +147,7 @@ App updates arrive through the system’s normal signed software updates. The se
 setup utility may be removed through your package installer after installation; this retains
 Sovereign, its update source, your Library, keys, models and recovery files.
 Installing the setup package alone makes no source/key changes and runs no setup
-or app automatically. It installs the **1.1.9-29** app package.
+or app automatically. It installs the **1.1.10-30** app package.
 
 **Initial download trust:** a downloaded `.deb` can install software as administrator.
 App Center's prompt does **not** independently authenticate Foxlight as publisher.
@@ -156,11 +157,11 @@ the package and use GitHub CLI:
 
 ```sh
 sha256sum --ignore-missing --check SHA256SUMS
-gh attestation verify foxlight-sovereign-setup_1.1.9-1_all.deb \
+gh attestation verify foxlight-sovereign-setup_1.1.10-1_all.deb \
   --repo Foxlight-Foundation/foxlight-model-preservation \
   --bundle linux-graphical-setup.sigstore.json \
   --signer-workflow Foxlight-Foundation/foxlight-model-preservation/.github/workflows/linux-graphical-setup-release.yml \
-  --source-ref refs/tags/sovereign-graphical-setup-v1.1.9 --deny-self-hosted-runners
+  --source-ref refs/tags/sovereign-graphical-setup-v1.1.10 --deny-self-hosted-runners
 ```
 
 That optional advanced verification uses a terminal; the graphical installation
@@ -191,8 +192,8 @@ or edit software-source files.
 ```sh
 python3 -I -c '
 import hashlib, subprocess, sys, urllib.request
-url = "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/sovereign-setup-v1.1.9/Install-Sovereign.py"
-expected = "b0d81e8aa39ee29f8c6972e0fefad0dc7dffa5fc6f5c3d3e047c29d4269d674c"
+url = "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/sovereign-setup-v1.1.10/Install-Sovereign.py"
+expected = "c1c9e25f537217beb3fd0f9c3b401e1a83b118f89531a591ee1f395e573cbc9e"
 with urllib.request.urlopen(url, timeout=60) as response:
     data = response.read(131073)
 if len(data) > 131072 or hashlib.sha256(data).hexdigest() != expected:
@@ -212,13 +213,13 @@ raise SystemExit(subprocess.call([sys.executable, "-I", "-c", data.decode("utf-8
 
 Setup detects amd64/arm64 and checks the actual installer requirements. It adds only the scoped
 Foxlight software source, retains apt signature and expiry checks, and installs
-the pinned 1.1.9-29 package plus any required desktop libraries. Future
+the pinned 1.1.10-30 package plus any required desktop libraries. Future
 Sovereign releases arrive through normal software updates. It grants no model
 trust and starts no service, sharing or model download. Cancellation happens
 before downloads or system changes. Existing custom key/source files are
 preserved; setup stops and directs those operators to the manual route below.
 
-The [setup release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-setup-v1.1.9)
+The [setup release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-setup-v1.1.10)
 also contains the standalone installer, instructions, checksums and detached
 GitHub provenance. The command above independently pins the installer bytes;
 the installer in turn pins the reviewed software key and both app packages.
@@ -287,7 +288,7 @@ loss of the original machine.
 ## Verify and install the public package
 
 On a compatible Linux APT desktop, choose the `.deb` matching `dpkg --print-architecture` (`amd64`
-or `arm64`) from the [Linux release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-linux-v1.1.9-29).
+or `arm64`) from the [Linux release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-linux-v1.1.10-30).
 Download `SHA256SUMS` and `linux-release.sigstore.json` alongside it. With GitHub CLI
 installed, verify the downloaded package before installing:
 
@@ -295,13 +296,13 @@ installed, verify the downloaded package before installing:
 (
   set -e
   architecture=$(dpkg --print-architecture)
-  package="foxlight-sovereign_1.1.9-29_${architecture}.deb"
+  package="foxlight-sovereign_1.1.10-30_${architecture}.deb"
   sha256sum --ignore-missing --check SHA256SUMS
   gh attestation verify "$package" \
     --repo Foxlight-Foundation/foxlight-model-preservation \
     --bundle linux-release.sigstore.json \
     --signer-workflow Foxlight-Foundation/foxlight-model-preservation/.github/workflows/linux-release.yml \
-    --source-ref refs/tags/sovereign-linux-v1.1.9-29 --deny-self-hosted-runners
+    --source-ref refs/tags/sovereign-linux-v1.1.10-30 --deny-self-hosted-runners
   sudo apt install "./$package"
   sovereign
 )
@@ -481,7 +482,7 @@ ambient Python. A final package purge must retain exact user file hashes and
 leave the system-wide user-namespace restriction unchanged.
 
 The public `apt-install.yml` workflow additionally qualifies the full native GUI
-recovery journey against the published `foxlight-sovereign=1.1.9-29` package on
+recovery journey against the published `foxlight-sovereign=1.1.10-30` package on
 both native architectures. `scripts/qualify_linux_recovery.py` uses AT-SPI and
 GTK's actual Open/Save dialogs to import the public two-member PMF vector,
 require explicit acceptance of independently pinned capture keys, restart after
