@@ -15,7 +15,7 @@ called native build provenance or a GitHub-built Python release.
 
 [`macos-release.yml`](.github/workflows/macos-release.yml) accepts only the final
 DMG/ZIP named and SHA-256 pinned in
-[`1.1.9-build43.json`](desktop/macos/releases/1.1.9-build43.json). That reviewed
+[`1.1.10-build44.json`](desktop/macos/releases/1.1.10-build44.json). That reviewed
 record separates binary source, published public Python inputs, Developer ID
 certificate, complete app CodeDirectory and Apple submission identities. No
 signing key, Keychain prompt or Apple credential enters this workflow. Changing
@@ -23,9 +23,9 @@ the files requires a new reviewed manifest and distinct release identity.
 
 After this lane is reviewed and merged:
 
-1. Create the record's native tag `sovereign-macos-v1.1.9-build43` at the binary recipe
-   `cf777c5550419fd36e63707ed0dd8a13e4364b60`.
-   Create `sovereign-macos-publisher-v1.1.9-build43` at the reviewed publisher
+1. Create the record's native tag `sovereign-macos-v1.1.10-build44` at the binary recipe
+   `fb7fb209729994185ef326a98a1560119a9b403e`.
+   Create `sovereign-macos-publisher-v1.1.10-build44` at the reviewed publisher
    commit on `main`. Never replace either tag. The separate publisher tag allows
    repairing publication tooling without changing the native release identity
    or its exact container hashes. The binary source remains the manifest's
@@ -38,7 +38,7 @@ After this lane is reviewed and merged:
    untrusted staging for verification, never a manual public release. Do not
    upload local raw logs, private producer details, credentials or inventories.
 3. Dispatch `macos-release.yml` **at the publisher tag**, `mode=rehearse`, confirmation
-   `verify Sovereign 1.1.9 build 43`. Intake checks a closed two-file inventory and
+   `verify Sovereign 1.1.10 build 44`. Intake checks a closed two-file inventory and
    reviewed hashes. A fresh Apple silicon runner validates both containers,
    Apple Developer ID certificate, complete app CodeDirectory, stapled tickets,
    Gatekeeper and signed build receipts before running actual offline CLI PMF
@@ -79,18 +79,18 @@ executes the incoming app. The Mac verification job has contents read only.
 
 [`windows-release.yml`](.github/workflows/windows-release.yml) accepts only the
 signed MSI named and SHA-256 pinned in
-[`1.1.9-build22.json`](desktop/windows/releases/1.1.9-build22.json). That record
+[`1.1.10-build23.json`](desktop/windows/releases/1.1.10-build23.json). That record
 binds the recipe revision, the public inputs, the validated Azure Artifact
-Signing publisher and the [signing record](desktop/windows/releases/1.1.9-build22-signing-record.json)
+Signing publisher and the [signing record](desktop/windows/releases/1.1.10-build23-signing-record.json)
 from skulk-desktop's approved `sovereign-signed-windows` run. No signing
 credential enters this workflow. Changing the MSI requires a new reviewed record
 and a distinct release identity. See [Windows distribution](docs/windows-distribution.md).
 
 After this lane is reviewed and merged:
 
-1. Create the native tag `sovereign-windows-v1.1.9-build22` at the recipe
-   `f489fbf2aaa5a6ee09b37dcede10515e28e02e18`, and
-   `sovereign-windows-publisher-v1.1.9-build22` at the reviewed publisher commit
+1. Create the native tag `sovereign-windows-v1.1.10-build23` at the recipe
+   `a98539fa0bc244c9f1a1cc02ce32776d8dc42e40`, and
+   `sovereign-windows-publisher-v1.1.10-build23` at the reviewed publisher commit
    on `main`. Never replace either tag; a repaired publisher gets a new
    publisher tag.
 2. Create a **draft** release at the native tag with release notes stating
@@ -100,7 +100,7 @@ After this lane is reviewed and merged:
    Upload **only** the MSI whose hash matches the record, downloaded from the
    signing run's artifact and checked against it.
 3. Dispatch `windows-release.yml` **at the publisher tag**, `mode=rehearse`,
-   confirmation `verify Sovereign for Windows 1.1.9 build 22`. Intake checks the
+   confirmation `verify Sovereign for Windows 1.1.10 build 23`. Intake checks the
    closed one-file inventory. A fresh hosted Windows runner checks the MSI's
    signature and publisher, every program file inside it against the signing
    record, the build receipt, then installs it per user, runs the bundled
