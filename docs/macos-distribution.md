@@ -17,14 +17,15 @@ rebuilding or signing them. Developer ID signing, Apple notarization and an
 installed-app journey remain separate checks. A locally passing Gatekeeper
 check does not establish clean-host acceptance, model compatibility or anonymity.
 
-**Sovereign 1.1.9 for Mac (build 43)** packages Library 1.1.9 and
-Core 1.1.1. Find searches Hugging Face, Pirate Face, OpenFace and
+**Sovereign 1.1.10 for Mac (build 44)** packages Library 1.1.10 and
+Core 1.1.2. This release restores support for newer OpenFace archives with
+nested folders and larger pieces. Find searches Hugging Face, Pirate Face, OpenFace and
 Foxlight listings together and loads more as you scroll. Library shows your
 saved copies, and you can keep it on another drive. Sharing gathers what you
 share in one place and stays off until you turn it on. The
-[publication record](../desktop/macos/releases/1.1.9-build43.json) binds
+[publication record](../desktop/macos/releases/1.1.10-build44.json) binds
 the signed, stapled containers to the accepted app. Use the
-[build 43 release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.1.9-build43)
+[build 44 release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.1.10-build44)
 once its downloads and verification files are public.
 
 ## Earlier builds
@@ -106,8 +107,8 @@ been published. Download the DMG or ZIP and the neighboring `SHA256SUMS`,
 download against its checksum, then authenticate it with GitHub CLI:
 
 ```sh
-PUBLISHER_TAG=sovereign-macos-publisher-v1.1.9-build43
-FILE=Sovereign-1.1.9-macos-arm64.dmg
+PUBLISHER_TAG=sovereign-macos-publisher-v1.1.10-build44
+FILE=Sovereign-1.1.10-macos-arm64.dmg
 shasum -a 256 "$FILE"  # compare the corresponding line in SHA256SUMS
 gh attestation verify "$FILE" \
   --repo Foxlight-Foundation/foxlight-model-preservation \
@@ -125,7 +126,7 @@ asserts **verification of existing files**, not native build provenance. It
 records the exact host, performed checks and qualification limits; inspect those
 claims along with the [software trust limits](releases.md#what-a-pass-establishes).
 Retain the bundle and trusted roots for [offline verification](releases.md#keep-offline-evidence).
-The release uses `sovereign-macos-v1.1.9-build43` at the exact binary recipe
+The release uses `sovereign-macos-v1.1.10-build44` at the exact binary recipe
 revision. Its separate immutable publisher tag identifies the reviewed verification
 workflow. Neither tag asserts a native rebuild in the public workflow.
 
@@ -138,7 +139,7 @@ button keeps the journey available later. Existing saved copies reopen in Librar
 A retained kit can be restored without Skulk or the original registry. A new capture
 key still requires explicit trust acceptance; software signing grants no model authority.
 
-The build 43 manifest pins both containers, Developer ID team `ZP9J3449GF`
+The build 44 manifest pins both containers, Developer ID team `ZP9J3449GF`
 and certificate fingerprint `A148825F0E5B1F0F29C7A314129AB6D090EF9FF5`.
 Both containers passed Apple ticket and Gatekeeper validation. The bundled
 CLI restored six files in an offline test and rejected a tampered copy.

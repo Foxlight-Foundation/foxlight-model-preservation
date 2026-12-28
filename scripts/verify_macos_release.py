@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
-MANIFEST = PROJECT / "desktop/macos/releases/1.1.9-build43.json"
+MANIFEST = PROJECT / "desktop/macos/releases/1.1.10-build44.json"
 
 
 def digest(path: Path) -> str:
