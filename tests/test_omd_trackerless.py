@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
 )
+from test_omd_key_hints import HINTS
 from test_omd_rfc_vectors import _validator
 
 from foxlight_model_preservation.models import (
@@ -66,25 +67,43 @@ def _meeting_point() -> bytes:
     )
 
 
-def _file_torrent(
-    sha: str, size: int, name: str | None = None, piece: int = 1048576
-) -> tuple[str, bytes]:
+def _file_torrent(sha: str, size: int) -> tuple[str, bytes]:
     # Here every public fixture file fits in a single 16 KiB block, so its
     # BEP 52 root is exactly its SHA-256. Larger files need the full Merkle tree.
-    # The defaults build the required file torrent. Other names and piece sizes
-    # stand in for a public torrent that already existed.
     assert 0 < size <= 16384
-    raw_name = (name or sha).encode("utf-8")
+    name = sha.encode("ascii")
     attrs = {b"length": size, b"pieces root": bytes.fromhex(sha)}
     info = {
-        b"file tree": {raw_name: {b"": attrs}},
+        b"file tree": {name: {b"": attrs}},
         b"meta version": 2,
-        b"name": raw_name,
-        b"piece length": piece,
+        b"name": name,
+        b"piece length": 1048576,
     }
     return digest(WIRE.bencode(info)), WIRE.bencode(
         {b"info": info, b"piece layers": {}}
     )
+
+
+def _v1_torrent(name: str, data: bytes) -> tuple[str, bytes]:
+    # Stands in for a public torrent that existed before OMD.
+    info = {
+        b"length": len(data),
+        b"name": name.encode("utf-8"),
+        b"piece length": 16384,
+        b"pieces": _sha1(data),
+    }
+    return _sha1(WIRE.bencode(info)).hex(), WIRE.bencode({b"info": info})
+
+
+def _identify(metainfo: bytes) -> tuple[str, int]:
+    """Return the infohash and file length of a supported single-file torrent."""
+    parsed, end = HINTS.bdecode(metainfo)
+    assert end == len(metainfo) and WIRE.bencode(parsed) == metainfo
+    info = parsed[b"info"]
+    if b"meta version" in info:
+        (entry,) = info[b"file tree"].values()
+        return digest(WIRE.bencode(info)), entry[b""][b"length"]
+    return _sha1(WIRE.bencode(info)).hex(), info[b"length"]
 
 
 def _routes(manifest: dict) -> list[dict]:
@@ -243,45 +262,39 @@ def _signers(bundle: dict, row: dict) -> TrustProfile:
 def _fetch(
     routes: list[dict], member_id: str, file: FileIdentity, swarms: dict
 ) -> bytes:
-    """Try the file torrent first, then any other verified route to the file."""
-    first, _ = _file_torrent(file.sha256, file.size)
+    """Try every verified route to one file."""
     target = {"member_id": member_id, "path": file.path, "index": 0}
-    others = [
-        _file_torrent(file.sha256, file.size, "model.bin", 65536)[0]
+    infohashes = [
+        _identify(base64.b64decode(route["metainfo"]))[0]
         for route in routes
         if target in route["files"]
-        and b"9:model.bin" in base64.b64decode(route["metainfo"])
     ]
-    for infohash in (first, *others):
+    for infohash in infohashes:
         if infohash in swarms:
             return swarms[infohash]
-    raise KeyError(first)
+    raise KeyError(*infohashes)
 
 
 def _check_routes(routes: list[dict], manifest: dict) -> None:
-    """Require every file torrent. Check any extra route to an existing torrent."""
+    """Require at least one public torrent for every file in the manifest."""
     order = [route["metainfo_sha256"] for route in routes]
     assert order == sorted(set(order))
-    required = _routes(manifest)
-    for route in required:
-        assert route in routes, "missing file torrent"
     sizes = {
-        (m["member_id"], f["path"]): (f["sha256"], f["size"])
+        (m["member_id"], f["path"]): f["size"]
         for m in manifest["members"]
         for f in m["files"]
     }
+    covered = set()
     for route in routes:
-        if route in required:
-            continue
-        # This lab recognizes one extra layout: a renamed single-file torrent.
         raw = base64.b64decode(route["metainfo"], validate=True)
         assert digest(raw) == route["metainfo_sha256"]
+        _, length = _identify(raw)
         targets = [(f["member_id"], f["path"]) for f in route["files"]]
-        assert targets == sorted(set(targets)), "repeated target"
-        for target in targets:
-            sha, size = sizes[target]
-            assert raw == _file_torrent(sha, size, "model.bin", 65536)[1]
-            assert all(f["index"] == 0 for f in route["files"])
+        assert targets and targets == sorted(set(targets)), "repeated target"
+        assert all(sizes[target] == length for target in targets)
+        assert all(f["index"] == 0 for f in route["files"])
+        covered.update(targets)
+    assert covered == set(sizes), "uncovered file"
 
 
 def _recover(
@@ -455,32 +468,29 @@ def test_known_manifest_id_selects_only_that_capture() -> None:
         _recover(dht, swarms, "fixture", known_id=known)
 
 
-def test_existing_torrent_is_an_extra_route() -> None:
-    """A bundle can add an existing swarm but cannot omit the file torrents."""
+def test_existing_v1_torrent_can_be_the_only_route() -> None:
+    """A listing can rely on an older swarm but cannot leave a file uncovered."""
     original, trust, objects, keys = _sample()
     manifest = strict_json(base64.b64decode(original["payload"]))
-    required = _routes(manifest)
+    file_routes = _routes(manifest)
     sha = max(objects, key=lambda k: len(objects[k]))
-    infohash, raw = _file_torrent(sha, len(objects[sha]), "model.bin", 65536)
+    infohash, raw = _v1_torrent("model.bin", objects[sha])
     target, _ = _file_torrent(sha, len(objects[sha]))
-    assert infohash != target
     files = [{"member_id": "tokenizer", "path": "model.bin", "index": 0}]
-    extra = {"metainfo": _b64(raw), "metainfo_sha256": digest(raw), "files": files}
+    older = {"metainfo": _b64(raw), "metainfo_sha256": digest(raw), "files": files}
 
     def ordered(routes: list[dict]) -> list[dict]:
         return sorted(routes, key=lambda route: route["metainfo_sha256"])
 
-    dht, swarms = _publish(original, objects, keys, ordered([*required, extra]))
-    # Only the holders of the older torrent are still online for this file.
-    swarms[infohash] = swarms.pop(target)
-    assert _recover(dht, swarms, "fixture", trust)[1] == objects
-
-    partial = [
-        r
-        for r in required
-        if sha not in base64.b64decode(r["metainfo"]).decode("latin-1")
-    ]
-    assert len(partial) == len(required) - 1
-    dht, swarms = _publish(original, objects, keys, ordered([*partial, extra]))
-    with pytest.raises(AssertionError, match="missing file torrent"):
+    # Without the older torrent, nothing covers the tokenizer.
+    partial = [route for route in file_routes if route["files"] != files]
+    assert len(partial) == len(file_routes) - 1
+    dht, swarms = _publish(original, objects, keys, partial)
+    with pytest.raises(AssertionError, match="uncovered file"):
         _recover(dht, swarms, "fixture", trust)
+
+    # The older torrent works alone, and beside the file torrent for that file.
+    for routes in ([*partial, older], [*file_routes, older]):
+        dht, swarms = _publish(original, objects, keys, ordered(routes))
+        swarms[infohash] = swarms.pop(target)
+        assert _recover(dht, swarms, "fixture", trust)[1] == objects

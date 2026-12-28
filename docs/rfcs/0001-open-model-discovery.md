@@ -91,7 +91,7 @@ This draft uses [Portable Model Preservation v1](../protocol.md) for signed mani
 
 **Changes for reviewers.** Draft 0.3 restores BitTorrent to the core and requires recovery without trackers. Compared with Draft 0.2 it:
 
-- proposes a first-contact exchange (§6.1), a portable evidence bundle (§5.1) and one reproducible torrent per file (§6.3)
+- proposes a first-contact exchange (§6.1), a portable evidence bundle (§5.1) and a reproducible torrent for any file without a public one (§6.3)
 - lets a new user accept an unknown signer, or start from a manifest ID they already have (§5.2)
 - adds origin, format and size to search rows (§3.1)
 - defines archived snapshots, clock allowance and refresh intervals (§§3.3 and 6.1)
@@ -287,8 +287,8 @@ Each mapping has exactly `metainfo_sha256`, `metainfo` (padded base64 of the com
 Each file entry has exactly `member_id`, `path` and `index`. The first two select a signed manifest file and therefore its length and SHA-256. The index is a zero-based integer in the original torrent file order, including explicit padding entries. Use 0 for a single file, the v1 file list for v1 or hybrid torrents and depth-first bytewise key order in the file tree for v2-only torrents. Sort entries by UTF-8 member ID then UTF-8 path, both in ascending byte order.
 
 1. Check the envelope's canonical digest against `manifest_evidence_id`, the canonical payload digest against `manifest_id`, every signer key, and every descriptive row field against the manifest. On mismatch reject that source. Apply §5.2 before contacting any model swarm.
-2. Validate the mappings against §6.3. Every nonempty file in the manifest MUST be covered by its file torrent. Mappings to existing public torrents are optional extra routes and can cover any part of the capture. A target appears at most once within a mapping and can appear in several. Reject the bundle if a file torrent is missing, or for unknown targets, repeated targets within a mapping, bad indexes, padding targets or lengths that disagree. Skip an extra route whose torrent format the client does not support. Several targets can use one torrent file only when their signed size and digest agree. Never write to a torrent-supplied path.
-3. Preserve the verified bundle for offline inspection and possible republication. Alternate bundles require full verification against the selection. A bundle carrying a different signed envelope also requires a fresh decision under §5.2. Leave out extra routes before exceeding the size limit, and fail explicitly if the bundle is still too large. At 32 bytes per 1 MiB piece, these limits allow a single file just under 256 GiB and a capture of roughly 1.5 TiB. **Open:** split bundles for anything larger.
+2. Validate the mappings against §6.3. Every nonempty file in the manifest MUST be covered by at least one public torrent, which can be v1, v2 or hybrid. One mapping can cover any part of the capture. A target appears at most once within a mapping and can appear in several, giving that file more than one route. Reject the bundle for uncovered files, unknown targets, repeated targets within a mapping, bad indexes, padding targets or lengths that disagree. Several targets can use one torrent file only when their signed size and digest agree. Never write to a torrent-supplied path.
+3. Preserve the verified bundle for offline inspection and possible republication. Alternate bundles require full verification against the selection. A bundle carrying a different signed envelope also requires a fresh decision under §5.2. Leave out redundant routes before exceeding the size limit, and fail explicitly if the bundle is still too large. With file torrents, these limits allow a single file just under 256 GiB and a capture of roughly 1.5 TiB. **Open:** split bundles for anything larger.
 
 The manifest signer authenticates the capture. The catalog publisher is responsible for the suggested routes. A misleading route can waste time, but it cannot change the selected bytes. An expired catalog cannot establish current availability.
 
@@ -349,6 +349,19 @@ The v1 infohash is `d3e01ff89174496ee83762c3f231fd61963734c7`. This public const
 
 **Example handshake.** With one key, the minimal extended message after the four-byte length prefix is bytes `14 00` (hex), then ASCII `d8:omd_keysl32:`, the 32 raw key bytes and ASCII `ee`. Clients may include other standard fields. A key is a lookup hint. Someone replaying or forwarding it need not possess the signing key.
 
+**Why the BitTorrent handshake?** The DHT can say who is at the meeting point, but not which publishers they know. A handshake can carry that in both directions on one connection. A home publisher that cannot accept connections can still hand over its key on an outgoing one. Each role needs a different amount of BEP 10:
+
+| Role | What it needs |
+| --- | --- |
+| Full recovery client | BEP 10, to read `omd_keys` here and to fetch metadata with BEP 9 in §6.2 |
+| Introducer | BEP 10, including sending `omd_keys` |
+| Anyone serving heads, chunks or bundles | Ordinary BEP 9 and BEP 10 support |
+| Anyone serving only model files | No BEP 10. The bundle already carries the complete metainfo. |
+
+**What it costs to implement.** Some libraries cannot add or read a custom handshake field, including the Python bindings for libtorrent. A client does not need that support. It can run this short exchange on its own TCP socket and announce that socket's port to the DHT, which may mean opening a second port. The [reference example](examples/omd_key_hints.py) does this in about 100 lines with only the Python standard library.
+
+**Provisional.** This transport stays provisional until two independently written clients have exchanged keys over the public network. The simpler alternative is an HTTP request to the announced port. It would need a separate upload request for home publishers and would put a web service on a port that other BitTorrent software may contact. Reports from implementers should settle the choice.
+
 **If the meeting point is blocked or flooded.** Full clients MUST also accept a user-supplied numeric BitTorrent peer address for the same handshake without looking up the introduction swarm. This fallback still needs a working DHT for pointers and transfer peers. Test it separately. Never use a supplied publisher key or direct address to pass the generic cold-start test. A client cut off from all relevant peers must report discovery unavailable. One fixed rendezvous is easy to identify and target. This draft makes no guarantee against an adversary that controls a client’s entire view of the DHT.
 
 **Follow the signed pointer.** For a [BEP 44 mutable item](https://www.bittorrent.org/beps/bep_0044.html), use the 32-byte publisher public key and the 19 ASCII bytes `omd.catalog-head.v1` as the salt. The lookup target is SHA-1 of the raw key concatenated with that salt, as required by BEP 44. Use the standard mutable-item signature over salt, outer sequence and bencoded value. The signature on the head is a separate check.
@@ -361,13 +374,13 @@ The v1 infohash is `d3e01ff89174496ee83762c3f231fd61963734c7`. This public const
 | 76 | 8 | Head sequence, unsigned big-endian |
 | 84 | 8 | Head expiration in UTC seconds, unsigned big-endian |
 
-The 92-byte value is a byte string. Its bencoded form begins with `92:`. Verify the mutable item against the expected key and salt. Require **outer sequence = pointer sequence = signed head sequence**. Verify exact length, magic, time bounds, head envelope digest, v2 infohash, DSSE signature, publisher identity and matching expiry. Apply §3.3. A valid pointer without a retrievable head is an unavailable route.
+The 92-byte value is a byte string. Its bencoded form begins with `92:`. Verify the mutable item against the expected key and salt. Require **pointer sequence = signed head sequence**. The outer sequence MUST be at least the pointer sequence. It can be higher because common libraries raise it each time they store an item, even when the value is unchanged. Among valid items, use the one with the highest outer sequence. Use the head sequence for §3.3. Verify exact length, magic, time bounds, head envelope digest, v2 infohash, DSSE signature, publisher identity and matching expiry. Apply §3.3. A valid pointer without a retrievable head is an unavailable route.
 
 **Keep the listing visible.** DHT nodes can drop an item two hours after it was last stored.
 
 - While sharing, a publisher MUST store its signed pointer again at least once an hour, as BEP 44 recommends, and keep the head and chunks available. It SHOULD issue a new head by the halfway point of the current one's lifetime.
 - An introducer that passes on someone else's key SHOULD, with its operator's consent, also store that key's latest signed pointer every hour and keep its head, chunks and bundles. BEP 44 allows this without the signing key. A listing then survives while a home computer sleeps, until its head expires.
-- Only the signer can advance the sequence. Once the head expires, the snapshot is archived (§3.3). An independent publisher can build a fresh catalog from retained evidence under its own identity.
+- Refreshing can raise the outer sequence, but only the publisher can sign a new value. A volunteer stores the signed item exactly as received. Some library bindings can only store items they sign themselves, so this may need a direct DHT request. Once the head expires, the snapshot is archived (§3.3). An independent publisher can build a fresh catalog from retained evidence under its own identity.
 
 This keeps the *listing* visible. The files still need at least one holder who is awake.
 
@@ -390,20 +403,26 @@ Compute the full v2 infohash as SHA-256 of the canonical bencoded `info` diction
 
 ### 6.3 Recover the model over public swarms
 
-Recovery clients MUST locate and download public BitTorrent v2 model torrents without trackers. Use BEP 5 for the verified infohash, then ordinary BitTorrent peer connections. For v2 use the truncation and full verification rules above. A reader MAY use peer exchange after joining. Keep all tracker, WebSeed, web fallback and unauthorized discovery routes disabled throughout the mandatory test. Ignore embedded network hints, including bootstrap nodes, when loading metainfo.
+Recovery clients MUST locate and download public v1, v2 and hybrid BitTorrent torrents without trackers. Use BEP 5 for the verified infohash, then ordinary BitTorrent peer connections. For v1 use the full v1 infohash. For v2 use the truncation and full verification rules above. For hybrid torrents validate both identities and layouts. A reader MAY use peer exchange after joining. Keep all tracker, WebSeed, web fallback and unauthorized discovery routes disabled throughout the mandatory test. Ignore embedded network hints, including bootstrap nodes, when loading metainfo.
 
-**One torrent per file.** A *file torrent* depends only on the file's bytes. Anyone holding the same file builds the same torrent and joins the same swarm, without asking anyone or knowing where other copies are. Every bundle MUST map one for each distinct nonempty file:
+**Existing public torrents.** Many models are already shared, often as v1 or hybrid torrents of a whole repository. A bundle can map those torrents unchanged. Their current holders need no new software, hashing or second swarm. Every full recovery client reads all three formats, so every valid bundle gives it a route it can use. Piece hashes only guide the transfer. Acceptance always rests on the manifest's SHA-256 digests.
+
+**File torrents.** A *file torrent* depends only on one file's bytes. Anyone holding the same file builds the same torrent and joins the same swarm, without asking anyone or knowing where other copies are. It is the common baseline for new swarms, and it lets people rebuild one from the files alone.
+
+- A publisher MUST provide a file torrent for each distinct nonempty file that no known public torrent covers.
+- A publisher that holds the verified bytes SHOULD also add file torrents for files that an existing torrent covers. This joins holders whose original torrents differ. A publisher MAY leave them out. Someone who has the manifest and an existing torrent, but not the files, cannot compute them and can still publish a listing.
+- A holder SHOULD serve the file torrents named in a bundle alongside any original torrent. Both can use one stored copy.
+
+Build a file torrent as follows:
 
 - Use one v2-only torrent with the §6.2 dictionary layout, the lowercase file SHA-256 as the filename and a piece length of 1,048,576 bytes.
 - Include the complete `piece layers` dictionary in the metainfo, empty when appropriate. Include only `info` and `piece layers` at the top level.
 - Reuse index 0 for identical files.
 - For empty files verify the empty digest and materialize locally, omitting them from the mapping. This profile requires at least one nonempty file.
 
-A holder that shares a file through OMD MUST serve its file torrent. This gives every full recovery client at least one format in common.
+When several routes cover a file, a client MAY fetch different files, or retry a failed file, over different routes.
 
-**Existing public torrents.** A bundle SHOULD also map known public torrents that carry the same files, so that their current holders can help unchanged. These can be v1, v2 or hybrid, and a holder MAY serve several torrents from one stored copy. Clients SHOULD support v1 and hybrid routes and MAY fetch different files, or retry a failed file, over different routes. For a v1 route use the full v1 infohash. For hybrid routes validate both identities and layouts. A v1-only exchange cannot substitute for the required v2 test. If the only surviving holders use a format the client lacks, say so. That is different from a missing file.
-
-Reject unsupported layouts before attempting a transfer. Where a piece covers unselected data, require approval for the extra bytes or choose a different route. Never publish unselected data. Treat mapping claims as untrusted until checked against both the manifest and the actual metainfo.
+Reject unsafe or malformed layouts before attempting a transfer. Where a piece covers unselected data, require approval for the extra bytes or choose a different route. Never publish unselected data. Treat mapping claims as untrusted until checked against both the manifest and the actual metainfo.
 
 Before any public lookup or connection for a model torrent, inspect verified metainfo. Reject unsafe paths and inconsistent hybrid layouts. Disable all embedded trackers, WebSeeds and other network hints before passing a torrent to a client. Reject the route if the client cannot enforce this. Never rewrite hashed `info`. For `private=1`, [BEP 27](https://www.bittorrent.org/beps/bep_0027.html) permits only the private tracker and peers it returns. Exclude that torrent from public discovery, DHT, peer exchange and local discovery. An absent private flag still requires policy approval.
 
@@ -411,7 +430,7 @@ A peer can supply one file or many. Verify transfer pieces and then verify the r
 
 ### 6.4 Publish again after the original services disappear
 
-A willing holder can publish a one-row snapshot. Verify the retained manifest and file bytes, check redistribution terms and obtain explicit permission. Rebuild the file torrents from the verified files and reuse any existing public metainfo as extra routes, retaining the original manifest and signatures. Build the evidence bundle and publish its swarm and the available model pieces. Construct the row, publish its chunk, then publish the signed head torrent and update the signed pointer last. Offer the new publisher key through §6.1.
+A willing holder can publish a one-row snapshot. Verify the retained manifest and file bytes, check redistribution terms and obtain explicit permission. Reuse any existing public metainfo, and build file torrents from the verified files as §6.3 describes, retaining the original manifest and signatures. Build the evidence bundle and publish its swarm and the available model pieces. Construct the row, publish its chunk, then publish the signed head torrent and update the signed pointer last. Offer the new publisher key through §6.1.
 
 Other participants can retain and serve the signed evidence, regenerate the index and issue their own heads. They need neither the original publisher's private key nor permission from a registry. Follow the refresh rules in §6.1 while sharing is enabled. Stop local announcements and uploads on withdrawal. No participant can revoke copies already retained by others.
 
@@ -441,7 +460,7 @@ Create a small manifest with at least two required files, a known signing key an
 | --- | --- | --- | --- |
 | **RR-1 · Find** | Compare an online baseline with an isolated run using only surviving peers. Sync before entering a query. Disconnect before typing. | Both searches return the exact manifest ID. No search traffic leaves the device. | A matching name with a different ID cannot satisfy the selection. |
 | **RR-2 · Verify evidence** | Retrieve the original manifest envelope and all referenced claims, mappings and metainfo over BitTorrent from an independent replica. Repeat separately for offline import if supported. | Every referenced ID, signature, role, scope and mapping checks out. | Missing evidence stays unresolved. A substituted envelope fails an exact envelope request. |
-| **RR-3 · Recover** | Start with no local files. Discover the public model swarms via the DHT and recover from peers alone. Trackers and hosted downloads MUST remain blocked. | Every required file matches its path, size and SHA-256 before the generation becomes visible. Record which routes supplied bytes. | Remove one required file from all sources, then test a corrupt copy. Neither run publishes a complete generation. A bundle with no file torrent for a required file is rejected. |
+| **RR-3 · Recover** | Start with no local files. Discover the public model swarms via the DHT and recover from peers alone. Trackers and hosted downloads MUST remain blocked. Run once each with only a v1, a v2 and a hybrid torrent available. | Every required file matches its path, size and SHA-256 before the generation becomes visible. Record which routes supplied bytes. | Remove one required file from all sources, then test a corrupt copy. Neither run publishes a complete generation. A bundle that leaves a required file uncovered is rejected. |
 | **RR-4 · Check origin** | Present the same valid capture with a prior origin pin, with a followed curator observation if supported, and without either. Repeat with an enrolled signer, a known manifest ID and an unknown signer. | The client identifies each source of evidence and applies the §5.2 rules. An unknown signer is labelled as one before the choice and afterwards. | Removing curator trust removes its endorsement. Popularity, successful recovery and accepting an unknown signer never upgrade an unknown origin. |
 | **RR-5 · Start fresh** | Start with empty client and DHT state and no enrolled signers. Supply only a generic numeric DHT routing contact and the query. Withhold publisher keys, catalogs, magnets, model IDs and peer addresses for introductions or files. | Use §6.1 to discover an unfamiliar publisher, search by name, accept the unknown signer after the warning and recover the exact selection through RR-2 to RR-4. Repeat through a different routing contact. Repeat with an independently enrolled signer. | Decline the warning. The client contacts no model swarm. An introducer withholding a key cannot veto another route. No route means discovery unavailable. An offline import cannot pass this test. |
 
@@ -491,7 +510,8 @@ From the repository root with the development dependencies installed, run the [v
 
 ```sh
 uv run python docs/rfcs/vectors/verify_omd_vectors.py
-uv run pytest tests/test_omd_rfc_vectors.py tests/test_omd_exchange.py tests/test_omd_trackerless.py
+uv run pytest tests/test_omd_rfc_vectors.py tests/test_omd_exchange.py tests/test_omd_trackerless.py tests/test_omd_key_hints.py
+uv run --extra bittorrent pytest tests/test_mirror_rendezvous.py -k omd_key_hints
 ```
 
 The [trackerless fixture](../../tests/test_omd_trackerless.py) covers the core design. It derives the meeting-point infohash and the §3.1 example from the public preservation fixture, then follows a signed publisher pointer to the selected files. It checks that:
@@ -500,16 +520,16 @@ The [trackerless fixture](../../tests/test_omd_trackerless.py) covers the core d
 - a user with no enrolled signers is stopped before any file is fetched, and can continue only by accepting the unknown signer
 - a known manifest ID selects that capture and rejects a similarly named decoy
 - a supplied key that signed nothing is rejected
-- an existing torrent works as an extra route, and a bundle without the file torrents is rejected
+- an existing v1 torrent can be the only route to a file, and a bundle that leaves a file uncovered is rejected
 
-It uses in-memory lookups in place of the DHT and swarms. The [exchange test](../../tests/test_omd_exchange.py) covers the optional HTTPS route (Appendix A). The [five vectors](vectors/omd-v1-golden-vectors.json) check encodings that this draft still uses, alongside older records (Appendix D). None of these exercises a live DHT, actual swarm transfer, independent administration or the complete §7 suite.
+That fixture uses in-memory lookups in place of the DHT and swarms. The [key hint tests](../../tests/test_omd_key_hints.py) run the [reference example](examples/omd_key_hints.py) over loopback sockets, including malformed messages. With the optional `bittorrent` extra, a [rendezvous test](../../tests/test_mirror_rendezvous.py) uses it on a local DHT: a reader with no publisher key finds an introducer, receives a key and resolves its signed pointer after a refresh. The [exchange test](../../tests/test_omd_exchange.py) covers the optional HTTPS route (Appendix A). The [five vectors](vectors/omd-v1-golden-vectors.json) check encodings that this draft still uses, alongside older records (Appendix D). None of these exercises the public DHT, actual swarm transfer, independent administration or the complete §7 suite.
 
 ### Questions for implementers
 
-1. Can two independent clients exchange publisher hints using the BEP 10 handshake in §6.1? Measure startup time, diversity of results and behavior under omission or flooding.
+1. Can two independent clients exchange publisher hints using the BEP 10 handshake in §6.1? Measure startup time, diversity of results and behavior under omission or flooding. Compare the work with an HTTP request to the announced port.
 2. Can a home user behind NAT introduce a new listing during the outage? Report which participants had to be reachable, which metadata they retained and how long the listing remained visible.
 3. How do discovery time and traffic grow with 100, 1,000 and 10,000 small publishers, with and without mergers? Is a sample of 256 keys enough?
-4. What percentage of existing public torrents can be reused safely? Measure especially large metainfo, hybrid padding, partial selections and the cost of rebuilding missing file torrents.
+4. What percentage of existing public torrents can be reused safely? Measure especially large metainfo, hybrid padding, partial selections and the cost of adding file torrents.
 5. How should new readers obtain withdrawal history and compare conflicting sources? Measure the cost of refreshing separate offers without changing stable search rows.
 6. Do people understand what accepting an unknown signer means? Test your client with someone who has never used a model hub.
 
