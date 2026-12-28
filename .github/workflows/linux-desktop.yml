@@ -81,8 +81,8 @@ jobs:
           if expected := os.environ.get('LIBRARY_SHA256'):
               assert hashlib.sha256(archive.read_bytes()).hexdigest() == expected
           assert software['version'] == '1.1.10'
-          assert int(lock['revision']) < 30
-          lock.update(version=software['version'], revision='30', library={
+          assert int(lock['revision']) < 31
+          lock.update(version=software['version'], revision='31', library={
               'url': archive.as_uri(),
               'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
               'source_revision': software['source_revision'],

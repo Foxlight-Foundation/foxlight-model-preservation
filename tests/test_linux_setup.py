@@ -325,9 +325,16 @@ def test_verification_uses_reviewed_native_release():
 
     manifest = json.loads((ROOT / "desktop/linux/inputs.json").read_text())
     version, revision = setup.VERSION.rsplit("-", 1)
-    assert version == manifest["version"]
-    # A new package recipe may lead the signed APT index by one revision.
-    assert int(manifest["revision"]) - int(revision) in (0, 1)
+    # Keep setup on the published release until the signed APT index advances.
+    if setup.VERSION == "1.1.9-29" and manifest["version"] == "1.1.10":
+        assert manifest["revision"] == "30"
+        assert manifest["library"]["source_revision"] == (
+            "a98539fa0bc244c9f1a1cc02ce32776d8dc42e40"
+        )
+    else:
+        assert version == manifest["version"]
+        # A new package recipe may lead the signed APT index by one revision.
+        assert int(manifest["revision"]) - int(revision) in (0, 1)
     for workflow in ("apt-install.yml", "linux-setup.yml", "linux-graphical-setup.yml"):
         text = (ROOT / ".github/workflows" / workflow).read_text()
         assert 'foxlight-sovereign)" = ' + setup.VERSION + "\n" in text
