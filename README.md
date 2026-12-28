@@ -252,15 +252,18 @@ censorship resistance for at-risk users.
 
 ## Install
 
-Python 3.11+ on Linux or an Apple silicon Mac (Intel Macs are
-[not supported](docs/installation.md)), with an authenticated Python/uv toolchain. Use the
-[0.41.0 installation archive](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/v0.41.0)
-and its detached attestation bundle. [Verify it first](docs/installation.md),
-extract it, then install into a new directory:
+For the Sovereign app, [download the desktop installer](https://sovereign.foxlight.ai/download/).
+To use Sovereign inside Skulk, [install the capability](docs/sovereign-in-skulk.md).
+
+For the standalone Python command-line tools, use Python 3.11 or later on
+Linux or an Apple silicon Mac. Download the
+[Core 1.1.1 installation archive](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/v1.1.1)
+and its detached attestation bundle. [Verify the archive](docs/installation.md)
+before extracting it, then install into a new directory:
 
 ```sh
-python3 install.py --directory "$HOME/sovereign-0.41.0"
-"$HOME/sovereign-0.41.0/bin/model-preserve" --help
+python3 install.py --directory "$HOME/sovereign-1.1.1"
+"$HOME/sovereign-1.1.1/bin/model-preserve" --help
 ```
 
 The archive contains the exact package wheel, source, hash-locked dependencies
