@@ -53,7 +53,7 @@ docker pull ghcr.io/foxlight-foundation/sovereign-mirror:1.1.2
 gh attestation verify oci://ghcr.io/foxlight-foundation/sovereign-mirror:1.1.2 \
   --repo Foxlight-Foundation/foxlight-model-preservation \
   --signer-workflow Foxlight-Foundation/foxlight-model-preservation/.github/workflows/mirror-image.yml \
-  --source-ref refs/tags/v1.1.1 --deny-self-hosted-runners
+  --source-ref refs/tags/v1.1.2 --deny-self-hosted-runners
 ```
 
 To pin exactly what you verified, set
