@@ -1,0 +1,34 @@
+name: RFC-001 feedback
+description: Ask a question, suggest a change, or share a test result for Open Model Discovery.
+title: "RFC-001 feedback — "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reviewing [Open Model Discovery](https://docs.foxlight.ai/rfcs/open-model-discovery/). A short question is welcome. You can leave the other fields blank.
+
+        **This issue will be public.** For suspected vulnerabilities, follow the [security reporting instructions](https://github.com/Foxlight-Foundation/foxlight-model-preservation/security/policy). Leave out private data, keys, and credentials.
+  - type: textarea
+    id: feedback
+    attributes:
+      label: Feedback
+      description: What would you like to ask, clarify, change, or test?
+      placeholder: What should the client show if it finds a model but no one has the tokenizer?
+    validations:
+      required: true
+  - type: input
+    id: section
+    attributes:
+      label: Section or scenario
+      placeholder: "§1, recovering a model with missing files"
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested change or test result
+      description: If you have a proposal or tried an implementation, share the wording, example, or outcome here.
+  - type: input
+    id: draft
+    attributes:
+      label: Draft reviewed
+      description: A draft number or link helps us follow the discussion as the proposal evolves.
+      placeholder: Draft 0.3
