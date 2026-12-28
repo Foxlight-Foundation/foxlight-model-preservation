@@ -309,18 +309,16 @@ The manifest signer authenticates the capture. The catalog publisher is responsi
 
 #### Accepting an unknown signer
 
-Someone opening a client for the first time has enrolled nobody. They MUST be able to continue. They also need to know what they are accepting.
+Someone opening a client for the first time has enrolled nobody. They MUST be able to continue. They also need to know what they are accepting. The rules below cover what the user must learn and what their choice means. Wording, layout and presentation are up to each client.
 
-- **Say what is unknown.** Before the choice, the client MUST show the signer's key ID, the claimed origin and revision, the files and the total size. It MUST say that nobody the user trusts has confirmed this capture. It MUST explain that matching hashes prove these are the files this signer listed. They do not prove that the files are genuine or safe.
+- **Say what is unknown.** Before the choice, the client MUST show the signer's key ID, the claimed origin and revision, the files and the total size. It MUST make clear that nobody the user trusts has confirmed this capture, and that matching hashes tie the files to this signer's list without showing that they are genuine or safe.
 - **Help the user compare.** The client SHOULD show other captures it knows with the same name or claimed origin. It SHOULD warn about file formats that can run code when loaded, such as Python pickle. It MAY show how many catalogs list the capture. It MUST NOT present that number as an endorsement, because one person can create many keys.
 - **Ask about this capture only.** Accepting MUST be a separate, unselected choice for one manifest ID. A search, a click on a result or an unattended job MUST NOT count. Accepting does not enroll the signer and does not carry over to anything else they signed.
 - **Respect earlier decisions.** This choice MUST NOT override a signer the user has revoked.
 - **Allow local policy.** An administrator MAY turn this choice off on devices they manage.
-- **Keep the record.** Save the basis with the copy and keep showing it. A copy accepted this way stays marked “unknown signer” until the user enrolls the signer or confirms the ID. If the user shares it, their listing MUST NOT claim that the origin was confirmed.
+- **Keep the record.** Save the basis with the copy and keep showing it. A copy accepted this way remains identifiable as coming from an unknown signer until the user enrolls the signer or confirms the ID. If the user shares it, their listing MUST NOT claim that the origin was confirmed.
 
 An implementation of Preservation v1 can express the last two bases as a trust profile that holds the bundle's verified signer keys and is used for this one manifest.
-
-**Warning text a client might use:** “You don't know who signed this. We can check that every file matches what they listed. We can't tell you whether it's the real model or whether it's safe. Download it anyway?”
 
 If the user declines, keep the result and its evidence and report that recovery stopped at their decision. If a route fails, report what was unreachable. If bytes disagree, reject that candidate and try another authorized copy. Preserve the user's existing verified generation on every failure.
 
@@ -513,7 +511,7 @@ It uses in-memory lookups in place of the DHT and swarms. The [exchange test](..
 3. How do discovery time and traffic grow with 100, 1,000 and 10,000 small publishers, with and without mergers? Is a sample of 256 keys enough?
 4. What percentage of existing public torrents can be reused safely? Measure especially large metainfo, hybrid padding, partial selections and the cost of rebuilding missing file torrents.
 5. How should new readers obtain withdrawal history and compare conflicting sources? Measure the cost of refreshing separate offers without changing stable search rows.
-6. Do people understand the unknown-signer warning? Test it with someone who has never used a model hub.
+6. Do people understand what accepting an unknown signer means? Test your client with someone who has never used a model hub.
 
 ### How to contribute
 
