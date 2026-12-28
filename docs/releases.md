@@ -29,7 +29,7 @@ package named like these projects is not from this repository.
 ## Sovereign in Skulk
 
 The [Skulk Store](https://apps.foxlight.ai/capabilities/foxlight.model-preservation/)
-offers Sovereign **1.1.8** as `foxlight.model-preservation`. Use the Store
+offers Sovereign **1.1.10** as `foxlight.model-preservation`. Use the Store
 on a compatible host to install and update it. The capability uses the
 preservation service supplied by Skulk. Installing it does not update Skulk
 or install a standalone app. See [Use Sovereign in Skulk](sovereign-in-skulk.md)

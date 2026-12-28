@@ -4,15 +4,15 @@ Sovereign helps you find a model, keep its complete files, and recover them if
 their original host disappears. You do not need Skulk, an account or a GPU to
 keep or recover a model. Running it later needs a compatible model application.
 
-These instructions cover Sovereign 1.1.9 on Mac (build 43), Windows (build 22)
-and Linux (revision 29). Each includes Core 1.1.1 and Library 1.1.9.
+These instructions cover Sovereign 1.1.10 on Mac (build 44), Windows (build 23)
+and Linux (revision 30). Each includes Core 1.1.2 and Library 1.1.10.
 Older installers may have different controls. The independent [Python desktop profile](installation.md#select-the-independent-desktop-profile)
 is also available without a native app or Skulk.
 
 ## Install and open
 
 - **Apple silicon Mac:** download the DMG from the
-  [public Mac release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.1.9-build43),
+  [public Mac release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.1.10-build44),
   open it, drag **Sovereign** to **Applications**, then open Sovereign normally.
   macOS checks the app's Developer ID and notarization. See
   [Mac installation](macos-distribution.md) for supported systems and independent
@@ -20,7 +20,7 @@ is also available without a native app or Skulk.
   13 or later. The bundled BitTorrent component targets macOS 14 or later.
   Use macOS 14 or later for Pirate Face swarm downloads and sharing.
 - **Windows 11, x64 (build 22000 or later):** download the MSI from the
-  [public Windows release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.1.9-build22),
+  [public Windows release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.1.10-build23),
   open it, then start **Sovereign** from the Start menu. It installs for your
   account only, with no administrator prompt, and Windows shows **FoxlightAI
   Inc** as the publisher. See [Windows installation](windows-distribution.md)
