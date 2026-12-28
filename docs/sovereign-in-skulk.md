@@ -8,9 +8,10 @@ live on its own computer and drive.
 ## Before you install
 
 Use the [Skulk Store](https://apps.foxlight.ai/capabilities/foxlight.model-preservation/)
-to install Sovereign 1.1.8. We recommend Skulk 2.6 or later on every computer
-in the cluster. Choosing where the Library lives and starting saved models
-from another computer both need it. The package itself accepts Skulk
+to install Sovereign 1.1.10. Use Skulk 2.6.1 or later on every computer in
+the cluster to save newer OpenFace archives. Skulk provides the service
+that checks these archives. Updating the capability alone leaves that
+service unchanged. The package itself accepts Skulk
 `>=2.0.3,<3` and runs on Apple silicon Macs, Linux x86-64 and ARM64 (glibc 2.34
 or newer) and Windows x64.
 
@@ -65,7 +66,7 @@ upstream model authorship or permission to redistribute it.
 
 ## Find a model and use it in Skulk
 
-These steps are for Sovereign 1.1.8 with Skulk 2.6 or later. Earlier versions
+These steps are for Sovereign 1.1.10 with Skulk 2.6 or later. Earlier versions
 lack some of these choices.
 
 After you choose sources, opening **Find** refreshes the shared Foxlight catalog

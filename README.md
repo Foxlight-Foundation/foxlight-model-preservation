@@ -25,12 +25,12 @@ No Skulk, hosted account, GPU or manual Python setup is required by the native a
 New here? Follow [your first model with Sovereign](docs/getting-started.md):
 install, find, preserve, send a kit and recover on another computer.
 
-- **Mac (Apple silicon):** [download Sovereign 1.1.9 build 43](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.1.9-build43),
+- **Mac (Apple silicon):** [download Sovereign 1.1.10 build 44](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.1.10-build44),
   open the DMG and drag **Sovereign** to **Applications**. The app requires
   macOS 13 or later. For Pirate Face swarm downloads and BitTorrent sharing,
   use macOS 14 or later.
   [Verification and installation](docs/macos-distribution.md).
-- **Windows 11 (x64):** [download Sovereign 1.1.9 build 22](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.1.9-build22),
+- **Windows 11 (x64):** [download Sovereign 1.1.10 build 23](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.1.10-build23),
   open the MSI and start **Sovereign** from the Start menu. It installs for
   your account only and is signed by FoxlightAI Inc.
   [Verification and installation](docs/windows-distribution.md).
@@ -72,9 +72,9 @@ licence before redistributing it.
 
 The [independent Library](docs/sovereign-desktop.md) also supports signed catalog
 browsing, independent source following and offline search. The public Library
-1.1.9 installation archive includes Core 1.1.1 and the independent interface.
+1.1.10 installation archive includes Core 1.1.2 and the independent interface.
 For the independent interface, authenticate and extract the
-[Library 1.1.9 archive](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/library-v1.1.9),
+[Library 1.1.10 archive](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/library-v1.1.10),
 then select its desktop profile:
 
 ```sh
@@ -85,22 +85,23 @@ python3 install.py --directory "$HOME/sovereign-desktop" \
 
 This Python installation path needs Python 3.13+ and uv. Follow the
 [verification and offline installation guide](docs/installation.md) before
-executing the helper. The 1.1.9 desktop profile offers first-launch choices for **Browse public models**,
+executing the helper. The 1.1.10 desktop profile offers first-launch choices for **Browse public models**,
 **Open a recovery kit** and **Open a sharing file**, with reusable **Getting started** help.
 **Share** separates a kit to send from public-mirror review; **Recovery instructions**
 provides the saved copy’s public verification identifiers for separate comparison. No Skulk or managed SDK is required.
 
 ## Sovereign releases
 
-- **Sovereign 1.1.9** for Mac (build 43), Windows (build 22) and Linux
-  (revision 29) includes Library 1.1.9 and Core 1.1.1. The graphical and
-  terminal Ubuntu installers both install revision 29. This release replaces
-  1.0.0, whose Find page could stay on "Loading" on slower computers. Upgrading
-  keeps your saved copies.
+- **Sovereign 1.1.10** for Mac (build 44), Windows (build 23) and Linux
+  (revision 30) includes Library 1.1.10 and Core 1.1.2. The graphical and
+  terminal Ubuntu installers both install revision 30. Sovereign can now
+  verify newer OpenFace archives with nested folders and larger pieces.
+  Upgrading keeps your saved copies.
 - **[Sovereign in Skulk](docs/sovereign-in-skulk.md)** is available separately
-  as capability 1.1.8. Skulk supplies the preservation service in that mode.
+  as capability 1.1.10. For the same OpenFace fix in Skulk, update the
+  host to Skulk 2.6.1 as well.
 
-- **Library 1.1.9** includes Core 1.1.1 in its independent desktop profile.
+- **Library 1.1.10** includes Core 1.1.2 in its independent desktop profile.
 - **Library 0.38.1** includes Core 0.41.1 in its independent desktop profile.
   It keeps Pirate Face file lists complete when torrents include padding,
   reuses connected peers across files and explains what sharing exposes.

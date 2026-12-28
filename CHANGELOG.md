@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## Sovereign desktop 1.1.10
+
+- Mac build 44, Windows build 23 and Linux revision 30 include Library 1.1.10
+  and Core 1.1.2. Both Ubuntu installers select revision 30.
+
 ## 1.1.2
 
 - Sovereign can check newer OpenFace archives with numbered padding, nested
