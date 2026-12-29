@@ -8,7 +8,7 @@ Foxlight proposes an open standard for checking model files before an inference 
 
 Any publisher, converter or runtime can implement these checks offline. **PMF-Verify is optional.** It carries the same evidence in a [Portable Model Format archive (RFC-002)](https://docs.foxlight.ai/rfcs/portable-model-format/). A standalone directory and its signed records are sufficient for Verify-Before-Load.
 
-[Example](#1-follow-a-conversion) · [Releases](#3-publisher-releases) · [Derivations](#4-derivation-receipts) · [Policy](#7-runtime-policy) · [PMF-Verify](#9-optional-pmf-verify-profile) · [Test vector](#11-test-an-implementation) · [Schema](#appendix-a-normative-json-schema)
+[Example](#1-follow-a-conversion) · [Releases](#3-publisher-releases) · [DSSE envelope](#dsse-envelope) · [Derivations](#4-derivation-receipts) · [Policy](#7-runtime-policy) · [PMF-Verify](#9-optional-pmf-verify-profile) · [CLI examples](#cli-examples) · [Test vector](#11-test-an-implementation) · [Schema](#appendix-a-normative-json-schema)
 
 ## 1. Follow a conversion
 
@@ -73,7 +73,24 @@ A publisher binds its `publisher_id`, model name, version, license identifier an
 }
 ```
 
-Store the [DSSE envelope](../schemas/Envelope.json) at `.pmf/verified-release.json` or pass it separately. The directory name is a convention for sidecar metadata. A standalone release needs no PMF manifest.
+### DSSE envelope
+
+Here is the signed envelope for the release above. Decode `payload` from base64 to recover the exact canonical JSON bytes. The signature covers those bytes and the `payloadType` using DSSE pre-authentication encoding. Use `keyid` to look up an independently enrolled key.
+
+```json
+{
+  "payload": "eyJhbm5vdGF0aW9ucyI6e30sImZpbGVzIjpbeyJtZXJrbGUiOm51bGwsInBhdGgiOiJtb2RlbC5nZ3VmIiwicm9sZSI6IndlaWdodHMiLCJzaGEyNTYiOiI5M2Q2YjFlYjdiNmJjYTU2YTRlM2M3MmVlOTEwNDk0NWMyNzk0MWZhZDZiYzQwMWQwYWEyZDY2NmJiYzhlNThmIiwic2l6ZSI6MTd9LHsibWVya2xlIjpudWxsLCJwYXRoIjoiTElDRU5TRSIsInJvbGUiOiJsaWNlbnNlIiwic2hhMjU2IjoiZDg2YzcwY2E0YzAwZjgzZWE2ZDc5Y2Q5NzQ2ZjJjZjkxNWE2MjY4ZmI1NmQzNmQ1MTE0YTU2ZDg2ZWEwMjNhNCIsInNpemUiOjIwfV0sImxpY2Vuc2VfaWQiOiJBcGFjaGUtMi4wIiwibW9kZWxfbmFtZSI6IkV4YW1wbGUiLCJwdWJsaXNoZXJfaWQiOiJleGFtcGxlLWxhYiIsInJlcXVpcmVkX2ZlYXR1cmVzIjpbXSwic2NoZW1hX3ZlcnNpb24iOiJwbWYucHVibGlzaGVyLXJlbGVhc2UudjEiLCJ2ZXJzaW9uIjoiMSJ9",
+  "payloadType": "application/vnd.pmf.publisher-release.v1+json",
+  "signatures": [
+    {
+      "keyid": "ed25519:cf53529b14aa00f3829d16f89960e180c72d2afc38e2b7b2f61b6be39f8d88f7",
+      "sig": "kl9v7vUZJB2LwApfUGL8mIJRNdvCR/ahqAv29AP/idwrUNL0nosN0mZQlEGQM59tBY2C1qZrOohaG2kvOIPbAg=="
+    }
+  ]
+}
+```
+
+Store the envelope at `.pmf/verified-release.json` or pass it separately. A standalone release needs no PMF manifest. The [DSSE envelope schema](../schemas/Envelope.json) checks the structure of the outer record. Signature verification and the payload rules in §2 still apply.
 
 ## 4. Derivation receipts
 
@@ -205,7 +222,71 @@ A verifier can check only the declared selection. A runtime must control implici
 
 The [downloadable conformance vector](../../examples/conformance/verified-weights-v1.json) contains synthetic file bytes, public verification keys, the original envelopes and decoded payloads. The files are small placeholders. No inference engine or model download is needed.
 
-Decode each `files_base64` entry into its own release or derivation directory. Use the supplied policy only for this fixture. Run each check independently.
+### CLI examples
+
+Run these commands from the root of the [reference implementation](../../src/foxlight_model_preservation/verifier.py) checkout with `uv` installed. The first block creates a new `verified-example` directory from the bundled test vector. Use its policy and public keys only for this fixture.
+
+```bash
+uv run python - <<'PY'
+import base64
+import json
+from pathlib import Path
+
+vector = json.loads(Path("examples/conformance/verified-weights-v1.json").read_bytes())
+root = Path("verified-example")
+root.mkdir()
+(root / "policy.json").write_text(json.dumps(vector["policy"]))
+for label in ("release", "derivation"):
+    record = vector[label]
+    directory = root / label
+    directory.mkdir()
+    for name in ("model.gguf", "LICENSE"):
+        data = base64.b64decode(record["files_base64"][name], validate=True)
+        (directory / name).write_bytes(data)
+    (root / (label + ".json")).write_text(json.dumps(record["envelope"]))
+PY
+```
+
+**Verify the publisher’s release.** The result should identify `example-lab` and report two verified files totaling 37 bytes.
+
+```bash
+uv run model-preserve verify-runtime \
+  --model-dir verified-example/release \
+  --policy verified-example/policy.json \
+  --envelope verified-example/release.json
+```
+
+**Verify the conversion.** Supply the converter’s envelope and the original signed release. Check that `converter_id` is `example-converter` and `authenticated_parent_publishers` contains `example-lab`. The 41 verified bytes belong to the conversion.
+
+```bash
+uv run model-preserve verify-runtime \
+  --model-dir verified-example/derivation \
+  --policy verified-example/policy.json \
+  --envelope verified-example/derivation.json \
+  --parent-envelope verified-example/release.json
+```
+
+**Try a missing parent.** Omit the last argument. The enforcing policy should return `decision: deny` and `reason_code: unverified_artifact` with exit status 2.
+
+```bash
+uv run model-preserve verify-runtime \
+  --model-dir verified-example/derivation \
+  --policy verified-example/policy.json \
+  --envelope verified-example/derivation.json
+```
+
+### Check a restored PMF capture
+
+For a restored archive with the [optional profile](#9-optional-pmf-verify-profile), use your own policy and trusted IDs. Set `CAPTURE_ID` to the outer PMF manifest ID and `OUTPUT_ID` to the inner release or derivation ID. The verifier reads the signed records from the bound documents.
+
+```bash
+uv run model-preserve verify-runtime \
+  --model-dir restored --policy policy.json \
+  --pmf-capture-id "$CAPTURE_ID" \
+  --expected-manifest-id "$OUTPUT_ID"
+```
+
+### Expected results
 
 | Test | Expected result in enforce mode |
 | --- | --- |
@@ -229,7 +310,38 @@ The expected derivation ID is
 aeea4ad1c90fac9170f0e3eb9455f4ee7839adb06b37b92a415fa47eac2763fe
 ```
 
-The [reference verifier](../../src/foxlight_model_preservation/verifier.py) and [CLI examples](../verified-weights-standard.md) exercise the proposed checks. A second implementation and an integrated engine enforcing the verified selection would provide further interoperability evidence.
+### Sign your own files
+
+Review all files in `original` and `converted` first. Keep private keys, parent releases and the operator policy outside those directories. These examples assume the publisher and converter each have a passphrase-protected signing key and have enrolled their public keys in the verifier’s policy. Each signing command prompts for the corresponding passphrase.
+
+```bash
+uv run model-preserve release-sign \
+  --model-dir original --publisher-id example-lab \
+  --model-name Example --version 1 \
+  --license-id Apache-2.0 --key publisher.pem
+```
+
+The converter sets `PARENT_ID` to the authenticated release ID. The converter signs a claim about that parent and its own output.
+
+```bash
+uv run model-preserve derivation-sign \
+  --model-dir converted --converter-id example-converter \
+  --model-name Example-Q4 --parent-manifest-id "$PARENT_ID" \
+  --parent-publisher-id example-lab --transform-kind quantization \
+  --transform-tool local-converter --license-id Apache-2.0 \
+  --key converter.pem
+```
+
+Set `OUTPUT_ID` to the expected derivation ID. Verify the output under an independently configured policy. For multiple parents, repeat `--parent-envelope` in receipt order.
+
+```bash
+uv run model-preserve verify-runtime \
+  --model-dir converted --policy policy.json \
+  --parent-envelope original/.pmf/verified-release.json \
+  --expected-manifest-id "$OUTPUT_ID"
+```
+
+Exit status 0 includes observation and disabled verification. Check the receipt’s mode, decision, authority and identity before loading. Treat missing or unreadable output as a failed check. A successful check cannot prevent later file changes.
 
 ## 12. Review this draft
 

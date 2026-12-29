@@ -324,10 +324,16 @@ def test_global_profile_requires_all_members_and_independent_authority(tmp_path:
 
 def test_rfc_examples_match_signed_payloads_and_profile() -> None:
     text = Path("docs/rfcs/0003-open-verified-weights.md").read_text(encoding="utf-8")
-    release, derived, profile = [
+    release, envelope, derived, profile = [
         json.loads(block.split("\n```", 1)[0]) for block in text.split("```json\n")[1:]
     ]
     assert release == RELEASE["payload"] and derived == DERIVED["payload"]
+    assert envelope == RELEASE["envelope"]
+    assert base64.b64decode(envelope["payload"], validate=True) == canonical_bytes(
+        release
+    )
+    envelope_schema = json.loads(Path("docs/schemas/Envelope.json").read_bytes())
+    Draft202012Validator(envelope_schema).validate(envelope)
     assert RELEASE["manifest_id"] in text and DERIVED["manifest_id"] in text
     Draft202012Validator(SCHEMA).validate(profile)
     assert profile["profile_id"] == PMF_VERIFY_PROFILE
