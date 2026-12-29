@@ -1,0 +1,135 @@
+{
+  "description": "Synthetic byte fixtures only. The public keys apply only to this example. The private keys were discarded.",
+  "policy": {
+    "schema_version": "pmf.runtime-policy.v1",
+    "mode": "enforce",
+    "policy_version": 1,
+    "publisher_roots": {
+      "example-lab": {
+        "schema_version": "foxlight.model-preservation.trust.v1",
+        "keys": [
+          {
+            "key_id": "ed25519:cf53529b14aa00f3829d16f89960e180c72d2afc38e2b7b2f61b6be39f8d88f7",
+            "public_key": "uUz2fEoteOIcMHOu4H8tg1IFuM1HXbiT6Ij7zjGMhIY="
+          }
+        ],
+        "threshold": 1,
+        "revoked_keys": [],
+        "as_of": "2026-12-28"
+      }
+    },
+    "converter_roots": {
+      "example-converter": {
+        "schema_version": "foxlight.model-preservation.trust.v1",
+        "keys": [
+          {
+            "key_id": "ed25519:8c1b23c5a4a3e3868419fd9fad5204a265717702a2754358d6a3991dfc4efbfb",
+            "public_key": "18ftd4Bkjiq+N2orng6dhJd3QhUqALFSzgi8VPbbugc="
+          }
+        ],
+        "threshold": 1,
+        "revoked_keys": [],
+        "as_of": "2026-12-28"
+      }
+    },
+    "owner_capture_roots": [],
+    "allow_derivations": true,
+    "allow_owner_captures": false,
+    "revoked_manifest_ids": [],
+    "revoked_key_ids": [],
+    "reject_unlisted_files": true
+  },
+  "release": {
+    "files_base64": {
+      "model.gguf": "U3ludGhldGljIHNvdXJjZQo=",
+      "LICENSE": "UHVibGljIGZpeHR1cmUgb25seQo="
+    },
+    "manifest_id": "4204ff9c6583d704dc3f05efd9da92a7984556d4bded7075d834d7d95a68971a",
+    "envelope": {
+      "payload": "eyJhbm5vdGF0aW9ucyI6e30sImZpbGVzIjpbeyJtZXJrbGUiOm51bGwsInBhdGgiOiJtb2RlbC5nZ3VmIiwicm9sZSI6IndlaWdodHMiLCJzaGEyNTYiOiI5M2Q2YjFlYjdiNmJjYTU2YTRlM2M3MmVlOTEwNDk0NWMyNzk0MWZhZDZiYzQwMWQwYWEyZDY2NmJiYzhlNThmIiwic2l6ZSI6MTd9LHsibWVya2xlIjpudWxsLCJwYXRoIjoiTElDRU5TRSIsInJvbGUiOiJsaWNlbnNlIiwic2hhMjU2IjoiZDg2YzcwY2E0YzAwZjgzZWE2ZDc5Y2Q5NzQ2ZjJjZjkxNWE2MjY4ZmI1NmQzNmQ1MTE0YTU2ZDg2ZWEwMjNhNCIsInNpemUiOjIwfV0sImxpY2Vuc2VfaWQiOiJBcGFjaGUtMi4wIiwibW9kZWxfbmFtZSI6IkV4YW1wbGUiLCJwdWJsaXNoZXJfaWQiOiJleGFtcGxlLWxhYiIsInJlcXVpcmVkX2ZlYXR1cmVzIjpbXSwic2NoZW1hX3ZlcnNpb24iOiJwbWYucHVibGlzaGVyLXJlbGVhc2UudjEiLCJ2ZXJzaW9uIjoiMSJ9",
+      "payloadType": "application/vnd.pmf.publisher-release.v1+json",
+      "signatures": [
+        {
+          "keyid": "ed25519:cf53529b14aa00f3829d16f89960e180c72d2afc38e2b7b2f61b6be39f8d88f7",
+          "sig": "kl9v7vUZJB2LwApfUGL8mIJRNdvCR/ahqAv29AP/idwrUNL0nosN0mZQlEGQM59tBY2C1qZrOohaG2kvOIPbAg=="
+        }
+      ]
+    },
+    "payload": {
+      "annotations": {},
+      "files": [
+        {
+          "merkle": null,
+          "path": "model.gguf",
+          "role": "weights",
+          "sha256": "93d6b1eb7b6bca56a4e3c72ee9104945c27941fad6bc401d0aa2d666bbc8e58f",
+          "size": 17
+        },
+        {
+          "merkle": null,
+          "path": "LICENSE",
+          "role": "license",
+          "sha256": "d86c70ca4c00f83ea6d79cd9746f2cf915a6268fb56d36d5114a56d86ea023a4",
+          "size": 20
+        }
+      ],
+      "license_id": "Apache-2.0",
+      "model_name": "Example",
+      "publisher_id": "example-lab",
+      "required_features": [],
+      "schema_version": "pmf.publisher-release.v1",
+      "version": "1"
+    }
+  },
+  "derivation": {
+    "files_base64": {
+      "model.gguf": "U3ludGhldGljIGNvbnZlcnNpb24K",
+      "LICENSE": "UHVibGljIGZpeHR1cmUgb25seQo="
+    },
+    "manifest_id": "aeea4ad1c90fac9170f0e3eb9455f4ee7839adb06b37b92a415fa47eac2763fe",
+    "envelope": {
+      "payload": "eyJhbm5vdGF0aW9ucyI6e30sImNvbnZlcnRlcl9pZCI6ImV4YW1wbGUtY29udmVydGVyIiwiZmlsZXMiOlt7Im1lcmtsZSI6bnVsbCwicGF0aCI6Im1vZGVsLmdndWYiLCJyb2xlIjoid2VpZ2h0cyIsInNoYTI1NiI6IjU5NjM2N2IzZjU2ZmRhYmYzMWE2OTE4N2NlMTRiZjE5NmQ3ZmU4ZDE1MWExMDViN2MyZWY5ZDk2ZTg2MmUxZjAiLCJzaXplIjoyMX0seyJtZXJrbGUiOm51bGwsInBhdGgiOiJMSUNFTlNFIiwicm9sZSI6ImxpY2Vuc2UiLCJzaGEyNTYiOiJkODZjNzBjYTRjMDBmODNlYTZkNzljZDk3NDZmMmNmOTE1YTYyNjhmYjU2ZDM2ZDUxMTRhNTZkODZlYTAyM2E0Iiwic2l6ZSI6MjB9XSwibGljZW5zZV9pZCI6IkFwYWNoZS0yLjAiLCJtb2RlbF9uYW1lIjoiRXhhbXBsZS1RNCIsInBhcmVudHMiOlt7Im1hbmlmZXN0X2lkIjoiNDIwNGZmOWM2NTgzZDcwNGRjM2YwNWVmZDlkYTkyYTc5ODQ1NTZkNGJkZWQ3MDc1ZDgzNGQ3ZDk1YTY4OTcxYSIsInB1Ymxpc2hlcl9pZCI6ImV4YW1wbGUtbGFiIiwicmVsYXRpb25zaGlwIjoiYmFzZS1tb2RlbCJ9XSwicmVxdWlyZWRfZmVhdHVyZXMiOltdLCJzY2hlbWFfdmVyc2lvbiI6InBtZi5kZXJpdmF0aW9uLXJlY2VpcHQudjEiLCJ0cmFuc2Zvcm1fa2luZCI6InF1YW50aXphdGlvbiIsInRyYW5zZm9ybV9wYXJhbWV0ZXJzIjp7fSwidHJhbnNmb3JtX3Rvb2wiOiJzeW50aGV0aWMtZXhhbXBsZSJ9",
+      "payloadType": "application/vnd.pmf.derivation-receipt.v1+json",
+      "signatures": [
+        {
+          "keyid": "ed25519:8c1b23c5a4a3e3868419fd9fad5204a265717702a2754358d6a3991dfc4efbfb",
+          "sig": "jDm47jBKamBypXg+gZuQscuWFPGHCUCcE1mQ0VSOanAJGUI91Wu9K0kAWU9jZ4XIZ6ZJ9pUPw2KgpkTKcbWjBg=="
+        }
+      ]
+    },
+    "payload": {
+      "annotations": {},
+      "converter_id": "example-converter",
+      "files": [
+        {
+          "merkle": null,
+          "path": "model.gguf",
+          "role": "weights",
+          "sha256": "596367b3f56fdabf31a69187ce14bf196d7fe8d151a105b7c2ef9d96e862e1f0",
+          "size": 21
+        },
+        {
+          "merkle": null,
+          "path": "LICENSE",
+          "role": "license",
+          "sha256": "d86c70ca4c00f83ea6d79cd9746f2cf915a6268fb56d36d5114a56d86ea023a4",
+          "size": 20
+        }
+      ],
+      "license_id": "Apache-2.0",
+      "model_name": "Example-Q4",
+      "parents": [
+        {
+          "manifest_id": "4204ff9c6583d704dc3f05efd9da92a7984556d4bded7075d834d7d95a68971a",
+          "publisher_id": "example-lab",
+          "relationship": "base-model"
+        }
+      ],
+      "required_features": [],
+      "schema_version": "pmf.derivation-receipt.v1",
+      "transform_kind": "quantization",
+      "transform_parameters": {},
+      "transform_tool": "synthetic-example"
+    }
+  }
+}

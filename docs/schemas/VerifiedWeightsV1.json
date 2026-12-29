@@ -1,0 +1,813 @@
+{
+  "$defs": {
+    "ChunkMerkleProof": {
+      "additionalProperties": false,
+      "description": "Domain-separated SHA-256 binary Merkle root over fixed-size chunks.",
+      "properties": {
+        "algorithm": {
+          "const": "sha256-merkle-v1",
+          "default": "sha256-merkle-v1",
+          "title": "Algorithm",
+          "type": "string"
+        },
+        "chunk_count": {
+          "maximum": 10000000,
+          "minimum": 1,
+          "title": "Chunk Count",
+          "type": "integer"
+        },
+        "chunk_size": {
+          "maximum": 67108864,
+          "minimum": 65536,
+          "title": "Chunk Size",
+          "type": "integer"
+        },
+        "root": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Root",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunk_size",
+        "chunk_count",
+        "root"
+      ],
+      "title": "ChunkMerkleProof",
+      "type": "object"
+    },
+    "DerivationParent": {
+      "additionalProperties": false,
+      "description": "Exact upstream parent bound into a signed derivation receipt.",
+      "properties": {
+        "manifest_id": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Manifest Id",
+          "type": "string"
+        },
+        "publisher_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Publisher Id",
+          "type": "string"
+        },
+        "relationship": {
+          "default": "base-model",
+          "enum": [
+            "base-model",
+            "merged-parent",
+            "adapter-base"
+          ],
+          "title": "Relationship",
+          "type": "string"
+        }
+      },
+      "required": [
+        "manifest_id",
+        "publisher_id"
+      ],
+      "title": "DerivationParent",
+      "type": "object"
+    },
+    "DerivationReceipt": {
+      "additionalProperties": false,
+      "description": "Signed transformation record for quantizations, conversions, or fine-tunes.",
+      "properties": {
+        "annotations": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Annotations",
+          "type": "object"
+        },
+        "converter_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Converter Id",
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/VerifiedFileEntry"
+          },
+          "maxItems": 100000,
+          "minItems": 1,
+          "title": "Files",
+          "type": "array"
+        },
+        "license_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "License Id",
+          "type": "string"
+        },
+        "model_name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Model Name",
+          "type": "string"
+        },
+        "parents": {
+          "items": {
+            "$ref": "#/$defs/DerivationParent"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Parents",
+          "type": "array"
+        },
+        "required_features": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 100,
+          "title": "Required Features",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "pmf.derivation-receipt.v1",
+          "default": "pmf.derivation-receipt.v1",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "transform_kind": {
+          "enum": [
+            "quantization",
+            "format-conversion",
+            "fine-tune",
+            "adapter",
+            "merge",
+            "distillation"
+          ],
+          "title": "Transform Kind",
+          "type": "string"
+        },
+        "transform_parameters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Transform Parameters",
+          "type": "object"
+        },
+        "transform_tool": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Transform Tool",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model_name",
+        "converter_id",
+        "parents",
+        "transform_kind",
+        "transform_tool",
+        "license_id",
+        "files",
+        "schema_version"
+      ],
+      "title": "DerivationReceipt",
+      "type": "object"
+    },
+    "Envelope": {
+      "additionalProperties": false,
+      "description": "Bounded standard DSSE envelope; keys are never inferred from this object.",
+      "properties": {
+        "payload": {
+          "maxLength": 16777216,
+          "title": "Payload",
+          "type": "string"
+        },
+        "payloadType": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Payloadtype",
+          "type": "string"
+        },
+        "signatures": {
+          "items": {
+            "$ref": "#/$defs/Signature"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Signatures",
+          "type": "array"
+        }
+      },
+      "required": [
+        "payloadType",
+        "payload",
+        "signatures"
+      ],
+      "title": "Envelope",
+      "type": "object"
+    },
+    "FileSystemFingerprint": {
+      "additionalProperties": false,
+      "description": "Pinned OS file identity captured during verification for TOCTOU checks.",
+      "properties": {
+        "change_time_ns": {
+          "title": "Change Time Ns",
+          "type": "integer"
+        },
+        "dev": {
+          "title": "Dev",
+          "type": "integer"
+        },
+        "ino": {
+          "title": "Ino",
+          "type": "integer"
+        },
+        "mtime_ns": {
+          "title": "Mtime Ns",
+          "type": "integer"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "size": {
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "dev",
+        "ino",
+        "mtime_ns",
+        "change_time_ns"
+      ],
+      "title": "FileSystemFingerprint",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "PMFProfile": {
+      "additionalProperties": false,
+      "description": "Versioned interpretation of source records; optional profiles stay opaque.",
+      "properties": {
+        "documents": {
+          "items": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 33,
+          "minItems": 1,
+          "title": "Documents",
+          "type": "array"
+        },
+        "member_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Member Id"
+        },
+        "profile_id": {
+          "const": "pmf.verify.v1",
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Profile Id",
+          "type": "string"
+        },
+        "required": {
+          "const": false,
+          "default": false,
+          "title": "Required",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "profile_id",
+        "documents"
+      ],
+      "title": "PMFProfile",
+      "type": "object"
+    },
+    "PublisherRelease": {
+      "additionalProperties": false,
+      "description": "Upstream publisher-signed release closure covering weights and companions.",
+      "properties": {
+        "annotations": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Annotations",
+          "type": "object"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/VerifiedFileEntry"
+          },
+          "maxItems": 100000,
+          "minItems": 1,
+          "title": "Files",
+          "type": "array"
+        },
+        "license_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "License Id",
+          "type": "string"
+        },
+        "model_name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Model Name",
+          "type": "string"
+        },
+        "publisher_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Publisher Id",
+          "type": "string"
+        },
+        "required_features": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 100,
+          "title": "Required Features",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "pmf.publisher-release.v1",
+          "default": "pmf.publisher-release.v1",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "version": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model_name",
+        "publisher_id",
+        "version",
+        "license_id",
+        "files",
+        "schema_version"
+      ],
+      "title": "PublisherRelease",
+      "type": "object"
+    },
+    "RuntimeAdmissionReceipt": {
+      "additionalProperties": false,
+      "description": "Deterministic pre-load decision emitted by Verify-Before-Load v1.",
+      "properties": {
+        "allowed": {
+          "title": "Allowed",
+          "type": "boolean"
+        },
+        "authenticated_parent_publishers": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Authenticated Parent Publishers",
+          "type": "array"
+        },
+        "authority_class": {
+          "enum": [
+            "publisher-release",
+            "derivation-receipt",
+            "owner-capture",
+            "none"
+          ],
+          "title": "Authority Class",
+          "type": "string"
+        },
+        "capture_manifest_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Capture Manifest Id"
+        },
+        "checked_at": {
+          "title": "Checked At",
+          "type": "string"
+        },
+        "converter_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Converter Id"
+        },
+        "decision": {
+          "enum": [
+            "allow",
+            "observe_only",
+            "deny"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        },
+        "fingerprints": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FileSystemFingerprint"
+          },
+          "title": "Fingerprints",
+          "type": "array"
+        },
+        "manifest_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Manifest Id"
+        },
+        "mode": {
+          "enum": [
+            "disabled",
+            "observe",
+            "enforce"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "parent_manifest_ids": {
+          "default": [],
+          "items": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "title": "Parent Manifest Ids",
+          "type": "array"
+        },
+        "policy_version": {
+          "default": 1,
+          "title": "Policy Version",
+          "type": "integer"
+        },
+        "publisher_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Publisher Id"
+        },
+        "reason_code": {
+          "anyOf": [
+            {
+              "enum": [
+                "unverified_artifact",
+                "tampered_bytes",
+                "companion_mismatch",
+                "untrusted_signer",
+                "impersonated_origin",
+                "unsupported_critical_feature",
+                "revoked_or_expired_trust",
+                "policy_unavailable"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason Code"
+        },
+        "schema_version": {
+          "const": "pmf.runtime-admission.v1",
+          "default": "pmf.runtime-admission.v1",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "signer_key_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Signer Key Ids",
+          "type": "array"
+        },
+        "verified_bytes": {
+          "default": 0,
+          "title": "Verified Bytes",
+          "type": "integer"
+        },
+        "verified_files": {
+          "default": 0,
+          "title": "Verified Files",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "allowed",
+        "mode",
+        "decision",
+        "reason_code",
+        "detail",
+        "authority_class",
+        "schema_version"
+      ],
+      "title": "RuntimeAdmissionReceipt",
+      "type": "object"
+    },
+    "RuntimeTrustPolicy": {
+      "additionalProperties": false,
+      "description": "Operator-owned policy enforced by conforming runtimes before loading weights.",
+      "properties": {
+        "allow_derivations": {
+          "default": true,
+          "title": "Allow Derivations",
+          "type": "boolean"
+        },
+        "allow_owner_captures": {
+          "default": false,
+          "title": "Allow Owner Captures",
+          "type": "boolean"
+        },
+        "converter_roots": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TrustProfile"
+          },
+          "title": "Converter Roots",
+          "type": "object"
+        },
+        "mode": {
+          "default": "enforce",
+          "enum": [
+            "disabled",
+            "observe",
+            "enforce"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "owner_capture_roots": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TrustProfile"
+          },
+          "maxItems": 64,
+          "title": "Owner Capture Roots",
+          "type": "array"
+        },
+        "policy_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Policy Version",
+          "type": "integer"
+        },
+        "publisher_roots": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TrustProfile"
+          },
+          "title": "Publisher Roots",
+          "type": "object"
+        },
+        "reject_unlisted_files": {
+          "default": true,
+          "title": "Reject Unlisted Files",
+          "type": "boolean"
+        },
+        "revoked_key_ids": {
+          "default": [],
+          "items": {
+            "pattern": "^ed25519:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "maxItems": 10000,
+          "title": "Revoked Key Ids",
+          "type": "array"
+        },
+        "revoked_manifest_ids": {
+          "default": [],
+          "items": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "maxItems": 10000,
+          "title": "Revoked Manifest Ids",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "pmf.runtime-policy.v1",
+          "default": "pmf.runtime-policy.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "mode"
+      ],
+      "title": "RuntimeTrustPolicy",
+      "type": "object"
+    },
+    "Signature": {
+      "additionalProperties": false,
+      "description": "One Ed25519 signature in the standard DSSE envelope.",
+      "properties": {
+        "keyid": {
+          "pattern": "^ed25519:[0-9a-f]{64}$",
+          "title": "Keyid",
+          "type": "string"
+        },
+        "sig": {
+          "maxLength": 100,
+          "minLength": 80,
+          "title": "Sig",
+          "type": "string"
+        }
+      },
+      "required": [
+        "keyid",
+        "sig"
+      ],
+      "title": "Signature",
+      "type": "object"
+    },
+    "TrustProfile": {
+      "additionalProperties": false,
+      "description": "Explicit historical trust snapshot, never automatically imported from a peer.",
+      "properties": {
+        "as_of": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "As Of",
+          "type": "string"
+        },
+        "keys": {
+          "items": {
+            "$ref": "#/$defs/TrustedKey"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Keys",
+          "type": "array"
+        },
+        "revoked_keys": {
+          "default": [],
+          "items": {
+            "pattern": "^ed25519:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "title": "Revoked Keys",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "foxlight.model-preservation.trust.v1",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "threshold": {
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Threshold",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "schema_version",
+        "keys",
+        "threshold",
+        "as_of"
+      ],
+      "title": "TrustProfile",
+      "type": "object"
+    },
+    "TrustedKey": {
+      "additionalProperties": false,
+      "description": "One independently enrolled Ed25519 public key.",
+      "properties": {
+        "key_id": {
+          "pattern": "^ed25519:[0-9a-f]{64}$",
+          "title": "Key Id",
+          "type": "string"
+        },
+        "public_key": {
+          "maxLength": 100,
+          "minLength": 40,
+          "title": "Public Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key_id",
+        "public_key"
+      ],
+      "title": "TrustedKey",
+      "type": "object"
+    },
+    "VerifiedFileEntry": {
+      "additionalProperties": false,
+      "description": "One file in a signed model closure with exact size, SHA-256, and role.",
+      "properties": {
+        "merkle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChunkMerkleProof"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "role": {
+          "default": "other",
+          "enum": [
+            "weights",
+            "config",
+            "tokenizer",
+            "chat-template",
+            "companion",
+            "adapter",
+            "license",
+            "other"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "sha256"
+      ],
+      "title": "VerifiedFileEntry",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/PublisherRelease"
+    },
+    {
+      "$ref": "#/$defs/DerivationReceipt"
+    },
+    {
+      "$ref": "#/$defs/RuntimeTrustPolicy"
+    },
+    {
+      "$ref": "#/$defs/RuntimeAdmissionReceipt"
+    },
+    {
+      "$ref": "#/$defs/Envelope"
+    },
+    {
+      "$ref": "#/$defs/PMFProfile"
+    }
+  ],
+  "title": "Open Verified Weights Standard \u00b7 Draft 0.1"
+}
