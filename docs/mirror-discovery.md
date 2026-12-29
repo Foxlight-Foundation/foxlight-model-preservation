@@ -96,7 +96,7 @@ listing cards they learn, from relays and from crawled peers documents, and
 relay up to 32 of them in their own peers documents after their mirror cards.
 Older apps skip them there, since they aren't mirror cards.
 
-**Find reads listings** only with swarm downloads on, since reading one joins
+**Find reads listings** only with **Sovereign peer downloads** on. Reading one joins
 the DHT and the listing's swarm and shows this computer's address. Each Find
 refresh reads up to four listings that are due (never read, or read more than
 six hours ago), within a minute: the key's pointer, then the listing as a
@@ -282,11 +282,11 @@ HTTP and private-address choices the user made for that receive, and record each
 mirror's outcome. Seeds are contacted only as the fallback stage, after the
 approved and known mirrors failed. The approved mirrors are still checked against the reviewed
 plan; discovered mirrors are never part of it and never change the accepted
-keys. An app receive never contacts Nostr relays, and contacts the DHT only
-with **Swarm downloads** on: then Find joins the DHT (and each listing's swarm)
-to read the listings of computers that share over BitTorrent, and a save can
-use public swarms. Otherwise only the explicitly enabled community mirror
-contacts the DHT or Nostr relays.
+keys. An app receive never contacts Nostr relays. In the source
+preview **Sovereign peer downloads** allows Find to join the DHT and each
+listing's swarm to read computer listings. **Pirate Face downloads** alone
+permits Pirate Face swarms and leaves Sovereign peer discovery off. Neither
+switch turns on the separately configured community mirror.
 
 A registry receive (saving from **Find**) downloads from the original upstream
 files first. If the origin fails for a file, the app fetches that file by the

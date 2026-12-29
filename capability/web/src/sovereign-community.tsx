@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {api,bytes,errorText} from './client';
+import {OpenFaceSharing,type OpenFaceState} from './openface-sharing';
+import {api,bytes,budgetBytes,errorText} from './client';
 import {CloudStorage,type BucketProvider,type BucketSummary} from './sovereign-bucket';
 import {Callout,Consent,CopyButton,Details,Pill,Row,Sheet,Step,type Tone} from './ui';
 import type {KeepAsk} from './keep-available-ask';
@@ -13,7 +14,7 @@ interface Policy {enabled:boolean;share:'eligible'|'chosen';licenses:string[];ch
 interface PirateFaceStatus {available:boolean;on:boolean;checked:number;listed:number;matched:number;seeding:number;partial?:number;differs:number}
 interface Reachability {status:'public_address'|'router_opened'|'carrier_nat'|'private_network'|'offline';local_address:string|null;port:number;mirror_url:string|null;router?:{asked:boolean;external_port:number|null;error:string|null}}
 type Reason='awaiting_review'|'address_invalid'|'turned_off'|'not_sharing'|'dht_unavailable'|'nothing_shared'|'no_reachable_address'|'address_not_plain_http'|'no_relays';
-export interface Community {torrent_files?:number;policy:Policy;consented:boolean;default_licenses:string[];licence_families?:LicenceDefinition;copies:CommunityCopy[];sharing_count:number;running:boolean;http_port:number|null;reachability:Reachability;last_error:string|null;bucket:BucketSummary|null;bucket_providers:BucketProvider[];uploaded_today_bytes?:number;uploaded_this_month_bytes?:number;dht_available?:boolean;dht_announcing?:boolean;nostr_publishing?:boolean;nostr_listing?:boolean;announce_reasons?:{dht:Reason[];nostr:Reason[]};announce_review_required?:boolean;address_invalid?:boolean;pirate_face?:PirateFaceStatus}
+export interface Community {openface_sharing?:OpenFaceState;torrent_files?:number;policy:Policy;consented:boolean;default_licenses:string[];licence_families?:LicenceDefinition;copies:CommunityCopy[];sharing_count:number;running:boolean;http_port:number|null;reachability:Reachability;last_error:string|null;bucket:BucketSummary|null;bucket_providers:BucketProvider[];uploaded_today_bytes?:number;uploaded_this_month_bytes?:number;dht_available?:boolean;dht_announcing?:boolean;nostr_publishing?:boolean;nostr_listing?:boolean;announce_reasons?:{dht:Reason[];nostr:Reason[]};announce_review_required?:boolean;address_invalid?:boolean;pirate_face?:PirateFaceStatus}
 type CheckOutcome='too_slow'|'this_mirror'|'other_mirror'|'no_card'|'not_a_mirror'|'http_error'|'private_address'|'unreachable';
 interface AddressCheck {address:string;outcome:CheckOutcome;http_status:number|null}
 
@@ -60,15 +61,16 @@ export function HelpKeepAvailable({version,ask,onAsked,onDialogChange}:{version:
  const live=useRef(true);
  useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
  // Setup is a modal step: the page behind it becomes inert while it is open.
- useEffect(()=>{onDialogChange?.(!!setup);return()=>onDialogChange?.(false);},[setup,onDialogChange]);
- const loaded=useRef(false);
+ const [openFaceDialog,setOpenFaceDialog]=useState(false);
+ useEffect(()=>{onDialogChange?.(!!setup||openFaceDialog);return()=>onDialogChange?.(false);},[setup,openFaceDialog,onDialogChange]);
+ const loaded=useRef(false),readEpoch=useRef(0);
  // Hide only when this core never answered; a transient failure keeps the last
  // state, so an open setup sheet (and its Close control) is never torn away.
- const refresh=useCallback(async()=>{try{const value=await api<Community>('desktop-community-read',{});if(live.current){loaded.current=true;setState(value);setUnavailable(false);}}catch{if(live.current&&!loaded.current)setUnavailable(true);}},[]);
+ const refresh=useCallback(async()=>{const epoch=++readEpoch.current;try{const value=await api<Community>('desktop-community-read',{});if(live.current&&epoch===readEpoch.current){loaded.current=true;setState(value);setUnavailable(false);}}catch{if(live.current&&!loaded.current)setUnavailable(true);}},[]);
  useEffect(()=>{void refresh();const timer=setInterval(()=>void refresh(),5000);return()=>clearInterval(timer);},[refresh,version]);
  // Opened from the question after a save: the same review, once state is read.
  useEffect(()=>{if(!ask||!state)return;onAsked?.();if(!state.consented){open();setFocus(ask);}},[ask,state]);// eslint-disable-line react-hooks/exhaustive-deps
- async function act(action:string,body:Record<string,unknown>){setBusy(true);setError('');try{const value=await api<Community>(action,body);if(live.current)setState(value);return true;}catch(err){if(live.current)setError(err instanceof Error?err.message:'host_unavailable');return false;}finally{if(live.current)setBusy(false);}}
+ async function act(action:string,body:Record<string,unknown>){setBusy(true);setError('');try{const value=await api<Community>(action,body);if(live.current){readEpoch.current++;setState(value);}return true;}catch(err){if(live.current)setError(err instanceof Error?err.message:'host_unavailable');return false;}finally{if(live.current)setBusy(false);}}
  function open(mode:'all'|'announce'='all'){if(!state)return;setLicenses(state.policy.licenses);setShare(state.policy.share);setLimits([state.policy.daily_upload_bytes,state.policy.monthly_upload_bytes]);setAddress(state.policy.public_url??'');setDht(state.policy.announce_dht??true);setNostr(state.policy.publish_nostr??true);setPirate(state.policy.seed_pirate_face??true);setRouter(state.policy.open_router_port??true);setAgreed(false);setError('');setSetup(mode);}
  // What people find is chosen with its disclosure on screen; sending the
  // disclosure version records that the owner saw it (with the consent, or later).
@@ -97,7 +99,7 @@ export function HelpKeepAvailable({version,ask,onAsked,onDialogChange}:{version:
  const reasons=state.announce_reasons??{dht:[],nostr:[]};
  const pf=state.pirate_face;
  const pirateStep=(n:number)=>pf&&<Step n={n} title="Pirate Face">
-   <Announce checked={pirate&&pf.available} disabled={!pf.available} onChange={setPirate} title="Also share on Pirate Face">Looks up each shared model on Pirate Face (pirateface.co). Where its torrent holds files this computer shares, this computer shares them too, straight from those files: no second copy, even if you kept only one version of the model. Every piece is checked against them first, and nothing is ever downloaded. Peers in the public BitTorrent swarm see this computer’s address, and your upload limits apply.{!pf.available&&' This copy of Sovereign doesn’t include the BitTorrent component, so this can’t be turned on.'}</Announce>
+   <Announce checked={pirate&&pf.available} disabled={!pf.available} onChange={setPirate} title="Also share on Pirate Face">Sovereign asks pirateface.co for torrent metadata for the models you share. It checks the pieces and shares matching files in the existing Pirate Face swarm, even if you have only part of the model. It keeps one copy and never downloads missing model files to share. Peers in the public BitTorrent swarm see this computer’s address, and your upload limits apply.{!pf.available&&' This copy of Sovereign doesn’t include the BitTorrent component, so this can’t be turned on.'}</Announce>
   </Step>;
  const torrentRow=(state.torrent_files??0)>0&&<Row k="BitTorrent">{state.torrent_files===1?'Sharing 1 file':`Sharing ${state.torrent_files} files`}, so people can download even when this computer can’t be reached directly</Row>;
  const pirateRow=pf&&policy.seed_pirate_face&&<Row k="Pirate Face">{!pf.available?'Can’t share on Pirate Face: this copy of Sovereign doesn’t include the BitTorrent component':pf.checked===0?'Looking up your shared models…':`Sharing ${pf.seeding} of ${pf.matched} matching ${pf.matched===1?'torrent':'torrents'}${pf.partial?` (${pf.partial} partial)`:''} · ${pf.listed} of ${pf.checked} looked-up ${pf.checked===1?'model':'models'} listed`}{pf.differs>0&&` · ${pf.differs} listed with different files, not shared`}</Row>;
@@ -129,9 +131,11 @@ export function HelpKeepAvailable({version,ask,onAsked,onDialogChange}:{version:
   ?<Callout tone="warn">This computer is behind a router, so people outside your network can’t reach it directly yet.{routerNote} People on your network can use {mirrorAddr}. Cloud storage below lets people anywhere download.</Callout>
   :<Callout tone="warn">This computer isn’t connected to a network right now. Sharing resumes when it is.</Callout>;
  return <section className="sk-card sk-community" aria-label="Help keep models available">
-  <div className="sk-page-head"><div><h2>Help keep models available</h2><p>Let this computer serve verified copies of your backups to anyone who needs them. Every copy is checked byte for byte by whoever downloads it, so nobody has to trust this computer.</p></div>
+  <div className="sk-page-head"><div><h2>Help keep models available</h2><p>Let people download verified copies of your backups from this computer.</p></div>
    {on?<Pill tone={state.running?'live':'info'}>{state.running?`Sharing ${state.sharing_count} ${state.sharing_count===1?'model':'models'}`:'Starting…'}</Pill>:<Pill tone="muted">Off</Pill>}</div>
   {!setup&&alert}
+  {state.openface_sharing&&(state.openface_sharing.available||state.openface_sharing.choices.length>0)&&
+   <OpenFaceSharing state={state.openface_sharing} canAdd={on&&!!policy.bittorrent_consent&&state.openface_sharing.available} refresh={refresh} onDialogChange={setOpenFaceDialog}/>}
   {on?<>
    {reach}
    {state.announce_review_required&&<Callout tone="warn">Sharing continues as before, but this computer’s address isn’t announced on the BitTorrent DHT or Nostr relays until you choose. An earlier version turned both on without saying what they reveal.<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>open('announce')}>Choose how people find this computer</button></div></Callout>}
@@ -149,8 +153,8 @@ export function HelpKeepAvailable({version,ask,onAsked,onDialogChange}:{version:
    <Row k="Licences">{describeLicences(policy.licenses,state.licence_families)}</Row>
    {torrentRow}
    {pirateRow}
-   <Row k="Uploaded today">{bytes(state.uploaded_today_bytes??0)}{policy.daily_upload_bytes===null?' · no limit':<> of {bytes(policy.daily_upload_bytes)}</>}</Row>
-   <Row k="Uploaded this month">{bytes(state.uploaded_this_month_bytes??0)}{policy.monthly_upload_bytes===null?' · no limit':<> of {bytes(policy.monthly_upload_bytes)}</>}</Row>
+   <Row k="Uploaded today">{budgetBytes(state.uploaded_today_bytes??0)}{policy.daily_upload_bytes===null?' · no limit':<> of {budgetBytes(policy.daily_upload_bytes)}</>}</Row>
+   <Row k="Uploaded this month">{budgetBytes(state.uploaded_this_month_bytes??0)}{policy.monthly_upload_bytes===null?' · no limit':<> of {budgetBytes(policy.monthly_upload_bytes)}</>}</Row>
    {policy.consent_expires&&<Row k="Keeps sharing until">{new Date(policy.consent_expires*1000).toLocaleDateString()}, then asks again</Row>}
    <Details summary={`Your backups · ${eligible} of ${state.copies.length} can be shared`}>
     <ul className="sk-community-list">{state.copies.map(item=>{const [text,tone]=(label as Partial<Record<Status,[string,Tone]>>)[item.status]??[item.status,'muted'];const included=policy.share==='chosen'&&policy.chosen.includes(item.copy_id);const pfPill=item.pirate_face==='sharing'?<Pill tone="ok">On Pirate Face</Pill>:item.pirate_face==='partial'?<Pill tone="ok">Partial on Pirate Face</Pill>:item.pirate_face==='checking'?<Pill tone="info">Checking Pirate Face…</Pill>:null;return <li key={item.copy_id}>
@@ -180,7 +184,7 @@ export function HelpKeepAvailable({version,ask,onAsked,onDialogChange}:{version:
     <p><strong>Ready with sensible defaults.</strong> Uses no extra disk space: Sovereign shares directly from your saved backups.</p>
     <Row k="Shares">{share==='eligible'?'Every backup whose licence allows it':'Only the backups you choose'}</Row>
     <Row k="How">{state.dht_available!==false?`Direct mirror + BitTorrent${pirate&&pf?.available?' (including Pirate Face)':''}`:'Direct mirror'}</Row>
-    <Row k="Upload limit">{limits[0]===null&&limits[1]===null?'No limit (uploads are counted)':`${limits[0]!==null?bytes(limits[0])+'/day':''}${limits[0]!==null&&limits[1]!==null?' · ':''}${limits[1]!==null?bytes(limits[1])+'/month':''}`}</Row>
+    <Row k="Upload limit">{limits[0]===null&&limits[1]===null?'No limit (uploads are counted)':`${limits[0]!==null?budgetBytes(limits[0])+'/day':''}${limits[0]!==null&&limits[1]!==null?' · ':''}${limits[1]!==null?budgetBytes(limits[1])+'/month':''}`}</Row>
     <p className="sk-hint">Anyone who downloads from you will see this computer’s network address{state.dht_available!==false?', and shared models are listed on the public BitTorrent DHT under this computer’s key':''}. Sharing isn’t anonymous. Keeps running after restart for one year; turn off anytime.</p>
    </div>
    <Consent checked={agreed} onChange={setAgreed}>Keep sharing these models from this computer until I turn it off{state.dht_available!==false?', and share them over BitTorrent, listed on the BitTorrent DHT':''}{announced.length?`, and announce this computer publicly on ${listed(announced)}`:state.dht_available!==false?', without announcing this computer’s address':', without announcing it publicly'}{pirate&&pf?.available?', and share matching Pirate Face torrents':''}{router&&!address.trim()?`, and ask my router to open port ${policy.port}`:''}.</Consent>

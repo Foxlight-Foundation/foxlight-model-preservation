@@ -102,6 +102,7 @@ from ..models import (
     TrustProfile,
 )
 from ..nostr import DEFAULT_RELAYS, LISTING_TOPIC, find_cards, publish_card
+from ..openface_sharing import withdraw_all
 from ..operations import OperationControl, OperationError, failure_code
 from ..pirateface_seed import (
     has_mapping,
@@ -124,6 +125,7 @@ from ..sovereign_torrents import listed
 from ..storage import atomic_bytes, directory, manifest_path, read_metadata
 from ..transfer import MirrorHTTPError, TransferPolicy, response
 from .library import Library
+from .openface_sharing import status as openface_status
 from .presentation import captured_card_metadata, card_summary
 from .sharing import MemberDecision, Sharing
 
@@ -455,6 +457,7 @@ class CommunityMirror:
         self.library = getattr(sharing, "library", None) or Library(home)
         self.path = home / "sharing/community"
         self.observation: MirrorObservation | None = None
+        self._openface_live: tuple[frozenset[str], bool] = (frozenset(), True)
         self.last_error: str | None = None
         self.failures: dict[str, str] = {}
         self.directory = MirrorDirectory(home / "mirror-directory")
@@ -644,6 +647,10 @@ class CommunityMirror:
                     safefs.unlink_at(root, "announce-review.json")
             except FileNotFoundError:
                 pass
+        if body.get("enabled") is True:
+            # An ordinary renewal never renews an OpenFace approval. Do this
+            # before saving the new grant, including after consent expiry.
+            self._clear_openface()
         self._save(updated)
         # Saved after the policy: if this write fails, announcing stays off.
         if disclosed and self.consented(updated) and updated.consent_expires:
@@ -664,6 +671,10 @@ class CommunityMirror:
             # (for example during an upload reservation) is cleared after drain.
             self.last_error = None
             self.revoke_grant()
+            # Stopping always cancels the controller. If the drive is absent
+            # or a writer is busy, renewal above retries before it can run.
+            with contextlib.suppress(ValueError, OSError):
+                self._clear_openface()
         return updated
 
     def choose(self, copy_id: str, *, chosen: bool, withheld: bool) -> None:
@@ -777,6 +788,21 @@ class CommunityMirror:
             # The library drive is unplugged: reads see no pool. Creating one
             # (ledger) still refuses rather than using the system drive.
             return self.path / "mirror"
+
+    def existing_ledger(self) -> MirrorLedger:
+        """Read the owner's pool without creating it or changing its limits."""
+        if not self.pool_available():
+            raise PreservationError("library_storage_unavailable")
+        return MirrorLedger(self._mirror())
+
+    def _clear_openface(self) -> None:
+        try:
+            ledger = self.existing_ledger()
+            state = ledger.read()
+        except FileNotFoundError:
+            return
+        if any(item.enabled for item in state.openface.values()):
+            withdraw_all(ledger)
 
     def ledger(self) -> MirrorLedger:
         """Open the one community mirror, creating it the first time it is used."""
@@ -958,9 +984,14 @@ class CommunityMirror:
             if observe is not None:
                 observe(value)
 
+        def report(ready: frozenset[str], paused: bool) -> None:
+            self._openface_live = ready, paused
+
+        self._openface_live = frozenset(), True
         run_mirror(
             ledger,
             resume=True,
+            observe_openface=report,
             control=control,
             observe=record,
             # The key its signed listing's DHT pointer is stored under.
@@ -998,11 +1029,16 @@ class CommunityMirror:
             bool(native and native.map_ports),
         )
         wanted = self._native_wanted(policy)
-        if current == wanted or (native is None and not any(wanted)):
+        # A transport change must preserve the separate exact choices.
+        openface = bool(native and native.openface and wanted[1])
+        if (current == wanted and bool(native and native.openface) == openface) or (
+            native is None and not any(wanted)
+        ):
             return False
         configure_native(
             ledger,
             pirate_face=wanted[0],
+            openface=openface,
             file_torrents=wanted[1],
             map_ports=wanted[2],
             max_active=4,
@@ -1931,12 +1967,22 @@ class CommunityMirror:
         # Files shared as Sovereign's own per-file torrents (one swarm each).
         torrent_files = 0
         pf_by_manifest: dict[str, str] = {}
+        openface: list[JsonValue] = []
         try:
             state = MirrorLedger(path).read()
         except FileNotFoundError:
             pass  # Not created yet, or being created by the mirror thread.
         else:
             pirate_face = self.pirate_face_status(state)
+            ready, paused = self._openface_live
+            openface = openface_status(
+                state,
+                running=bool(
+                    self.consented(policy) and observation and observation.running
+                ),
+                ready=ready,
+                paused=paused,
+            )
             for identity, record in state.pirate_face.items():
                 if record.error == "pirate_face_copy_differs":
                     pf_by_manifest[identity] = "differs"
@@ -1991,6 +2037,10 @@ class CommunityMirror:
             "last_error": self.last_error,
             "bucket": self._bucket_summary(),
             "pirate_face": pirate_face,
+            "openface_sharing": {
+                "choices": openface,
+                "available": rendezvous_available() and self.pool_available(),
+            },
             "torrent_files": torrent_files,
             "bucket_providers": [
                 {

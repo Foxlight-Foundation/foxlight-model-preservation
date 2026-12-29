@@ -6,10 +6,10 @@ import argparse
 import asyncio
 import os
 import re
-import shutil
 import subprocess
 import sys
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO, NoReturn
 
@@ -18,6 +18,8 @@ from pydantic import JsonValue
 
 from .client import CoreClient, CoreRefused
 from .contracts import HostReport, LibraryCall
+from .folder_picker import FolderPicker
+from .library_host import LibraryPlacement
 from .server import LibraryServer
 from .stopping import stop_on_signals, stop_when_input_closes
 
@@ -25,18 +27,32 @@ from .stopping import stop_on_signals, stop_when_input_closes
 class DesktopClient(CoreClient):
     """Adapt local public-core ownership to the same ticket-scoped view server."""
 
-    def __init__(self, home: Path) -> None:
+    def __init__(
+        self,
+        home: Path,
+        *,
+        skulk_transport: Callable[[bytes], bytes] | None = None,
+        link_root: Path | None = None,
+    ) -> None:
         # Optional import: managed Library remains usable with Core alone.
         from foxlight_model_preservation.local_host.owner import LocalOwner
 
-        self.owner = LocalOwner(home)
+        self._connection = None
+        if link_root is not None:
+            from .skulk_connection import SkulkConnection
+
+            self._connection = SkulkConnection(home, link_root)
+            skulk_transport = self._connection.exchange
+        self.owner = (
+            LocalOwner(home)
+            if skulk_transport is None
+            else LocalOwner(home, skulk_transport=skulk_transport)
+        )
         self.owner_id = "sovereign-local"
         self.sharing_owner_id = "sovereign-local-sharing"
         self.discovery_owner_id = "sovereign-local-discovery"
         self.mirror_owner_id = "sovereign-local-mirror"
-        self._picker: asyncio.subprocess.Process | None = None
-        self._picker_lock = asyncio.Lock()
-        self._closing = False
+        self.folders = FolderPicker()
         self.http = httpx.AsyncClient(
             base_url="http://sovereign.invalid",
             transport=httpx.MockTransport(lambda _: httpx.Response(403)),
@@ -48,9 +64,12 @@ class DesktopClient(CoreClient):
         from foxlight_model_preservation.models import PreservationError
 
         try:
-            return HostReport(
-                report=await asyncio.to_thread(self.owner.read, call.offset)
-            )
+            page = await asyncio.to_thread(self.owner.read, call.offset)
+            if self._connection:
+                page["skulk_access"] = await asyncio.to_thread(
+                    self._connection.connected
+                )
+            return HostReport(report=page)
         except PreservationError as error:
             self._refuse(error)
 
@@ -67,19 +86,19 @@ class DesktopClient(CoreClient):
 
         try:
             if method == "POST" and path == "desktop-folder-choose" and body == {}:
-                return await self._choose_folder()
+                return await self.folders.choose()
             if (
                 method == "POST"
                 and path == "desktop-library-folder-choose"
                 and body == {}
             ):
-                return await self._choose_folder(library=True)
+                return await self.folders.choose(library=True)
             if (
                 method == "POST"
                 and path == "desktop-adopt-folder-choose"
                 and body == {}
             ):
-                return await self._choose_folder(raw=True)
+                return await self.folders.choose(raw=True)
             if (
                 method == "POST"
                 and path == "desktop-reveal"
@@ -96,6 +115,17 @@ class DesktopClient(CoreClient):
                 except (OSError, subprocess.SubprocessError) as error:
                     raise CoreRefused("reveal_unavailable") from error
                 return {"opened": True}
+            if method == "POST" and self._connection is not None:
+                if path == "desktop-skulk-access":
+                    return await asyncio.to_thread(
+                        self._connection.permission, body or {}
+                    )
+                if path == "desktop-runtimes-detect" and not body:
+                    result = await asyncio.to_thread(
+                        self.owner.control, "runtimes-detect", {}
+                    )
+                    result["connection_offer"] = self._connection.offer()
+                    return result
             if method == "POST" and path.startswith("desktop-"):
                 return await asyncio.to_thread(self.owner.control, path[8:], body or {})
             upload = re.fullmatch(
@@ -138,6 +168,47 @@ class DesktopClient(CoreClient):
             "held_manifest_mismatch",
             "held_manifest_unsupported",
             "hub_keychain_unavailable",
+            "openface_sharing_consent_required",
+            "openface_sharing_plan_changed",
+            "openface_sharing_copy_unavailable",
+            "openface_sharing_copy_unreadable",
+            "openface_sharing_revision_differs",
+            "openface_sharing_file_differs",
+            "openface_sharing_no_held_files",
+            "openface_sharing_not_enabled",
+            "openface_sharing_metadata_limit",
+            "openface_sharing_disk_full",
+            "openface_sharing_unknown",
+            "openface_source_invalid",
+            "openface_source_changed",
+            "openface_search_not_enabled",
+            "openface_busy_try_again",
+            "openface_cancelled",
+            "openface_deadline_exceeded",
+            "openface_metadata_budget_exceeded",
+            "openface_link_ambiguous",
+            "openface_not_cached",
+            "openface_cache_invalid",
+            "openface_cache_capacity",
+            "openface_cache_storage_unavailable",
+            "openface_not_listed",
+            "openface_rate_limited",
+            "openface_unavailable",
+            "openface_response_invalid",
+            "openface_metadata_too_large",
+            "openface_query_invalid",
+            "openface_selection_differs",
+            "openface_entry_invalid",
+            "openface_torrent_differs",
+            "openface_file_layout_invalid",
+            "openface_size_invalid",
+            "openface_file_table_differs",
+            "openface_piece_layers_invalid",
+            "openface_file_outside_scope",
+            "openface_witness_profile_invalid",
+            "openface_witness_invalid",
+            "openface_witness_policy_invalid",
+            "openface_witness_threshold_not_met",
             "pirate_face_search_not_enabled",
             "pirate_face_swarm_not_enabled",
             "pirate_face_not_listed",
@@ -298,90 +369,15 @@ class DesktopClient(CoreClient):
         except PreservationError as error:
             self._refuse(error)
 
-    @staticmethod
-    async def _stop_picker(process: asyncio.subprocess.Process) -> None:
-        if process.returncode is None:
-            try:
-                process.terminate()
-            except ProcessLookupError:
-                pass
-            try:
-                await asyncio.wait_for(process.wait(), timeout=2)
-            except TimeoutError:
-                try:
-                    process.kill()
-                except ProcessLookupError:
-                    pass
-                await process.wait()
-
-    async def _choose_folder(
-        self, *, library: bool = False, raw: bool = False
-    ) -> dict[str, JsonValue]:
-        if self._closing:
-            raise CoreRefused("sovereign_owner_closing")
-        if raw:
-            title = "Choose a local model folder to review"
-        elif library:
-            title = "Choose where Sovereign keeps model copies"
-        else:
-            title = "Choose a backup drive or folder"
-        command = _folder_picker(title)
-        if command is None:
-            raise CoreRefused("folder_picker_unavailable")
-        if self._picker_lock.locked():
-            raise CoreRefused("folder_picker_busy")
-        async with self._picker_lock:
-            process = await asyncio.create_subprocess_exec(
-                *command,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            self._picker = process
-            try:
-                if self._closing:
-                    raise CoreRefused("sovereign_owner_closing")
-                output, _ = await asyncio.wait_for(process.communicate(), timeout=600)
-                if process.returncode == 1:
-                    return {"path": None}
-                if process.returncode != 0 or not output.strip() or len(output) > 4096:
-                    raise CoreRefused("folder_picker_unavailable")
-                chosen = Path(output.decode().removesuffix("\n"))
-                if raw:
-                    return {"path": str(chosen)}
-                subfolder = "Sovereign Library" if library else "Sovereign Backups"
-                marker = (
-                    ".sovereign-library.json" if library else ".sovereign-backup.json"
-                )
-                if chosen.name == subfolder or (chosen / marker).is_file():
-                    resolved = chosen
-                else:
-                    resolved = chosen / subfolder
-                return {"path": str(resolved)}
-            except TimeoutError as error:
-                raise CoreRefused("folder_picker_timed_out") from error
-            finally:
-                await self._stop_picker(process)
-                if self._picker is process:
-                    self._picker = None
-
-    async def model_store_host(self) -> dict[str, JsonValue]:
+    async def library_host(self) -> LibraryPlacement:
         """Sovereign owns its own library; there is no Skulk store host to name."""
         raise CoreRefused("sovereign_operation_unavailable")
 
     async def close(self) -> None:
         """Finish cooperative local shutdown and retain durable receipts."""
-        self._closing = True
-        if self._picker is not None:
-            await self._stop_picker(self._picker)
-        # A spawn can be awaiting its result before _picker is assigned. The
-        # accepted request retains this lock through termination and reaping.
-        async with self._picker_lock:
-            pass
+        await self.folders.close()
         await asyncio.to_thread(self.owner.close)
         await self.http.aclose()
-
-
-OSASCRIPT = Path("/usr/bin/osascript")
 
 
 def _reveal_directory(directory: Path) -> None:
@@ -394,30 +390,6 @@ def _reveal_directory(directory: Path) -> None:
         check=True,
         timeout=10,
     )
-
-
-def _folder_picker(title: str) -> list[str] | None:
-    """The system's own folder chooser, run by the owner on this computer.
-
-    The page can't ask a browser for a folder's path, but the owner runs on
-    the same computer as the person, so it opens the system dialog itself:
-    macOS's "choose folder" (osascript activates itself, so the dialog comes to
-    the front without any automation permission) or zenity on Linux. Both
-    print the chosen folder and exit 1 when the person cancels.
-    """
-    if sys.platform == "darwin" and OSASCRIPT.is_file():
-        return [
-            str(OSASCRIPT),
-            "-e",
-            "activate",
-            "-e",
-            f'POSIX path of (choose folder with prompt "{title}")',
-        ]
-    if sys.platform == "linux":
-        binary = shutil.which("zenity", path="/usr/bin:/bin")
-        if binary is not None:
-            return [binary, "--file-selection", "--directory", f"--title={title}"]
-    return None
 
 
 def default_home() -> Path:
@@ -439,7 +411,7 @@ async def run(
     home: Path, *, open_browser: bool, stop_on_input_close: bool = False
 ) -> None:
     """Run the independent owner and its local screen until the app is closed."""
-    client = DesktopClient(home)
+    client = DesktopClient(home, link_root=Path.home() / ".sovereign-skulk-library-v1")
     server = LibraryServer(None, client, asyncio.get_running_loop())
     stopped = asyncio.Event()
     loop = asyncio.get_running_loop()

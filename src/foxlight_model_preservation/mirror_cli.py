@@ -158,6 +158,15 @@ class MirrorArguments(argparse.Namespace):
     ipfs_sha256: str | None
     torrent: bool
     pirate_face: bool = False
+    openface: bool = False
+    openface_selection: Path
+    openface_entry: Path
+    openface_metainfo: Path
+    openface_source: str
+    openface_binding: str
+    expected_plan: str | None = None
+    expected_policy: str | None = None
+    confirm_public_peers: bool = False
     file_torrents: bool = False
     bootstrap: list[str]
     allow_private_peers: bool
@@ -371,6 +380,8 @@ def register_mirror_commands(
         "unwithdraw",
         "prune",
         "transports",
+        "openface-share",
+        "openface-withdraw",
         "export",
         "selection",
         "inspect",
@@ -411,6 +422,11 @@ def register_mirror_commands(
             command.add_argument("--ipfs-sha256")
             command.add_argument("--torrent", action="store_true")
             command.add_argument(
+                "--openface",
+                action="store_true",
+                help="allow separately reviewed OpenFace mappings of held files",
+            )
+            command.add_argument(
                 "--pirate-face",
                 action="store_true",
                 help="also share each held copy's matching Pirate Face torrent "
@@ -430,6 +446,23 @@ def register_mirror_commands(
             command.add_argument(
                 "--confirm-public-transports", action="store_true", required=True
             )
+        if name == "openface-share":
+            command.add_argument("--manifest", dest="mirror_manifest", required=True)
+            command.add_argument(
+                "--selection", dest="openface_selection", type=Path, required=True
+            )
+            command.add_argument(
+                "--entry", dest="openface_entry", type=Path, required=True
+            )
+            command.add_argument(
+                "--metainfo", dest="openface_metainfo", type=Path, required=True
+            )
+            command.add_argument("--source", dest="openface_source", required=True)
+            command.add_argument("--expected-plan")
+            command.add_argument("--expected-policy")
+            command.add_argument("--confirm-public-peers", action="store_true")
+        if name == "openface-withdraw":
+            command.add_argument("--binding", dest="openface_binding", required=True)
         if name in ("init", "config", "quickstart"):
             _policy_arguments(command, config=name == "config")
         if name == "config":
@@ -1439,12 +1472,57 @@ def run_mirror_command(
             session_bytes=arguments.session_bytes,
             upload_rate=arguments.upload_rate,
             pirate_face=arguments.pirate_face,
+            openface=arguments.openface,
             file_torrents=arguments.file_torrents,
         )
         return {
             "configured": True,
             "network_started": False,
             "restart_grant_invalidated": True,
+        }
+    if action == "openface-share":
+        from .models import MAX_METADATA_BYTES
+        from .openface import OpenFaceSelection
+        from .openface_sharing import approve, prepare
+
+        def bounded(path: Path) -> bytes:
+            with path.open("rb") as stream:
+                data = stream.read(MAX_METADATA_BYTES + 1)
+            if len(data) > MAX_METADATA_BYTES:
+                raise PreservationError("openface_sharing_metadata_limit")
+            return data
+
+        reviewed = prepare(
+            ledger,
+            arguments.mirror_manifest,
+            OpenFaceSelection.model_validate_json(
+                bounded(arguments.openface_selection)
+            ),
+            entry=bounded(arguments.openface_entry),
+            metainfo=bounded(arguments.openface_metainfo),
+            source=arguments.openface_source,
+        )
+        if not arguments.confirm_public_peers:
+            return reviewed.view()
+        if (arguments.expected_plan, arguments.expected_policy) != (
+            reviewed.review_id,
+            reviewed.policy,
+        ):
+            raise PreservationError("openface_sharing_plan_changed")
+        approved = approve(ledger, reviewed, acknowledge_public_peers=True)
+        return {
+            "binding": approved.key,
+            "network_started": False,
+            "restart_grant_invalidated": True,
+        }
+    if action == "openface-withdraw":
+        from .openface_sharing import withdraw
+
+        withdraw(ledger, arguments.openface_binding)
+        return {
+            "binding": arguments.openface_binding,
+            "withdrawn": True,
+            "retained_bytes_deleted": False,
         }
     if action == "export":
         data = export_reference(

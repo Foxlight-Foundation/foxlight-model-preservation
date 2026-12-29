@@ -1,0 +1,19 @@
+name: Linux desktop upgrade from checkout
+on:
+  pull_request:
+    paths:
+      - 'capability/**'
+      - 'src/foxlight_model_preservation/local_host/**'
+      - 'desktop/linux/**'
+      - 'scripts/build_linux.py'
+      - 'scripts/qualify_linux.py'
+      - 'scripts/release_install.py'
+      - '.github/workflows/linux-checkout.yml'
+      - '.github/workflows/linux-desktop.yml'
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    uses: ./.github/workflows/linux-desktop.yml
+    with:
+      test_checkout: true

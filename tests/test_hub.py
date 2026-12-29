@@ -50,6 +50,7 @@ class FakeHub:
             "pytorch_model.bin": (b"same weights again", True),
             "README.md": (b"# tiny\n", False),
         }
+        self.config: dict[str, object] = {}
         self.raw_override: dict[str, bytes] = {}
         self.requests: list[str] = []
         hub_state = self
@@ -91,6 +92,7 @@ class FakeHub:
                         "gated": False,
                         "pipeline_tag": "text-generation",
                         "library_name": "transformers",
+                        "config": hub_state.config,
                         "cardData": {"license": "apache-2.0"},
                         "siblings": [
                             _sibling(name, data, lfs=lfs)
@@ -206,9 +208,19 @@ def _finish(owner: LocalOwner, receipt: dict[str, object], seconds: float = 60) 
 
 def _serve_origin(monkeypatch: pytest.MonkeyPatch, fake: FakeHub) -> None:
     def from_fake(
-        repository, revision, file, destination, control, *, deadline, partial, token
+        repository,
+        revision,
+        file,
+        destination,
+        control,
+        *,
+        deadline,
+        partial,
+        token,
+        on_offset,
     ):
         assert (repository, revision) == (REPO, REVISION)
+        on_offset(0)
         destination.write_bytes(fake.files[file.path][0])
 
     monkeypatch.setattr(owner_module, "download_file", from_fake)
@@ -256,6 +268,16 @@ def test_search_waits_for_consent_and_a_hub_save_completes(
         assert job["state"] == "succeeded", job
         assert job["sources"]["origin_files"] == 3
         assert owner.read()["copies"][0]["name"] == REPO
+        row = owner.control("copy-search", {})["results"][0]
+        key = json.dumps(
+            dict(
+                files=sorted(review["default_files"]),
+                repository=REPO,
+                revision=REVISION,
+            ),
+            separators=(",", ":"),
+        )
+        assert row["saved_selection"] == {"files": "hub:" + digest(key.encode())}
     finally:
         owner.close()
 
@@ -511,30 +533,28 @@ def test_a_hub_save_names_each_finishing_step_after_the_download(
     owner = LocalOwner(tmp_path / "owner")
     seen: list[object] = []
 
-    def watched(name: str):
-        original = getattr(owner_module, name)
+    original = owner_module.pack_download
+    work: list[tuple[int, int]] = []
 
-        def call(*args, **kwargs):
-            running = [job for job in owner.read()["jobs"] if job["state"] == "running"]
-            stages = running[0]["stages"] if running else None
-            seen.append(
-                [(stage["name"], stage["state"]) for stage in stages]
-                if stages
-                else None
-            )
-            active = [stage for stage in stages or [] if stage["state"] == "active"]
-            # Each stage's own work starts at zero, against a known total.
-            assert active and active[0]["done"] == 0 and active[0]["total"] > 0
-            result = original(*args, **kwargs)
-            done = kwargs["control"].progress
-            work[name] = (done.bytes_hashed, done.bytes_copied)
-            return result
+    def observe_stage():
+        running = [job for job in owner.read()["jobs"] if job["state"] == "running"]
+        stages = running[0]["stages"]
+        seen.append([(stage["name"], stage["state"]) for stage in stages])
+        active = [stage for stage in stages if stage["state"] == "active"]
+        assert active and active[0]["done"] == 0 and active[0]["total"] > 0
 
-        monkeypatch.setattr(owner_module, name, call)
+    def watched(*args, on_store, control, **kwargs):
+        observe_stage()
 
-    work: dict[str, tuple[int, int]] = {}
-    for name in ("pack", "import_preservation"):
-        watched(name)
+        def store():
+            on_store()
+            observe_stage()
+
+        result = original(*args, on_store=store, control=control, **kwargs)
+        work.append((control.progress.bytes_hashed, control.progress.bytes_copied))
+        return result
+
+    monkeypatch.setattr(owner_module, "pack_download", watched)
     try:
         owner.control("hub-consent", {"enabled": True})
         review = owner.control("hub-review", {"repository": REPO})
@@ -572,11 +592,11 @@ def test_a_hub_save_names_each_finishing_step_after_the_download(
         ]
 
     assert seen == [at(1), at(2)]
-    # Moves, not copies: each step reads the model once and writes nothing.
+    # Both stages share one verification pass over the downloaded files.
     size = plan["size_bytes"]
-    for name, (hashed, copied) in work.items():
-        assert copied == 0, (name, copied)
-        assert size <= hashed < size + 64 * 1024, (name, hashed, size)
+    [(hashed, copied)] = work
+    assert copied == 0
+    assert size <= hashed < size + 64 * 1024
 
 
 def test_a_download_without_kept_bytes_counts_what_arrived(tmp_path: Path) -> None:
@@ -704,3 +724,288 @@ def test_a_resumed_download_shows_its_re_check_in_the_download_ring(tmp_path):
         assert download() == ("active", 900)  # back to what is kept
     finally:
         owner.close()
+
+
+def test_keep_a_copy_retains_scout_card_under_owner_trust(
+    tmp_path: Path, fake_hub: FakeHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from foxlight_model_preservation.assurance import load_retained_card
+    from foxlight_model_preservation.local_host.sharing import Sharing
+
+    config = {
+        "architectures": ["Qwen2ForCausalLM"],
+        "model_type": "qwen2",
+        "num_hidden_layers": 4,
+        "hidden_size": 128,
+        "num_attention_heads": 4,
+        "num_key_value_heads": 2,
+        "max_position_embeddings": 4096,
+        "torch_dtype": "float16",
+        "quantization_config": {"quant_method": "mlx", "bits": 4, "group_size": 64},
+    }
+    header = json.dumps(
+        {
+            "model.layers.0.self_attn.q_proj.weight": {
+                "dtype": "U32",
+                "shape": [16, 16],
+                "data_offsets": [0, 1024],
+            }
+        }
+    ).encode()
+    fake_hub.files = {
+        "config.json": (json.dumps(config).encode(), False),
+        "model.safetensors": (
+            len(header).to_bytes(8, "little") + header + bytes(1024),
+            True,
+        ),
+    }
+    _serve_origin(monkeypatch, fake_hub)
+    owner = LocalOwner(tmp_path / "owner")
+    try:
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "receive",
+                "origin": "hub",
+                "repository": REPO,
+                "revision": REVISION,
+                "files": list(fake_hub.files),
+            },
+        )
+        assert "compiler_inventory" not in plan
+        job = _finish(
+            owner,
+            owner.control(
+                "start",
+                {
+                    "plan_id": plan["plan_id"],
+                    "operation_id": str(uuid.uuid4()),
+                    "confirmed": True,
+                },
+            ),
+        )
+        assert job["state"] == "succeeded", job
+        copy = owner._copy(job["copy_id"])
+        store = owner._copy_store(copy.copy_id)
+        owner_module.verify_archive(store, copy.manifest_id, copy.trust)
+        _, manifest, _, _ = Sharing._origin(store, copy.manifest_id, copy.trust)
+        member = manifest.members[0]
+        assert member.format == "mlx"
+        retained = load_retained_card(json.dumps(member.retained_card).encode())
+        assert retained.registry_proof is None
+        assert (
+            retained.envelope.card_id
+            == "card_pou525bjpnuh7cyiwj4leu2ibne7rh6c7bprqgeipl3uzszntanq"
+        )
+        bundle = retained.envelope.artifact.bundle
+        assert bundle and member.artifact_identity == bundle.bundle_id
+        assert {f.path for f in bundle.files} == set(fake_hub.files)
+        assert owner.control("copy-search", {})["results"][0]["saved_selection"][
+            "files"
+        ].startswith("hub:")
+    finally:
+        owner.close()
+
+
+@pytest.mark.parametrize("mismatch", ["", "size", "git", "weight", "bytes", "revision"])
+def test_mixed_listing_uses_only_signed_paths(tmp_path, monkeypatch, mismatch):
+    """Mixed registry bundles resolve small Git files at the pinned revision."""
+    from test_cards_proofs import body
+
+    from foxlight_model_preservation.cards import ArtifactFile, bundle_identity
+
+    git = hub.git_blob_id(CONFIG)
+    signed = (
+        ArtifactFile(
+            path="config.json", size_bytes=len(CONFIG), object_id="git-sha1:" + git
+        ),
+        ArtifactFile(
+            path="model.safetensors",
+            size_bytes=len(WEIGHTS),
+            object_id="sha256:" + digest(WEIGHTS),
+        ),
+    )
+    catalog, card = _legacy_catalog(
+        tmp_path,
+        {
+            **body(),
+            "artifact_bundle": {
+                "bundle_id": bundle_identity(signed),
+                "download_size": sum(x.size_bytes for x in signed),
+                "files": [f.model_dump(mode="json") for f in signed],
+            },
+        },
+    )
+
+    def snapshot(repository, revision, **kwargs):
+        assert (repository, revision) == (
+            card.artifact.repository,
+            card.artifact.revision,
+        )
+        return hub.HubSnapshot(
+            repository,
+            "d" * 40 if mismatch == "revision" else revision,
+            (
+                hub.HubFile(
+                    "config.json",
+                    len(CONFIG) + int(mismatch == "size"),
+                    None,
+                    "f" * 40 if mismatch == "git" else git,
+                ),
+                hub.HubFile(
+                    "model.safetensors",
+                    len(WEIGHTS),
+                    "f" * 64 if mismatch == "weight" else digest(WEIGHTS),
+                    None,
+                ),
+                hub.HubFile("other.safetensors", 110, "e" * 64, None),
+            ),
+            None,
+            False,
+            None,
+            None,
+        )
+
+    def read(source, path, *args, **kwargs):
+        assert path.endswith("/raw/" + card.artifact.revision + "/config.json")
+        return b"x" * len(CONFIG) if mismatch == "bytes" else CONFIG
+
+    monkeypatch.setattr(hub, "snapshot", snapshot)
+    monkeypatch.setattr(hub, "_read", read)
+    owner = LocalOwner(tmp_path / "owner", catalog=catalog)
+    try:
+        owner.control("hub-consent", {"enabled": False})
+        result = owner.control("search", {})
+        assert result["results"][0]["download_support"] == "ready"
+        body_ = {
+            "kind": "receive",
+            "card_id": card.card_id,
+            "catalog_id": result["catalog_id"],
+        }
+        if mismatch:
+            with pytest.raises(PreservationError, match="hub_file_changed"):
+                owner.control("plan", body_)
+        else:
+            review = owner.control("plan", body_)
+            assert review["file_count"] == 2
+            assert review["files"] == {
+                "config.json": [len(CONFIG), digest(CONFIG)],
+                "model.safetensors": [len(WEIGHTS), digest(WEIGHTS)],
+            }
+            assert review["listing"]["card_id"] == card.card_id
+    finally:
+        owner.close()
+
+
+def test_draft_only_from_pinned_and_saved_config(
+    tmp_path: Path, fake_hub: FakeHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve_origin(monkeypatch, fake_hub)
+    fake_hub.config = {"architectures": ["DFlash2DraftModel"]}
+    fake_hub.files["config.json"] = (json.dumps(fake_hub.config).encode(), False)
+    owner = LocalOwner(tmp_path / "owner")
+    try:
+        hint = owner.control("hub-review", {"repository": REPO, "discovery": True})
+        assert hint["draft_only"] is True
+        review = owner.control("hub-review", {"repository": REPO})
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "receive",
+                "origin": "hub",
+                "repository": REPO,
+                "revision": REVISION,
+                "files": review["default_files"],
+            },
+        )
+        assert plan["details"]["draft_only"] is True
+        job = _finish(
+            owner,
+            owner.control(
+                "start",
+                {
+                    "plan_id": plan["plan_id"],
+                    "operation_id": str(uuid.uuid4()),
+                    "confirmed": True,
+                },
+            ),
+        )
+        assert job["state"] == "succeeded"
+    finally:
+        owner.close()
+    fake_hub.requests.clear()
+    owner = LocalOwner(tmp_path / "owner")
+    try:
+        saved = owner.control("copy-search", {"query": "draft"})
+        assert saved["results"][0]["details"]["draft_only"] is True
+        assert not fake_hub.requests
+    finally:
+        owner.close()
+
+
+def test_adapter_save_describes_base_and_supports_existing_managed_search(
+    tmp_path: Path, fake_hub: FakeHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve_origin(monkeypatch, fake_hub)
+    fake_hub.files = {
+        "adapter_config.json": (
+            b'{"peft_type":"LORA","base_model_name_or_path":"Example/Base"}',
+            False,
+        ),
+        "adapter_model.safetensors": (WEIGHTS, True),
+    }
+    owner = LocalOwner(tmp_path / "adapter")
+    try:
+        hint = owner.control("hub-review", {"repository": REPO, "discovery": True})
+        assert hint["adapter"] is True
+        review = owner.control("hub-review", {"repository": REPO})
+        plan = owner.control(
+            "plan",
+            {
+                "kind": "receive",
+                "origin": "hub",
+                "repository": REPO,
+                "revision": REVISION,
+                "files": review["default_files"],
+            },
+        )
+        assert plan["details"]["adapter"] is True
+        job = _finish(
+            owner,
+            owner.control(
+                "start",
+                {
+                    "plan_id": plan["plan_id"],
+                    "operation_id": str(uuid.uuid4()),
+                    "confirmed": True,
+                },
+            ),
+        )
+        assert job["state"] == "succeeded"
+        query = '"path":"adapter_config.json" "path":"adapter_model.'
+        row = owner.control("copy-search", {"query": query})["results"][0]
+        assert row["details"]["adapter_kind"] == "lora"
+        assert row["details"]["base_model"] == "Example/Base"
+        assert (
+            owner.control("copy-search", {"query": '"path":"config.json"'})["total"]
+            == 0
+        )
+        assert row["saved_selection"]["files"].startswith("hub:")
+    finally:
+        owner.close()
+
+
+def test_adapter_classification_does_not_hide_models_or_expose_private_paths() -> None:
+    from foxlight_model_preservation.local_host.presentation import (
+        adapter_base,
+        adapter_only,
+    )
+
+    paths = ["adapter_config.json", "adapter_model.bin"]
+    assert adapter_only(paths)
+    assert not adapter_only([*paths, "model.safetensors"])
+    assert not adapter_only([*paths, "weights.gguf"])
+    assert not adapter_only([*paths, "config.json"])
+    assert adapter_base("/home/user/my-model") is None
+    assert adapter_base("../model") is None
+    assert adapter_base("Example/Base-1") == "Example/Base-1"

@@ -191,7 +191,7 @@ def test_saving_a_copy_only_computers_keep_needs_swarm_downloads(
         body = {"kind": "receive", "origin": "mirror", "manifest": identity}
         with pytest.raises(PreservationError, match="held_copy_needs_swarm"):
             receiver.control("plan", body)
-        receiver.control("pirate-face-swarm", {"enabled": True})
+        receiver.control("sovereign-swarm", {"enabled": True})
         plan = receiver.control("plan", body)
         assert plan["origin"] == "mirror" and plan["holders"] == []
         # A mirror that lists it but doesn't answer: the listing still serves.
@@ -232,9 +232,11 @@ def test_refreshing_reads_due_listings_only_with_swarm_downloads_on(
         )
         receiver.community.directory.ingest_listings([card])
         # Off: nothing is read, so nothing shows this computer's address.
-        assert receiver.control("held-refresh", {})["listings"] == 0
-        assert receiver.community.directory.listing_computers(identity) == 0
         receiver.control("pirate-face-swarm", {"enabled": True})
+        assert receiver.control("held-refresh", {})["listings"] == 0
+        receiver.control("pirate-face-swarm", {"enabled": False})
+        assert receiver.community.directory.listing_computers(identity) == 0
+        receiver.control("sovereign-swarm", {"enabled": True})
         end = time.monotonic() + 120
         read = 0
         while not read and time.monotonic() < end:
@@ -259,7 +261,7 @@ def test_a_refresh_reads_listings_only_within_the_time_left(
         monkeypatch.setattr(
             "foxlight_model_preservation.local_host.owner.load_seeds", lambda: ()
         )
-        owner.control("pirate-face-swarm", {"enabled": True})
+        owner.control("sovereign-swarm", {"enabled": True})
         given: list[float] = []
         monkeypatch.setattr(
             owner, "_read_listings", lambda seconds: given.append(seconds) or 0

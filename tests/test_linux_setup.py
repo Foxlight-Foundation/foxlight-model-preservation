@@ -326,8 +326,7 @@ def test_verification_uses_reviewed_native_release():
     manifest = json.loads((ROOT / "desktop/linux/inputs.json").read_text())
     version, revision = setup.VERSION.rsplit("-", 1)
     assert version == manifest["version"]
-    # Setup pins published packages only, so the recipe may lead by one
-    # revision until its packages and signed apt indexes are public.
+    # A new package recipe may lead the signed APT index by one revision.
     assert int(manifest["revision"]) - int(revision) in (0, 1)
     for workflow in ("apt-install.yml", "linux-setup.yml", "linux-graphical-setup.yml"):
         text = (ROOT / ".github/workflows" / workflow).read_text()

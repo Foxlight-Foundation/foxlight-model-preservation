@@ -54,6 +54,17 @@ def _make_keypair(tmp_path: Path, name: str) -> tuple[Ed25519PrivateKey, TrustPr
     return load_key(key_path, password=None), profile
 
 
+def _revoke_first(trust: TrustProfile) -> TrustProfile:
+    """Retain a second active key so the profile itself is valid."""
+    return TrustProfile(
+        schema_version=trust.schema_version,
+        keys=(*trust.keys, public_record(Ed25519PrivateKey.generate())),
+        revoked_keys=(trust.keys[0].key_id,),
+        as_of=trust.as_of,
+        threshold=1,
+    )
+
+
 def _write_sidecar(model_dir: Path, envelope: bytes) -> None:
     sidecar = model_dir / DEFAULT_ENVELOPE_RELPATH
     sidecar.parent.mkdir(parents=True, exist_ok=True)
@@ -100,7 +111,7 @@ def test_authentic_publisher_release_passes_with_merkle_and_toctou_check(
     assert check_fingerprints_unchanged(model_dir, receipt.fingerprints) is False
 
 
-def test_simulated_abliteration_one_byte_weight_edit_is_rejected(
+def test_one_byte_weight_edit_is_rejected(
     tmp_path: Path,
 ) -> None:
     model_dir = _make_model_dir(tmp_path, weight_bytes=b"\x01\x02\x03\x04" * 20_000)
@@ -117,7 +128,7 @@ def test_simulated_abliteration_one_byte_weight_edit_is_rejected(
     _, envelope = sign_publisher_release(release, (pub_key,))
     _write_sidecar(model_dir, envelope)
 
-    # Simulate abliteration by flipping one byte inside the weight tensor file.
+    # Flip one byte inside the weight tensor file.
     weights_path = model_dir / "model.safetensors"
     tampered = bytearray(weights_path.read_bytes())
     tampered[4096] ^= 0x01
@@ -174,7 +185,7 @@ def test_chat_template_tamper_and_unlisted_adapter_injection_rejected(
     assert res_template.reason_code == "companion_mismatch"
 
 
-def test_resigned_abliterated_copy_cannot_impersonate_publisher(
+def test_resigned_modified_copy_cannot_impersonate_publisher(
     tmp_path: Path,
 ) -> None:
     model_dir = _make_model_dir(tmp_path)
@@ -228,7 +239,7 @@ def test_legitimate_quantizer_derivation_chain_and_policy_gates(
         license_id="Apache-2.0",
         files=build_file_entries(base_dir),
     )
-    parent_id, _ = sign_publisher_release(base_release, (pub_key,))
+    parent_id, parent_env = sign_publisher_release(base_release, (pub_key,))
 
     quant_dir = tmp_path / "quant"
     quant_dir.mkdir()
@@ -254,14 +265,41 @@ def test_legitimate_quantizer_derivation_chain_and_policy_gates(
     deriv_id, deriv_env = sign_derivation_receipt(derivation, (conv_key,))
     _write_sidecar(quant_dir, deriv_env)
 
-    # Passes when both parent publisher and converter are enrolled.
+    # A converter assertion alone cannot authenticate a publisher release.
     policy = RuntimeTrustPolicy(
         mode="enforce",
         publisher_roots={"acme-lab": pub_trust},
         converter_roots={"trusted-quantizer": conv_trust},
         allow_derivations=True,
     )
-    ok = verify_for_runtime(quant_dir, policy)
+    assert not verify_for_runtime(quant_dir, policy).allowed
+    ok = verify_for_runtime(quant_dir, policy, parent_envelopes=(parent_env,))
+    assert ok.publisher_id is None
+    assert ok.authenticated_parent_publishers == ("acme-lab",)
+    wrong_id, wrong = sign_publisher_release(
+        base_release.model_copy(update={"version": "2.0.0"}), (pub_key,)
+    )
+    assert wrong_id != parent_id
+    for invalid in ((wrong,), (deriv_env,), (parent_env, parent_env)):
+        denied = verify_for_runtime(quant_dir, policy, parent_envelopes=invalid)
+        assert denied.reason_code == "unverified_artifact"
+    forged = sign_publisher_release(base_release, (conv_key,))[1]
+    assert (
+        verify_for_runtime(quant_dir, policy, parent_envelopes=(forged,)).reason_code
+        == "impersonated_origin"
+    )
+    for field, name, root in [
+        ("publisher_roots", "acme-lab", pub_trust),
+        ("converter_roots", "trusted-quantizer", conv_trust),
+    ]:
+        denied = verify_for_runtime(
+            quant_dir,
+            policy.model_copy(update={field: {name: _revoke_first(root)}}),
+            parent_envelopes=(parent_env,),
+        )
+        assert denied.reason_code == "revoked_or_expired_trust"
+        assert not denied.allowed
+
     assert ok.allowed is True
     assert ok.authority_class == "derivation-receipt"
     assert ok.manifest_id == deriv_id
@@ -375,6 +413,21 @@ def test_owner_capture_pmf_never_upgrades_to_publisher_authority(
     assert accepted.allowed is True
     assert accepted.authority_class == "owner-capture"
 
+    def verify_owner(policy: RuntimeTrustPolicy):
+        return verify_for_runtime(
+            restored, policy, envelope_path=restored / ".pmf/envelope.json"
+        )
+
+    revoked = opt_in_policy.model_copy(
+        update={"owner_capture_roots": (_revoke_first(owner_trust),)}
+    )
+    assert verify_owner(revoked).reason_code == "revoked_or_expired_trust"
+    (restored / "members/model/extra.gguf").write_bytes(b"unlisted")
+    assert verify_owner(opt_in_policy).reason_code == "companion_mismatch"
+    assert verify_owner(
+        opt_in_policy.model_copy(update={"reject_unlisted_files": False})
+    ).allowed
+
 
 def test_symlink_inside_model_directory_is_refused(tmp_path: Path) -> None:
     if sys.platform == "win32":
@@ -468,7 +521,7 @@ def test_cli_release_sign_and_verify_runtime_exit_codes(tmp_path: Path) -> None:
     assert ok_receipt["allowed"] is True
     assert ok_receipt["manifest_id"] == sign_receipt["manifest_id"]
 
-    # Tampered/abliterated weights -> exit 2, allowed=False, tampered_bytes.
+    # Modified weights -> exit 2, allowed=False, tampered_bytes.
     (model_dir / "model.safetensors").write_bytes(b"TAMPERED")
     denied = subprocess.run(  # noqa: S603
         [

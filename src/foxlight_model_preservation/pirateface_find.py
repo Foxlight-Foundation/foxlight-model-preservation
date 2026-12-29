@@ -5,7 +5,7 @@ The explicit CLI lookup and offline import live in ``pirateface`` and
 
 Pirate Face (pirateface.co) indexes Hugging Face models as community torrents
 and hosts no files. Sovereign uses only the interfaces Pirate Face documents or
-its own MIT client uses: the plain-text search ``/s/<words>``, one model's entry
+its clients use: keyword search, the organization listing, one model’s entry
 ``/api/torrents?repo=``, that entry's ``.torrent`` file and ``/api/rescue``.
 
 Searching sends the search words to pirateface.co, so it is a one-time choice,
@@ -18,7 +18,6 @@ are kept, like any other save.
 
 from __future__ import annotations
 
-import hashlib
 import http.client
 import json
 import re
@@ -30,6 +29,18 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 from .hub import repository_id
 from .models import PreservationError
 from .pirateface import DEFAULT_SOURCE as PIRATE_FACE
+from .repository_torrent import (
+    MAX_TORRENT_BYTES as MAX_TORRENT_BYTES,
+)
+from .repository_torrent import (
+    MAX_TORRENT_FILES as MAX_TORRENT_FILES,
+)
+from .repository_torrent import (
+    TorrentFile as TorrentFile,
+)
+from .repository_torrent import (
+    read_repository_torrent,
+)
 from .transfer import (
     MirrorHTTPError,
     PinnedConnection,
@@ -40,18 +51,26 @@ from .transfer import (
 SEARCH_LIMIT = 24
 MAX_SEARCH_BYTES = 512 * 1024
 MAX_ENTRY_BYTES = 4 * 1024 * 1024
-MAX_TORRENT_BYTES = 16 * 1024 * 1024
-MAX_TORRENT_FILES = 10_000
 POLICY = TransferPolicy(timeout=15, deadline_seconds=60)
 
 _INFOHASH = re.compile(r"[0-9a-f]{40}")
 _REVISION = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _LINE = re.compile(
-    r"(?P<repository>\S+)\s+(?P<size>\d+(?:\.\d+)?)\s(?P<unit>[KMGT]?B)\s+"
+    r"(?P<repository>\S+)\s+(?P<size>\d+(?:\.\d+)?)\s(?P<unit>(?:[KMGT]i?)?B)\s+"
     r"(?P<seeds>\d+) seeds?\s+(?P<magnet>magnet:\?\S+)"
 )
-_UNITS = {"B": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12}
+_UNITS = {
+    "B": 1,
+    "KB": 10**3,
+    "MB": 10**6,
+    "GB": 10**9,
+    "TB": 10**12,
+    "KiB": 1024,
+    "MiB": 1024**2,
+    "GiB": 1024**3,
+    "TiB": 1024**4,
+}
 
 
 def _read(
@@ -170,6 +189,60 @@ def search(
     return results
 
 
+def organization_repositories(
+    query: str,
+    *,
+    source: str | None = None,
+    policy: TransferPolicy | None = None,
+) -> list[str]:
+    """Return matching publisher names only. File and version review stays separate."""
+    words = query.lower().split()
+    if not words or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,95}", words[0]):
+        return []
+    if any("/" in word or "\\" in word or ":" in word for word in words):
+        return []
+    publisher = words[0]
+    path = "api/orgs/listing?" + urlencode({"namespaces": publisher})
+    try:
+        data = _read(source, path, MAX_SEARCH_BYTES, policy)
+    except PreservationError as error:
+        if str(error) == "pirate_face_not_listed":
+            return []
+        raise
+    try:
+        listing = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError) as error:
+        raise PreservationError("pirate_face_response_invalid") from error
+    if not isinstance(listing, dict):
+        raise PreservationError("pirate_face_response_invalid")
+    ids = cast(dict[str, object], listing).get("ids")
+    if not isinstance(ids, list):
+        raise PreservationError("pirate_face_response_invalid")
+
+    # The host returns compact IDs once. Both UIs page the same list locally.
+    # Keep enough room in the 512 KiB control response for JSON framing.
+    matches: list[str] = []
+    seen: set[str] = set()
+    remaining = 480 * 1024
+    for raw in cast(list[object], ids):
+        if not isinstance(raw, str):
+            continue
+        try:
+            repo = repository_id(raw)
+        except PreservationError:
+            continue
+        owner, name = repo.lower().split("/")
+        if owner != publisher or repo in seen or not all(w in name for w in words[1:]):
+            continue
+        remaining -= len(repo) + 4
+        if remaining < 0:
+            raise PreservationError("pirate_face_response_too_large")
+        seen.add(repo)
+        matches.append(repo)
+    # Preserve the publisher's ordering within each relevance tier.
+    return sorted(matches, key=lambda repo: publisher not in repo.split("/")[1].lower())
+
+
 @dataclass(frozen=True)
 class SwarmEntry:
     """Pirate Face's entry for one repository (or one per-quant torrent)."""
@@ -236,9 +309,10 @@ def lookup(
     revision = entry.get("revision")
     hashes: dict[str, str] = {}
     files = entry.get("files")
-    for item in (
-        cast(list[object], files)[:MAX_TORRENT_FILES] if isinstance(files, list) else []
-    ):
+    rows = cast(list[object], files) if isinstance(files, list) else []
+    if len(rows) > MAX_TORRENT_FILES:
+        raise PreservationError("pirate_face_response_invalid")
+    for item in rows:
         if not isinstance(item, dict):
             continue
         record = cast(dict[str, object], item)
@@ -248,6 +322,8 @@ def lookup(
             and isinstance(sha256, str)
             and _SHA256.fullmatch(sha256)
         ):
+            if path in hashes and hashes[path] != sha256:
+                raise PreservationError("pirate_face_response_invalid")
             hashes[path] = sha256
     return SwarmEntry(
         repository=repository,
@@ -263,64 +339,6 @@ def lookup(
     )
 
 
-def _bdecode(data: bytes, index: int, depth: int) -> tuple[object, int]:
-    """Strict bencode; returns (value, next index). Dict keys must be sorted."""
-    if depth > 64:
-        raise PreservationError("pirate_face_torrent_invalid")
-    try:
-        lead = data[index : index + 1]
-        if lead == b"i":
-            end = data.index(b"e", index)
-            digits = data[index + 1 : end]
-            if not re.fullmatch(rb"-?(0|[1-9][0-9]{0,18})", digits) or digits == b"-0":
-                raise PreservationError("pirate_face_torrent_invalid")
-            return int(digits), end + 1
-        if lead == b"l":
-            items: list[object] = []
-            index += 1
-            while data[index : index + 1] != b"e":
-                value, index = _bdecode(data, index, depth + 1)
-                items.append(value)
-            return items, index + 1
-        if lead == b"d":
-            mapping: dict[bytes, object] = {}
-            index += 1
-            previous: bytes | None = None
-            while data[index : index + 1] != b"e":
-                key, index = _bdecode(data, index, depth + 1)
-                if not isinstance(key, bytes) or (
-                    previous is not None and key <= previous
-                ):
-                    raise PreservationError("pirate_face_torrent_invalid")
-                start = index
-                mapping[key], index = _bdecode(data, index, depth + 1)
-                if key == b"info" and depth == 0:
-                    mapping[b"\0info-span"] = (start, index)
-                previous = key
-            return mapping, index + 1
-        colon = data.index(b":", index)
-        length = data[index:colon]
-        if not re.fullmatch(rb"0|[1-9][0-9]{0,9}", length):
-            raise PreservationError("pirate_face_torrent_invalid")
-        end = colon + 1 + int(length)
-        if end > len(data):
-            raise PreservationError("pirate_face_torrent_invalid")
-        return data[colon + 1 : end], end
-    except ValueError as error:
-        raise PreservationError("pirate_face_torrent_invalid") from error
-
-
-@dataclass(frozen=True)
-class TorrentFile:
-    """One file in a torrent, by its path inside the model repository."""
-
-    path: str
-    size_bytes: int
-    # Position in the torrent's own file table, padding files included; this
-    # is the index libtorrent uses for priorities and progress.
-    index: int
-
-
 @dataclass(frozen=True)
 class SwarmTorrent:
     """A torrent file whose v1 infohash matched the entry it came from."""
@@ -333,60 +351,15 @@ class SwarmTorrent:
     revision: str | None
 
 
-def _text(value: object) -> str:
-    if not isinstance(value, bytes):
-        raise PreservationError("pirate_face_torrent_invalid")
-    try:
-        return value.decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise PreservationError("pirate_face_torrent_invalid") from error
-
-
 def parse_torrent(data: bytes, infohash: str, repository: str) -> SwarmTorrent:
     """Accept a torrent only when its v1 infohash is the expected one."""
-    decoded, end = _bdecode(data, 0, 0)
-    if end != len(data) or not isinstance(decoded, dict):
-        raise PreservationError("pirate_face_torrent_invalid")
-    top = cast(dict[bytes, object], decoded)
-    span, info = top.get(b"\0info-span"), top.get(b"info")
-    if not isinstance(span, tuple) or not isinstance(info, dict):
-        raise PreservationError("pirate_face_torrent_invalid")
-    start, stop = cast(tuple[int, int], span)
-    if hashlib.sha1(data[start:stop], usedforsecurity=False).hexdigest() != infohash:
+    try:
+        decoded = read_repository_torrent(data, max_files=MAX_TORRENT_FILES)
+    except PreservationError as exc:
+        raise PreservationError("pirate_face_torrent_invalid") from exc
+    if decoded.v1 != infohash:
         raise PreservationError("pirate_face_torrent_differs")
-    fields = cast(dict[bytes, object], info)
-    name = _text(fields.get(b"name"))
-    listed = fields.get(b"files")
-    if not isinstance(listed, list) or not listed:
-        raise PreservationError("pirate_face_torrent_invalid")
-    files: list[TorrentFile] = []
-    for position, item in enumerate(
-        cast(list[object], listed)[: MAX_TORRENT_FILES + 1]
-    ):
-        if not isinstance(item, dict):
-            raise PreservationError("pirate_face_torrent_invalid")
-        record = cast(dict[bytes, object], item)
-        length, parts = record.get(b"length"), record.get(b"path")
-        if type(length) is not int or length < 0 or not isinstance(parts, list):
-            raise PreservationError("pirate_face_torrent_invalid")
-        if record.get(b"attr") is not None and b"p" in cast(bytes, record[b"attr"]):
-            continue  # BEP 47 padding, never a model file
-        path = "/".join(_text(part) for part in cast(list[object], parts))
-        if (
-            not path
-            or len(path) > 1024
-            or path.startswith("/")
-            or "\\" in path
-            or any(part in {"", ".", ".."} for part in path.split("/"))
-            or any(ord(char) < 32 for char in path)
-        ):
-            raise PreservationError("pirate_face_torrent_invalid")
-        files.append(TorrentFile(path, length, position))
-    if len(files) > MAX_TORRENT_FILES or len({item.path for item in files}) != len(
-        files
-    ):
-        raise PreservationError("pirate_face_torrent_invalid")
-    seeds = top.get(b"url-list")
+    seeds = decoded.top.get(b"url-list")
     urls = (
         [seeds]
         if isinstance(seeds, bytes)
@@ -404,8 +377,8 @@ def parse_torrent(data: bytes, infohash: str, repository: str) -> SwarmTorrent:
     return SwarmTorrent(
         infohash=infohash,
         data=data,
-        name=name,
-        files=tuple(files),
+        name=decoded.name,
+        files=decoded.files,
         revision=revision,
     )
 

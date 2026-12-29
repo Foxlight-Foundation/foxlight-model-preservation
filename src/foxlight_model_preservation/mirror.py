@@ -58,6 +58,7 @@ from .signing import (
     strict_json,
 )
 from .storage import (
+    WriterBusy,
     atomic_bytes,
     manifest_path,
     object_path,
@@ -220,6 +221,7 @@ def plan(ledger: MirrorLedger) -> dict[str, JsonValue]:
         "bittorrent": {
             "file_torrents": bool(native and native.file_torrents),
             "pirate_face": bool(native and native.pirate_face),
+            "openface": bool(native and native.openface),
         },
         "state": state.model_dump(mode="json"),
         "candidates": candidates,
@@ -247,6 +249,15 @@ def model_action(ledger: MirrorLedger, manifest_id: str, action: str) -> MirrorS
     if action not in changes:
         raise PreservationError("unsupported mirror model action")
     update = cast(dict[str, object], changes[action])
+    if action == "block":
+        # An independent controller may be publishing a verification or
+        # reserving upload credit. Only retry this restrictive, idempotent
+        # action on pre-write contention. Each attempt reads the latest state.
+        for _ in range(50):
+            try:
+                return record_model(ledger, manifest_id, update)
+            except WriterBusy:
+                time.sleep(0.02)
     return record_model(ledger, manifest_id, update)
 
 
@@ -1187,7 +1198,9 @@ def reconcile(ledger: MirrorLedger, control: OperationControl) -> None:
             with ledger.child("store") as store:
                 verify_retained(store, identity, held, control.fork(), ledger=ledger)
             _record_verified(ledger, identity)
-        except OperationCancelled:
+        except (OperationCancelled, WriterBusy):
+            # An operator can be changing sharing while we verify. Never turn
+            # contention into a persistent model error or overwrite that choice.
             raise
         except MirrorBudgetDeferred as deferral:
             # Budget refusals are not sticky: the next cycle retries this model.
@@ -1515,6 +1528,7 @@ def run_mirror(
     ready: Callable[[int], None] | None = None,
     prepared: Callable[[int | None], None] | None = None,
     observe: Callable[[MirrorObservation], None] | None = None,
+    observe_openface: Callable[[frozenset[str], bool], None] | None = None,
     serving_selection: Callable[[tuple[str, ...]], None] | None = None,
     expected_policy_id: str | None = None,
     native_peer_runner: PeerSessionRunner | None = None,
@@ -1587,6 +1601,7 @@ def run_mirror(
                 state.native_policy.ipfs_binary
                 or state.native_policy.torrent
                 or state.native_policy.pirate_face
+                or state.native_policy.openface
                 or state.native_policy.file_torrents
             )
         ):
@@ -1705,6 +1720,11 @@ def run_mirror(
                         raise failed
                 except OperationCancelled:
                     return
+                except WriterBusy:
+                    # Keep the listener. Each response still needs fresh
+                    # authorization and a durable reservation. Let the normal
+                    # refresh resume work without replaying charged intake.
+                    pass
                 except (ValueError, OSError) as failure:
                     try:
                         code = failure_code(failure)
@@ -1713,6 +1733,9 @@ def run_mirror(
                                 update={"last_error": code}
                             )
                         )
+                    except WriterBusy:
+                        # A competing write can also preempt a status update.
+                        pass
                     except (ValueError, OSError):
                         error.append(failure)
                         return
@@ -1747,7 +1770,19 @@ def run_mirror(
                     break
                 native.tick()
                 uploads.check(ledger)
-                if observe is not None and time.monotonic() >= next_observation:
+                if time.monotonic() < next_observation:
+                    stop.wait(0.1)
+                    continue
+                next_observation = time.monotonic() + 1
+                if observe_openface is not None:
+                    files = native.files
+                    observe_openface(
+                        files.repositories.ready_openface
+                        if files and files.sharer
+                        else frozenset(),
+                        not files or not files.sharer or files.paused,
+                    )
+                if observe is not None:
                     observe(
                         MirrorObservation(
                             running=True,
@@ -1760,7 +1795,6 @@ def run_mirror(
                             ),
                         )
                     )
-                    next_observation = time.monotonic() + 1
                 stop.wait(0.1)
         finally:
             stop.set()

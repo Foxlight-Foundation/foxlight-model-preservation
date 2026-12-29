@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import io
 import ipaddress
 import os
 import socket
@@ -12,7 +13,7 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import BinaryIO, TypeVar
+from typing import TYPE_CHECKING, BinaryIO, TypeVar
 from urllib.parse import urlsplit
 
 from . import __version__, safefs
@@ -55,6 +56,9 @@ from .storage import (
     verify_object,
     writer_lock,
 )
+
+if TYPE_CHECKING:
+    from _typeshed import WriteableBuffer
 
 
 @dataclass(frozen=True)
@@ -119,6 +123,10 @@ class MirrorProtocolError(PreservationError):
     """An invalid or truncated HTTP response; callers may try another supplier."""
 
 
+class _InvalidFullObject(PreservationError):
+    """The supplier sent every byte and the signed digest did not match."""
+
+
 class SourcesExhausted(PreservationError):
     """Every given source was tried and none supplied the manifest or an object.
 
@@ -131,16 +139,43 @@ class SourcesExhausted(PreservationError):
 class PinnedConnection(http.client.HTTPConnection):
     """Connect to a validated resolved address, preserving TLS hostname checks."""
 
-    def __init__(self, host: str, port: int, policy: TransferPolicy, *, tls: bool):
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        policy: TransferPolicy,
+        *,
+        tls: bool,
+        control: OperationControl | None = None,
+    ):
         super().__init__(host, port, timeout=policy.timeout)
         self._policy = policy
         self._tls = tls
+        self._control = control
+
+    def checkpoint(self) -> float:
+        """Honor optional caller control and bound the next socket stage."""
+        timeout = self._policy.timeout
+        if self._control is None:
+            return timeout
+        self._control.checkpoint()
+        remaining = self._control.remaining_seconds()
+        if remaining is not None:
+            if remaining <= 0:
+                raise DeadlineExceeded("transfer deadline exceeded")
+            timeout = min(timeout, remaining)
+        if self.sock is not None:
+            self.sock.settimeout(timeout)
+        return timeout
 
     def connect(self) -> None:
         """Resolve once and pin the actual socket, preventing DNS rebind bypass."""
+        self.checkpoint()
         addresses = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
+        self.checkpoint()
         last_error: OSError | None = None
         for family, kind, protocol, _name, address in addresses:
+            timeout = self.checkpoint()
             host = str(address[0]).split("%", 1)[0]
             ip = ipaddress.ip_address(host)
             if ip.is_multicast or ip.is_unspecified or ip.is_reserved:
@@ -148,7 +183,7 @@ class PinnedConnection(http.client.HTTPConnection):
             if not self._policy.allow_private and not ip.is_global:
                 continue
             connection = socket.socket(family, kind, protocol)
-            connection.settimeout(self._policy.timeout)
+            connection.settimeout(timeout)
             try:
                 connection.connect(address)
                 self.sock = (
@@ -158,13 +193,93 @@ class PinnedConnection(http.client.HTTPConnection):
                     if self._tls
                     else connection
                 )
+                self.checkpoint()
                 return
             except OSError as error:
                 connection.close()
                 last_error = error
+                self.checkpoint()
+            except OperationError:
+                if self.sock is not None:
+                    self.sock.close()
+                    self.sock = None
+                else:
+                    connection.close()
+                raise
         raise PreservationError(
             "no permitted reachable address for mirror"
         ) from last_error
+
+
+class _DownloadReader(io.RawIOBase):
+    """Keep the original idle timeout but check Stop during a stalled read.
+
+    On Windows, shutting down the socket need not wake a waiting reader.
+    Retry inside the raw read, before a timeout can invalidate the buffered
+    HTTP parser. Only the downloading thread touches the socket, including TLS.
+    """
+
+    def __init__(self, channel: socket.socket, control: OperationControl):
+        super().__init__()
+        self._channel = channel
+        self._control = control
+        self._timeout = channel.gettimeout()
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: WriteableBuffer, /) -> int:
+        self._control.checkpoint()
+        remaining = self._timeout if self._timeout is not None else float("inf")
+        end = time.monotonic() + remaining
+        while True:
+            interval = min(remaining, 0.2)
+            if self._channel.gettimeout() != interval:
+                self._channel.settimeout(interval)
+            try:
+                return self._channel.recv_into(buffer)
+            except TimeoutError:
+                self._control.checkpoint()
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    raise
+
+    def close(self) -> None:
+        if not self.closed and self._channel.fileno() != -1:
+            self._channel.settimeout(self._timeout)
+        super().close()
+
+
+@contextmanager
+def read_response(
+    connection: http.client.HTTPConnection, control: OperationControl | None
+) -> Generator[http.client.HTTPResponse]:
+    """Check for cancellation during both HTTP headers and body reads."""
+    channel = getattr(connection, "sock", None)
+    with ExitStack() as scope:
+        if control is not None and isinstance(channel, socket.socket):
+            reader = _DownloadReader(channel, control)
+
+            class DownloadResponse(http.client.HTTPResponse):
+                def begin(self) -> None:
+                    # Keep the original file alive. HTTPConnection releases
+                    # its socket as soon as a Connection: close reply begins.
+                    scope.callback(self.fp.close)
+                    self.fp = io.BufferedReader(reader)
+                    super().begin()
+
+            scope.callback(
+                setattr, connection, "response_class", connection.response_class
+            )
+            connection.response_class = DownloadResponse
+        try:
+            received = connection.getresponse()
+            scope.callback(received.close)
+            yield received
+        except (OSError, http.client.HTTPException):
+            if control is not None:
+                control.checkpoint()
+            raise
 
 
 @contextmanager
@@ -175,13 +290,18 @@ def response(
     *,
     offset: int = 0,
     authorization: str | None = None,
+    control: OperationControl | None = None,
 ) -> Generator[http.client.HTTPResponse]:
     """Request fixed paths without redirects, proxies or telemetry.
 
     ``authorization`` is sent only to ``source`` itself; redirects are never
     followed, so it cannot reach another host. It is refused for plain HTTP.
+    An optional control checks cancellation/deadline between DNS results and
+    HTTP setup stages. The operating system's DNS call remains uninterruptible.
     """
     if isinstance(policy, I2PTransferPolicy):
+        if control is not None:
+            control.checkpoint()
         if authorization is not None:
             raise PreservationError("credentials require HTTPS")
         policy.validate()
@@ -189,6 +309,8 @@ def response(
             with i2p_http_response(
                 source, relative, policy.proxy, policy.timeout, offset=offset
             ) as received:
+                if control is not None:
+                    control.checkpoint()
                 if received.status not in {200, 206}:
                     raise MirrorHTTPError(received.status)
                 yield received
@@ -215,12 +337,21 @@ def response(
         raise PreservationError(
             "mirror must be credential-free HTTPS or explicitly allowed HTTP"
         )
-    connection = PinnedConnection(
-        parsed.hostname,
-        parsed.port or (443 if parsed.scheme == "https" else 80),
-        policy,
-        tls=parsed.scheme == "https",
-    )
+    if control is None:
+        connection = PinnedConnection(
+            parsed.hostname,
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+            policy,
+            tls=parsed.scheme == "https",
+        )
+    else:
+        connection = PinnedConnection(
+            parsed.hostname,
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+            policy,
+            tls=parsed.scheme == "https",
+            control=control,
+        )
     headers = {
         "Accept-Encoding": "identity",
         "User-Agent": "model-preserve/" + __version__,
@@ -233,13 +364,19 @@ def response(
         headers["Authorization"] = authorization
     path = parsed.path.rstrip("/") + "/" + relative
     try:
+        if control is not None:
+            connection.checkpoint()
         connection.request("GET", path, headers=headers)
-        received = connection.getresponse()
-        if received.status not in {200, 206}:
-            raise MirrorHTTPError(received.status)
-        if received.getheader("Content-Encoding", "identity") != "identity":
-            raise PreservationError("encoded mirror responses are not supported")
-        yield received
+        if control is not None:
+            connection.checkpoint()
+        with read_response(connection, control) as received:
+            if control is not None:
+                connection.checkpoint()
+            if received.status not in {200, 206}:
+                raise MirrorHTTPError(received.status)
+            if received.getheader("Content-Encoding", "identity") != "identity":
+                raise PreservationError("encoded mirror responses are not supported")
+            yield received
     except http.client.HTTPException as error:
         raise MirrorProtocolError("mirror HTTP response framing failed") from error
     finally:
@@ -332,6 +469,7 @@ def _bounded_copy(
             budget.abandon()
             raise
         if not chunk:
+            control.checkpoint()
             raise PreservationError("mirror ended before the expected file length")
         budget.consume(len(chunk))
         control.advance(received=len(chunk))
@@ -389,7 +527,7 @@ def _download(
                     )
         else:
             with response(
-                source, object_path(file.sha256), policy, offset=offset
+                source, object_path(file.sha256), policy, offset=offset, control=control
             ) as received:
                 if received.status == 200:
                     offset = 0
@@ -417,7 +555,8 @@ def _download(
     observed = _local(lambda: file_identity(target, pending, control=control))
     if (observed.size, observed.sha256) != (file.size, file.sha256):
         _local(lambda: _truncate(target, pending))
-        raise PreservationError("mirror object hash differs from signed identity")
+        error = _InvalidFullObject if offset == 0 else PreservationError
+        raise error("mirror object hash differs from signed identity")
     _publish_partial(target, pending, file, control)
 
 
@@ -431,23 +570,35 @@ def fetch_object(
     budget: TransferBudget,
     control: OperationControl,
     source_outcome: Callable[[str, bool], None] | None = None,
+    rejected: set[str] | None = None,
 ) -> str:
     """Fetch one object by its signed hash from the first source that has it.
 
     No manifest is needed: the caller already holds the exact size and SHA-256
     from signed evidence (for example a registry card), and the bytes are
     published under ``objects/sha256/<sha>`` in ``target`` only after they
-    match. A source that answers 404 is skipped at once; other supplier
-    failures get one retry, resuming any verified prefix. Cancellation,
+    match. Skip a 404 or a bad digest on a full response immediately. A caller
+    can share a rejected set across attempts for this object to skip suppliers
+    that sent a corrupt full response. Other failures, including an ambiguous
+    digest mismatch after a resume, get one retry. Cancellation,
     deadlines, budgets and receiver storage failures are never retried.
     Returns the source that supplied the object.
     """
+    if rejected is None:
+        rejected = set()
     for source in sources:
+        if source in rejected:
+            continue
         for _attempt in range(2):
             try:
                 _download(source, file, target, policy, deadline, budget, control)
             except OperationError:
                 raise
+            except _InvalidFullObject:
+                rejected.add(source)
+                if source_outcome is not None:
+                    source_outcome(source, False)
+                break
             except MirrorHTTPError as error:
                 if source_outcome is not None:
                     source_outcome(source, False)
@@ -770,9 +921,15 @@ def fetch(
                                 break
                             except OperationError:
                                 raise
-                            except (OSError, ValueError, http.client.HTTPException):
+                            except (
+                                OSError,
+                                ValueError,
+                                http.client.HTTPException,
+                            ) as error:
                                 if source_outcome is not None:
                                     source_outcome(source, False)
+                                if isinstance(error, _InvalidFullObject):
+                                    break
                                 if isinstance(policy, I2PTransferPolicy):
                                     current = _partial_size(target, file)
                                     stalled = 0 if current > previous else stalled + 1

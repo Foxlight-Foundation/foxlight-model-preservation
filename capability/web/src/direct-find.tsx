@@ -1,8 +1,10 @@
+import {LibraryNote,OtherVersions,useFindLibrary} from './find-library';
+import {useSave} from './find-session';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './client';
 import {HubFiles} from './hub-find';
 import {PirateFiles} from './pirate-find';
-import {Callout,Icon,Mono,Monogram,initials} from './ui';
+import {Callout,Details,Icon,Mono,Monogram,initials} from './ui';
 
 const REPO=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/;
 const RESERVED_HF_SECTIONS=new Set(['datasets','spaces','collections','docs','settings','organizations','blog','posts','papers','tasks','pricing','enterprise']);
@@ -39,6 +41,7 @@ export function parseDirectRepository(raw:string):string|null {
   if(REPO.test(text)&&!text.includes('..'))return text;
   try{
     const url=new URL(text);
+    if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.port)return null;
     const host=url.hostname.toLowerCase().replace(/^www\./,'');
     if(host==='huggingface.co'||host==='hf.co'||host==='pirateface.co'){
       const parts=url.pathname.split('/').filter(Boolean);
@@ -54,12 +57,45 @@ export function parseDirectRepository(raw:string):string|null {
   return null;
 }
 
+/** Decide before scheduling online searches, even if the local resolver is slow or unavailable. */
+export function looksLikeLocalPath(raw:string):boolean {
+  const text=raw.trim();
+  if(/^(?:[\\/]|~[\\/]|\.\.?[\\/]|[A-Za-z]:[\\/]|file:)/i.test(text))return true;
+  if(/^(?:[a-z][a-z0-9+.-]*:\/\/|magnet:|pirateface:|sovereign:|pmf:)/i.test(text))return false;
+  // A filename alone is a search term. A relative path such as models/model.gguf
+  // has a directory as well as the suffix. Keep plain owner/model names searchable.
+  return text.includes('\\')||/^[^/]+\/[^/]+\//.test(text)||
+    /\/[^/]*\.(torrent|gguf|safetensors|bin|onnx|pt|pth|pmf|tar|zip)$/i.test(text);
+}
+
+// Keep this check in sync with require_search_terms in the owner. Run it on
+// the full input before provider truncation, including links inside text.
+const LINK=/\/\/|\b(?:https?|magnet|ipfs|s3|gs|r2|file|pirateface|sovereign|pmf|data|mailto):|^\/ipfs\/|(?:^|\s)[^\s/]+\.[a-z]{2,}(?::\d+)?(?:\/\S*)?[?#]/i;
+
+function linkSearchName(text:string):string|null {
+  // An OpenFace model page can suggest a name, never a download identity.
+  const page=/^https:\/\/(?:www\.)?openface\.co\/(?:models?\/)?([^/?#]+\/[^/?#]+)\/?(?:[?#].*)?$/i.exec(text);
+  if(page)return REPO.test(page[1])&&!page[1].includes('..')?page[1]:null;
+  if(!/^https?:\/\//i.test(text)||text.includes('\\')||text.includes('/../'))return null;
+  return parseDirectRepository(text);
+}
+
+/** Only known model links can offer a separate, name-only online search. */
+export function findSearchInput(raw:string){
+  const text=raw.trim();
+  // A local file URI uses path consent. Only the path may be sent online.
+  const filePath=/^file:\/\/(\/[^/?#][^?#]*)$/i.exec(text)?.[1];
+  if(filePath&&!LINK.test(filePath))return {kind:'path',terms:filePath} as const;
+  if(LINK.test(text))return {kind:'link',terms:linkSearchName(text)} as const;
+  return {kind:looksLikeLocalPath(text)?'path':'words',terms:raw} as const;
+}
+
 function looksResolvable(raw:string):boolean {
   const text=raw.trim();
   if(!text||text.length>2048)return false;
   if(/^[0-9a-fA-F]{64}$/.test(text))return true;
   if(/^(magnet:\?|ipfs:\/\/|\/ipfs\/|s3:\/\/|r2:\/\/|gs:\/\/|https?:\/\/|pirateface:|sha256:|sovereign:manifest:|pmf:|\/|~\/|\.\.?\/|[A-Za-z]:[\\/])/i.test(text))return true;
-  if(/\.(torrent|gguf|safetensors|pmf)$/i.test(text))return true;
+  if(/[\\/][^\\/]*\.(torrent|gguf|safetensors|pmf)$/i.test(text))return true;
   if(parseDirectRepository(text)!==null)return true;
   return /^[^/\s]+\/[^/\s]+@[^\s]+$/.test(text);
 }
@@ -77,8 +113,11 @@ const KIND_LABELS:Record<ResolvedInput['kind'],string>={
   local_file:'Local model file',
 };
 
+export interface DirectMatch {hub:boolean;pirate:boolean}
+
 /** Universal "paste anything" card when someone pastes a link, magnet, CID, manifest ID, or path into Find. */
-export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainError,onEnableHub,onEnablePirate,onSwarm,onPlan,onAdoptPath,onOpenLibrary}:{query:string;hubEnabled:boolean;pirateEnabled:boolean;swarm:boolean;busy:boolean;explainError:(code:string)=>string;onEnableHub:()=>Promise<boolean>;onEnablePirate:()=>Promise<boolean>;onSwarm:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onAdoptPath?:(path:string)=>void;onOpenLibrary?:()=>void}) {
+export function DirectFind({stopped,grouped,query,hubEnabled,pirateEnabled,swarm,busy,explainError,onEnableHub,onEnablePirate,onSwarm,onPlan,onAdoptPath}:{stopped?:boolean;grouped?:DirectMatch;query:string;hubEnabled:boolean;pirateEnabled:boolean;swarm:boolean;busy:boolean;explainError:(code:string)=>string;onEnableHub:()=>Promise<boolean>;onEnablePirate:()=>Promise<boolean>;onSwarm:()=>Promise<boolean>;onPlan:(body:Record<string,unknown>)=>Promise<boolean>;onAdoptPath?:(path:string)=>void}) {
+  const library=useFindLibrary();
   const trimmed=query.trim();
   const quickRepo=parseDirectRepository(trimmed);
   const [resolved,setResolved]=useState<{query:string;value:ResolvedInput}|null>(null);
@@ -86,16 +125,17 @@ export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainErr
   const seq=useRef(0);
 
   useEffect(()=>{
+    if(stopped)return;
     setMode(null);
     if(!looksResolvable(trimmed)){setResolved(null);return;}
-    const id=++seq.current;
+    const id=++seq.current,controller=new AbortController();
     const timer=setTimeout(()=>{
-      void api<ResolvedInput>('desktop-resolve-input',{query:trimmed})
+      void api<ResolvedInput>('desktop-resolve-input',{query:trimmed},controller.signal)
         .then(value=>{if(seq.current===id)setResolved({query:trimmed,value});})
         .catch(()=>{if(seq.current===id)setResolved(null);});
     },quickRepo?60:180);
-    return()=>{clearTimeout(timer);seq.current++;};
-  },[trimmed,quickRepo]);
+    return()=>{controller.abort();clearTimeout(timer);seq.current++;};
+  },[trimmed,quickRepo,stopped]);
 
   const matchedResolved=resolved?.query===trimmed?resolved.value:null;
   const effective:ResolvedInput|null=matchedResolved??(quickRepo?{
@@ -105,6 +145,7 @@ export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainErr
     repository:quickRepo,
   }:null);
 
+  const saving=useSave(input=>!!effective?.manifest_id&&input.manifest===effective.manifest_id);
   if(!effective)return null;
 
   if((effective.kind==='huggingface'||effective.kind==='pirateface')&&effective.repository){
@@ -115,10 +156,21 @@ export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainErr
     const pinnedRevision=effective.revision&&/^[0-9a-f]{40}$/i.test(effective.revision)?effective.revision.toLowerCase():null;
     async function openHub(){if(!hubEnabled&&!(await onEnableHub()))return;setMode('hub');}
     async function openPirate(){if(!pirateEnabled&&!(await onEnablePirate()))return;setMode('pirate');}
+    // A late network response must never dismiss a file picker already in use.
+    if(grouped&&!mode&&trimmed===repository&&!effective.revision&&!effective.file_path){
+      if(grouped.hub&&grouped.pirate)return null;
+      return <Details summary={'Check '+(grouped.hub?'Pirate Face':grouped.pirate?'Hugging Face':'other sources')+' directly'}>
+        <div className="sk-actions">
+          {!grouped.hub&&<button className="sk-btn sk-outline" disabled={busy} onClick={()=>void openHub()}>Choose files on Hugging Face</button>}
+          {!grouped.pirate&&<button className="sk-btn sk-outline" disabled={busy} onClick={()=>void openPirate()}>Check Pirate Face</button>}
+        </div>
+      </Details>;
+    }
     return <section className="sk-hub" aria-label="Direct model link">
       <h2 className="sk-section-title">Direct model</h2>
       <div className="sk-cards"><article className="sk-card sk-result" aria-label={`Direct ${repository}`}>
         <div className="sk-model-head"><Monogram text={initials(name)}/><div className="sk-model-title"><h3>{name}</h3><p className="sk-meta">{owner} · {repository}{effective.revision?` · @${effective.revision.slice(0,12)}`:''}</p></div><span className="sk-tag">{KIND_LABELS[effective.kind]}</span></div>
+        <LibraryNote repository={repository}/>
         {mode==='hub'?<HubFiles repository={repository} revision={pinnedRevision} busy={busy} pirateFace={pirateEnabled} explainError={explainError} onClose={()=>setMode(null)} onPlan={onPlan} onCheckPirate={()=>void openPirate()}/>
           :mode==='pirate'?<PirateFiles result={{repository,revision:pinnedRevision}} swarm={swarm} busy={busy} explainError={explainError} onSwarm={onSwarm} onClose={()=>setMode(null)} onPlan={onPlan}/>
           :<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>void openHub()}>Choose files on Hugging Face</button><button className="sk-btn sk-outline" disabled={busy} onClick={()=>void openPirate()}>Check Pirate Face</button></div>}
@@ -128,15 +180,18 @@ export function DirectFind({query,hubEnabled,pirateEnabled,swarm,busy,explainErr
 
   if(effective.kind==='manifest_id'&&effective.manifest_id){
     const manifest=effective.manifest_id;
+    const saved=library.manifests.get(manifest);
+    const copyId=saved?.copy_id??(effective.already_saved?effective.matching_copy_id:null);
     return <section className="sk-hub" aria-label="Direct manifest identity">
       <h2 className="sk-section-title">Exact archive identity</h2>
       <div className="sk-cards"><article className="sk-card sk-result" aria-label={`Manifest ${manifest.slice(0,12)}`}>
-        <div className="sk-model-head"><Monogram text="ID"/><div className="sk-model-title"><h3>{effective.matching_copy_name??effective.display_name}</h3><p className="sk-meta">{effective.already_saved?'Already safeguarded in your Library':'Look up this exact verified copy across community mirrors'}</p></div><span className="sk-tag">{KIND_LABELS.manifest_id}</span></div>
+        <div className="sk-model-head"><Monogram text="ID"/><div className="sk-model-title"><h3>{effective.matching_copy_name??effective.display_name}</h3><p className="sk-meta">{copyId?'Already safeguarded in your Library':'Look up this exact verified copy across community mirrors'}</p></div><span className="sk-tag">{KIND_LABELS.manifest_id}</span></div>
         <Mono value={manifest} label="manifest identity"/>
         <div className="sk-actions">
-          {effective.already_saved&&onOpenLibrary?<button className="sk-btn sk-solid" onClick={onOpenLibrary}>Open in Library</button>
+          {saving?saving:copyId?<button className="sk-btn sk-solid" disabled={busy} onClick={()=>library.open({copy_id:copyId,manifest_id:manifest})}>Open in Library</button>
             :<button className="sk-btn sk-solid" disabled={busy} onClick={()=>void onPlan({kind:'receive',origin:'mirror',manifest})}><Icon name="download"/>Fetch from community mirrors</button>}
         </div>
+        {copyId&&<Details summary="Versions and files"><OtherVersions repository={saved?.details?.repository}/></Details>}
       </article></div>
     </section>;
   }

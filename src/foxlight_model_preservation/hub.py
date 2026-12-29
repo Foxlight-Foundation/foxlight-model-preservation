@@ -228,6 +228,20 @@ class HubFile:
         return self.path.lower().endswith(WEIGHT_SUFFIXES)
 
 
+def gguf_variants(paths: Iterable[str]) -> list[str]:
+    """List one path per GGUF weight set, excluding projectors and extra parts."""
+    names: set[str] = set()
+    for path in paths:
+        lower = path.lower()
+        if not lower.endswith(".gguf") or "mmproj" in lower.rsplit("/", 1)[-1]:
+            continue
+        split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", lower)
+        if split and split.group(1) != "00001":
+            continue
+        names.add(_canonical_path(path))
+    return sorted(names)
+
+
 @dataclass(frozen=True)
 class HubSnapshot:
     """A repository pinned to one commit, with every file's identity."""
@@ -239,6 +253,9 @@ class HubSnapshot:
     gated: bool
     task: str | None
     library: str | None
+    tags: tuple[str, ...] = ()
+    base_model: str | None = None
+    draft_only: bool = False
 
     def file(self, path: str) -> HubFile:
         """Return one file by exact path."""
@@ -253,16 +270,7 @@ class HubSnapshot:
         Split GGUFs (``-00001-of-00003``) are one variant named by their
         first part; projector files (``mmproj``) are companions, not variants.
         """
-        names: list[str] = []
-        for item in self.files:
-            lower = item.path.lower()
-            if not lower.endswith(".gguf") or "mmproj" in lower.rsplit("/", 1)[-1]:
-                continue
-            split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", lower)
-            if split and split.group(1) != "00001":
-                continue
-            names.append(item.path)
-        return sorted(names)
+        return gguf_variants(item.path for item in self.files)
 
     def default_selection(self, variant: str | None = None) -> list[str]:
         """Choose the files a save takes unless the user changes them.
@@ -433,8 +441,16 @@ def snapshot(
         files.append(HubFile(path, size, sha256, blob_id))
     card = info.get("cardData")
     licence = None
+    base_model = None
     if isinstance(card, dict):
         card_data = cast(dict[str, object], card)
+        base = card_data.get("base_model")
+        if isinstance(base, list):
+            base = next(
+                (v for v in cast(list[object], base) if isinstance(v, str)), None
+            )
+        if isinstance(base, str) and len(base) <= 512:
+            base_model = base
         value = card_data.get("license")
         if value == "other" and isinstance(card_data.get("license_name"), str):
             value = card_data.get("license_name")
@@ -445,7 +461,21 @@ def snapshot(
         ):
             licence = value.strip().lower()
     task, library = info.get("pipeline_tag"), info.get("library_name")
+    raw_tags = info.get("tags")
+    tags = (
+        tuple(
+            tag
+            for tag in cast(list[object], raw_tags)
+            if isinstance(tag, str) and len(tag) <= 256
+        )
+        if isinstance(raw_tags, list)
+        else ()
+    )
+    config = info.get("config")
     return HubSnapshot(
+        draft_only=isinstance(config, dict)
+        and cast(dict[str, object], config).get("architectures")
+        == ["DFlash2DraftModel"],
         repository=repository,
         revision=pinned,
         files=tuple(sorted(files, key=lambda item: item.path)),
@@ -453,6 +483,8 @@ def snapshot(
         gated=info.get("gated") not in (None, False),
         task=task if isinstance(task, str) and len(task) <= 80 else None,
         library=library if isinstance(library, str) and len(library) <= 80 else None,
+        tags=tags,
+        base_model=base_model,
     )
 
 

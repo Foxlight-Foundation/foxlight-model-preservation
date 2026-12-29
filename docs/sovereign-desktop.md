@@ -1,8 +1,9 @@
 # Independent Sovereign Library
 
 For the everyday install/find/preserve/share/recover journey, start with
-[Getting started](getting-started.md). This page describes core 0.41.0 /
-Library 0.37.0, which Mac build 26, Windows build 4 and Linux revision 21 carry. It includes guided
+[Getting started](getting-started.md). This page covers Sovereign 1.1.10
+with Core 1.1.2 and Library 1.1.10 on Mac (build 44), Windows (build 23) and
+Linux (revision 30). It includes guided
 entry choices, separate kit/public-mirror sharing, copyable recipient
 verification instructions, backup folders and **Help keep models available**
 with cloud storage, a public address, DHT/Nostr choices and receiving through
@@ -91,11 +92,98 @@ archive ([instructions](installation.md#select-the-independent-desktop-profile))
 then launch `foxlight-sovereign` with both public packages installed,
 or open the self-contained Mac app built below. First launch opens **Find**. Once you have saved copies, reopening starts
 in **Library**.
-Choose **Browse public models** to request metadata from the optional built-in
-Foxlight registry preset. No bootstrap file or account is needed. Searching the
+A new Library offers **Use all sources** and **Choose sources** before
+the first browse. **Use all sources** includes the signed Foxlight catalog,
+Sovereign mirror and peer listings, searches on Hugging Face, OpenFace and
+Pirate Face, peer downloads on all three networks, and the optional OpenFace
+and Pirate Face trackers. These trackers help locate peers during a download.
+Each can see your IP address, the requested torrent and transfer counts.
+The third-party searches send your search words to their respective sites.
+Choosing all sources never enables sharing, uploading or rescue requests.
+
+**Choose sources** starts with the same search sites, downloads and trackers
+checked. Uncheck anything you don’t want and select **Save choices**. Going
+back discards the draft. You can change these choices later in **Settings**.
+On a managed installation the operator makes the choice for the store host
+and can adjust search switches and **Peer downloads** in Find. An existing
+Library keeps its settings and skips the new prompt. An old peer permission
+alone does not grant either of the new tracker permissions.
+
+No bootstrap file or account is needed. Searching the
 registry listings uses the accepted signed catalog on this device and continues
-to work offline. Updating listings is an explicit action, separate from model
-downloads. The first-launch screen contacts nothing.
+to work offline. After you choose sources, opening **Find** refreshes the
+Foxlight catalog if the last successful update was over 24 hours ago. You can
+keep searching the saved catalog during the update or choose **Refresh catalog**
+to check sooner. **Search saved listings only** pauses automatic refreshes.
+The first-launch screen contacts nothing.
+
+In **Find**, choose Hugging Face, Pirate Face and
+[OpenFace](openface.md) independently under **Also search**. Start typing a
+model name to search those sites. A blank search shows the registry and
+Sovereign listings. **Across model networks** groups results with the same
+repository name on one card. Look for the source names on the card and open
+**Versions and files** to review each source’s copy.
+
+Find ranks the results it has received across sources. Exact names come first,
+then names starting with your search, then names containing it. Family names,
+aliases and descriptive matches follow. For example, searching for `Qwen`
+shows Qwen models before DeepSeek distillations with Qwen in the name.
+Open **Related models** at the bottom to see packages that only match through
+a component such as a Qwen text encoder. The registry ignores internal review
+records. Loading more results adds them in relevance order.
+
+The line below the switches shows where your search words go. **Search saved listings only** pauses online searches without
+changing those choices. Clear the search box before resuming if you want
+to keep the current words private.
+
+Type a filename like `model.gguf` or a repository name like `owner/model`
+to search the selected networks. To inspect a local file, include its path,
+such as `./model.gguf` or `models/model.gguf`. Find keeps recognizable paths
+on this device unless you choose **Search online**. That sends the path as
+search text to the sites shown beside the button. Editing the text or
+changing your source choices resets this permission.
+
+Paste an [OpenFace model link](openface.md#paste-a-model-link) into Find.
+With OpenFace on, Sovereign checks the model and archive part with that
+catalog alone. Check the version shown and choose **Keep a copy**.
+**Versions and files** shows the full revision and file list.
+
+Pasted addresses stay on this device. For recognized Hugging Face and
+Pirate Face links, choose **Search online** to send only the model name,
+such as `owner/model`, to your selected sites. If Find cannot pick out a
+model name, type it into the search box instead.
+
+Find groups results from the same repository. When it recognizes the exact
+archive or file selection you saved, choose **Open in Library** to go straight
+to that copy. This checks the saved copy on your device and starts no
+download. Choose **Show all saved models** to see the rest of your Library.
+
+**A version is in your Library** means you have a related copy. The format
+and compression beside the note describe your saved copy. A repository or
+model name alone cannot identify the exact files. Find checks the Sovereign
+archive ID or a saved record of the exact OpenFace selection or registry
+listing. For Hugging Face and Pirate Face, Find can recognize a saved
+selection once you review the revision and files. If several saved versions
+match, choose the one you want.
+
+When Find knows about several quantizations, select **Choose quantization**,
+pick one, then select **Keep a copy**. Use **Change** to switch before saving.
+For results from enabled Hugging Face and Pirate Face searches, Find checks
+public file metadata for visible models and the next few as you scroll. It asks
+each site only about its own matches. These checks do not start a download
+or contact peers or trackers. Find remembers the choices briefly in memory.
+If a check fails, **Keep a copy** checks the files when you ask to save.
+Choosing a quantization starts no download. You can review the size and destination before saving.
+
+Use **Versions and files** for other revisions, sources and individual files.
+Searching and opening a saved copy leave your peer and sharing settings alone.
+
+To offer a backup you already share, choose **Sharing → OpenFace → Add a
+model**. Review the matching files and choose **Share on OpenFace**.
+Each choice has a visible status and **Stop** button, even while paused.
+Stopping leaves your files and other networks alone. See
+[OpenFace sharing](openface.md#share-from-sovereign) and the separate
+[download choice](openface.md#keep-a-copy).
 
 Search in Find is not entirely local, though. Unless turned off, the same search
 words go to Hugging Face (see [Hugging Face as a source](#hugging-face-as-a-source)),
@@ -104,7 +192,7 @@ mirrors' signed lists (see [Community mirror holdings](#community-mirror-holding
 **Also search: Hugging Face / Pirate Face** switches sit beside the search box;
 the same choices are under **Settings → Search sources and privacy**.
 
-Find shows only listings with a complete supported signed file selection,
+The registry section shows only listings with a complete supported signed file selection,
 including required companions. **Also show listings Sovereign can't save yet**
 keeps incomplete or unsupported selections inspectable with their explanation.
 This is a preservation-format check, not a host reachability test or a claim
@@ -134,12 +222,24 @@ view closes.
 
 A running save shows a ring per stage (for example Download, Check & sign and
 Store), the active stage's percentage, bytes, speed and estimated time left, and
-**Stop**. A save interrupted earlier picks up where it stopped when it is
-started again: it first re-reads the part already downloaded (shown as
-"Checking the part downloaded earlier", with its own **Stop**), then downloads
-only the rest. **Remove from Activity** removes one finished entry (for a kit
-export, also the kit file Sovereign kept for it); **Clear finished** removes all
-finished entries after a second click. Neither deletes a saved copy. After a
+**Stop**. After a restart or a lost connection, choose **Resume download**
+in **Activity** to review the same Find selection again. Reconnect the Library
+drive first if needed. Reopening the app never restarts a download by itself.
+Sovereign checks access, terms and source permissions again. If the selection
+has changed, return to Find.
+
+On the same drive, Sovereign checks finished files against their expected
+length and SHA-256 before moving them into the new save. A partial download
+can continue from the first missing byte when the server supports it.
+If space is tight, Sovereign counts overlapping bytes only once. When only
+the remainder of a mirror download fits, it resumes that transfer directly.
+Gated models still use Hugging Face only. Sovereign checks the whole file
+before saving it. A server that ignores a
+range request or a file that fails verification may require a fresh download.
+Keep the stopped entry until the save finishes. **Remove from Activity**
+discards that job’s working files and any kit prepared for download.
+**Clear finished** removes all finished entries after a second click.
+Neither deletes a saved copy. After a
 save of a model whose licence is on the sharing list, while sharing is off,
 Activity asks once **Help keep this model available?**: **Review sharing**
 opens the sharing review for that model, **Not now** is never asked again, and
@@ -194,8 +294,10 @@ flow nor following/searching a source starts sharing, seeding or model execution
 - **Storage:** where model copies are kept (**Library location**), and
   **Backup folders**.
 - **Search sources and privacy:** Hugging Face search (on by default), the
-  Hugging Face token, Pirate Face search and swarm downloads (both off by
-  default), each a switch that says where data goes.
+  Hugging Face token, Pirate Face and OpenFace search, and separate choices
+  for Sovereign, OpenFace and Pirate Face peer downloads. You can turn each
+  tracker off without losing peer downloads. Turning off a network’s peer
+  downloads also clears its tracker permission.
 - **Sharing:** a link to **Help keep models available** and its options, which
   stay together under Sharing.
 - **Appearance:** **Theme**, light or dark.
@@ -239,8 +341,8 @@ them pauses serving only while that pool itself is copied and checked.
 
 ## Backup folders and public sharing
 
-These controls ship in core 0.41.0 / Library 0.37.0, Mac build 26, Windows
-build 4 and Linux revision 21. **Help keep models available** first appeared in Library 0.23;
+These controls are included in Sovereign 1.1.10 and Library 1.1.10.
+**Help keep models available** first appeared in Library 0.23;
 cloud storage, the public address, the DHT/Nostr choices and the bundled DHT
 binding arrived in Library 0.24. Earlier native apps and Python archives do not
 acquire them automatically.
@@ -624,6 +726,33 @@ the same verification, resume and community-mirror fallback as a registry save.
 The model's declared licence is recorded in the copy. This is not registry
 review: it establishes exactly which bytes were kept, not who should be trusted.
 
+Sovereign first reuses a verified local file. For a public model it tries
+Hugging Face before asking other suppliers. The repository need never have
+been packaged. A mirror or an enabled peer can supply a file with that same
+fingerprint and length. Gated Hub selections stay on Hugging Face.
+
+With at least 16 MiB left at the start, Sovereign samples the download in
+six-second windows. With more than 30 seconds left, it can try one additional
+transfer if the rate falls below 8 MiB/s or a third of the previous peak.
+For a steady faster origin, it also considers whether a full restart at a
+reference speed of 64 MiB/s could finish in a third of the time remaining.
+That speed is an estimate used to decide whether to try. The decision to
+continue uses observed speeds. This needs free space for two copies of
+that file plus 64 MiB. The additional path tries community mirrors and then
+permitted peers under one allowance. It can use extra bandwidth. After the second
+transfer starts delivering bytes, Sovereign compares both rates every two
+seconds. If the second transfer trails a moving origin, it must project
+more than a ten percent speed advantage for the remaining work to continue.
+The comparison accounts for bytes kept before a restart. A later origin
+failure can still trigger ordinary fallback within the remaining transfer
+allowance. A mirror that sent an entire file with the wrong hash is skipped
+for that file during this save. A bad resumed file can get one clean retry
+because the saved prefix may have been corrupt. The first
+complete, verified file wins. Sovereign stops the other transfer and keeps
+a single copy. It never combines unverified fragments from different sources.
+With less room, small files or healthy speeds, the ordinary resume and
+fallback path still works without simultaneous downloads.
+
 An optional Hugging Face access token raises Hugging Face's rate limits and
 opens gated models the person was granted. It is checked with Hugging Face
 before it is kept, stored in the OS keychain (macOS Keychain or Secret
@@ -642,8 +771,8 @@ copies they keep (`sovereign.mirror-holdings.v1`). Sovereign reads these lists
 from the starter mirror and the mirrors it names once per session, when Find
 first shows its model list (never on the first-launch screen). Those mirrors see
 this computer's address; search words are not sent. It keeps a list only when
-the mirror card's own key signed it, and searches them on the device. With swarm
-downloads on, the same refresh also reads the listings of computers that share
+the mirror card's own key signed it, and searches them on the device. With **Sovereign
+peer downloads** on, the same refresh also reads the listings of computers that share
 over BitTorrent with no reachable address, which joins the public DHT and each
 listing's swarm (see [Find reads
 listings](mirror-discovery.md#listings-for-computers-nobody-can-reach)). A held
@@ -652,17 +781,56 @@ whoever signed it. Its claimed origin is checked against Hugging Face and the
 result (matches, differs, unconfirmed) is recorded in the copy, which is
 repacked under the owner's key. A list grants no trust.
 
+### Choosing peer sources in the source preview
+
+The original **Swarm downloads** control also enabled Sovereign listings
+and file swarms. Its consent text named Pirate Face. The new owner keeps
+that preference for **Pirate Face downloads** only. Turn on **Sovereign
+peer downloads** separately to allow the public listing lookup and per-file
+BitTorrent transfers. Older hosts show their original control. Neither
+preference authorizes uploads, OpenFace access or automatic rescue requests.
+
+The save review names the eligible peer networks. A reviewed plan can use
+fewer sources if you turn one off. To add a network, review a new save.
+Permissions are checked before a new lookup and before a file transfer.
+Cancel the active save to interrupt a transfer already in progress.
+
+For a community copy, the plan pins the exact manifest and keeps distinct
+offers in directory order, up to 16 per object and 16 repository torrents.
+Sovereign file swarms match by SHA-256 and length. A Pirate Face torrent is
+restricted to the selected repository and revision. Its file path and size
+must agree, and a different declared revision rules it out. Pirate Face
+torrent metadata for fallback is fetched only if needed. Every delivered file
+must match the selected digest. If the origin is unconfirmed, the existing
+acknowledgement is still required.
+
+Mirrors and peer attempts share a fallback allowance per file of four times
+its size plus 64 MiB, capped at the supported byte limit. Each attempted
+native transfer costs the full file size, even on a stalled download or hash
+failure. This limits selected payload attempts and excludes protocol traffic.
+All files share the save deadline. Cancellation, an exhausted allowance or a
+local write error stops fallback.
+
+Activity uses local counts from successful transfers. Older receipts can
+only say “community swarm.” A supplier does not establish upstream authorship,
+licensing, model safety or runtime compatibility. The signed capture format
+and trust rules are unchanged.
+
 ### Pirate Face as a source
 
-Pirate Face (pirateface.co) lists community torrents of Hugging Face models and
-hosts no files. Searching it is off by default and is a switch (**Also search:
-Pirate Face**) in Find and under **Settings → Search sources and privacy**,
-because search words go to pirateface.co. You can also paste a Hugging Face URL,
+Pirate Face (pirateface.co) lists community torrents of Hugging Face models.
+Use **Also search → Pirate Face** in Find or **Settings → Search sources
+and privacy** to control whether search words go to pirateface.co. You can also paste a Hugging Face URL,
 Pirate Face URL, or `owner/model` directly into Find to inspect that model (and
 if Hugging Face no longer has it, jump straight to checking Pirate Face).
-Sovereign uses only the interfaces Pirate Face documents or its own client uses:
-the plain-text search `/s/<words>`, one model's entry `/api/torrents?repo=`,
-that entry's `.torrent` file and `/api/rescue`. A torrent file is accepted only
+Find searches Pirate Face by keyword and checks its publisher listing in parallel,
+using the first word as a possible publisher name. For example, `Qwen 27B` looks up Qwen and
+filters those repository names for `27B` on your device. This finds the publisher’s
+own listings. Other publishers’ conversions may still require a direct link.
+**More models** shows additional names. A publisher listing does not confirm
+availability. Sovereign checks the exact version and files when you review it.
+
+A torrent file is accepted only
 when its v1 infohash is the one the entry names; its paths must be safe, and a
 Pirate Face web-seed URL names the exact commit.
 
@@ -672,12 +840,18 @@ kept from the swarm: only files Pirate Face recorded a Hugging Face SHA-256 for
 are offered, each file is checked against it, and the save needs the same
 acknowledgement as an unconfirmed mirror copy, which the copy records.
 
-Swarm downloads are a separate choice, off by default: the **Swarm downloads**
-switch under **Settings → Search sources and privacy**, also offered inline in
+**Ask Pirate Face for more peers** lets the receiver ask
+`tracker.pirateface.co` over UDP for peers. It ignores bundled tracker
+addresses. With the tracker off, public peer discovery and an exact HTTPS
+file source on `pirateface.co` can still work. The file server sees the
+requesting address and files. Turn off **Pirate Face downloads** to avoid
+both routes. Search is separate.
+
+**Pirate Face downloads** is a separate choice under **Settings → Search sources and privacy**, also offered inline in
 Find before the first swarm save (**Turn on swarm downloads & review**). Peers
 in a public swarm can see this computer's address. A swarm receive is
 download-only: the session never unchokes a peer, so nothing is uploaded, and it
-ends with the save. With swarm downloads on, a Hub save also uses a listed
+ends with the save. With **Pirate Face downloads** on, a Hub save also uses a listed
 torrent of the same commit as its last source, after Hugging Face and community
 mirrors. **Ask Pirate Face to rescue this** appears on a reviewed model Pirate
 Face doesn't list and sends only the model's name, only when clicked. Counts are
@@ -753,18 +927,36 @@ Sovereign**.
 ### Use this model (explicit runtime handoff)
 
 On any saved copy in **Library**, **Use this model** opens the runtime handoff
-sheet (`desktop-runtimes-detect`, `desktop-runtime-handoff`):
+sheet. You can also prepare a folder for another app. **Installed** needs
+an executable or recognizable app bundle. A leftover models folder alone
+doesn’t count. On macOS, **Running** means the desktop app was observed.
+Neither state means Sovereign can start a model.
+
+Choose **Use this model** and check the copy and cluster. If prompted,
+[connect your Library](skulk-link.md). A registry match offers **Use in Skulk**.
+For an eligible copy signed by your Library, **Approve and start** adds that
+copy to the cluster as a custom model and asks Skulk to start it. This can
+require space for a local copy. Wait for **Ready in Skulk** before using it.
+
+If startup fails, reconnect the Library drive and check the destination
+computer. Skulk 2.6 keeps 10 GiB free on the staging drive in addition to
+any files it needs to copy. Make room there and check available memory.
+Choose **Check again** to review the copy. This check does not start the
+model or approve it again.
+
+If Skulk cannot confirm the copy, choose **Other apps** to prepare a folder.
+Disconnecting prevents new requests and leaves imported models in Skulk.
 
 - Sovereign detects installed local inference platforms on this machine and
   presents **Skulk** first, followed by **Ollama**, **llama.cpp**, **LM
   Studio**, **MLX**, and **Any inference platform (plain folder)**.
-- Choosing a platform verifies every stored object by SHA-256 and materializes a
+- Preparing a folder verifies every stored object by SHA-256 and creates a
   fresh, isolated handoff folder (refusing existing directories so nothing is
   ever overwritten) with `.sovereign-handoff.json`, platform helper files (such
   as an Ollama `Modelfile`), and exact copyable run commands.
-- On APFS, Btrfs, and XFS on the same filesystem, files are materialized via
-  copy-on-write clones with zero extra disk blocks. Sovereign never installs a
-  runtime, starts inference, or executes model code.
+- Folder preparation uses copy-on-write clones where supported and may need
+  extra space for file copies. It never installs a runtime, starts inference
+  or executes model code.
 
 ### IPFS CAR export and Also mirror to Hugging Face
 
@@ -903,14 +1095,14 @@ journaled before work. Closing the view leaves the application working; quitting
 requests cooperative cancellation. Reopening records unfinished jobs as
 interrupted and never replays network work automatically. Complete copies are
 indexed only after verification. Partial work stays private and is not a model
-copy. Existing generations, kits and interrupted work are retained; this preview
-has no automatic retention policy. Older completed job receipts move to private
+copy. The app retains existing generations, kits and interrupted work. It has
+no automatic retention policy. Older completed job receipts move to private
 history, remain browsable in Activity, and retain their request identity so a
 repeated submission cannot restart them. Receipt history does not consume active
 queue slots. **Remove transfer** in Activity explicitly removes only this app's
 input copy of a recovery kit; it keeps the original file, saved model copies and
 completed kits, and refuses removal while an import needs it. Eight input
-transfers, four active jobs and 256 saved copies are preview limits. Reaching the
+transfers, four active jobs and 256 saved copies are the current limits. Reaching the
 saved-copy limit does not block exporting or restoring existing copies. It writes to its dedicated private home, fresh recovery destinations and
 explicitly enrolled backup folders.
 

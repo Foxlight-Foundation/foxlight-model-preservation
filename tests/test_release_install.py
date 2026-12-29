@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import sys
 import zipfile
@@ -23,6 +24,25 @@ def _script(name):
 
 install_release = _script("install_release")
 release_install = _script("release_install")
+
+
+def test_native_recipes_share_the_release_archive() -> None:
+    """Keep desktop clients on a single Library archive for this release."""
+    desktop = Path(__file__).parents[1] / "desktop"
+    mac, linux, windows = (
+        json.loads((desktop / platform / "inputs.json").read_bytes())
+        for platform in ("macos", "linux", "windows")
+    )
+    assert mac["version"] == linux["version"] == windows["version"]
+    assert mac["library"] == linux["library"] == windows["library"]
+    shell = desktop / "windows/shell"
+    version = windows["version"]
+    assert f'version="{version}.0"' in (shell / "sovereign.manifest").read_text()
+    for filename in ("Cargo.toml", "Cargo.lock"):
+        assert (
+            f'name = "sovereign"\nversion = "{version}"'
+            in (shell / filename).read_text()
+        )
 
 
 def assets(root: Path) -> Path:
@@ -383,3 +403,79 @@ def test_older_installation_records_cannot_silently_select_desktop(tmp_path):
     root = assets(tmp_path / "release")
     with pytest.raises(ValueError, match="profile"):
         install_release.validate_assets(root, "requirements-desktop.lock")
+
+
+def test_bundle_pins_compiler_once_across_profiles(tmp_path, monkeypatch):
+    """Never follow a general URL or silently replace the reviewed compiler."""
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as archive:
+        archive.writestr(
+            "foxlight_card_compiler-1.0.0.dist-info/METADATA",
+            "Name: foxlight-card-compiler\nVersion: 1.0.0\n",
+        )
+    data = payload.getvalue()
+    digest = hashlib.sha256(data).hexdigest()
+    name = "foxlight_card_compiler-1.0.0-py3-none-any.whl"
+    url = "https://wheels.foxlight.ai/wheels/" + name
+    spec = (
+        "foxlight-card-compiler @ "
+        + url
+        + " "
+        + chr(92)
+        + "\n    --hash=sha256:"
+        + digest
+    )
+    calls = []
+
+    def fetch(request, timeout):
+        calls.append(request.full_url)
+        return io.BytesIO(data)
+
+    monkeypatch.setattr(release_install.urllib.request, "urlopen", fetch)
+    assets = set()
+    for _ in range(3):
+        result = release_install._bundle_compiler(spec, tmp_path, assets)
+        assert result == "foxlight-card-compiler==1.0.0 --hash=sha256:" + digest
+        release_install.check_requirements(result)
+    assert assets == {name}
+    assert (tmp_path / name).read_bytes() == data
+    with pytest.raises(ValueError, match="inconsistent compiler hashes"):
+        release_install._bundle_compiler(
+            spec.replace(digest, "a" * 64), tmp_path, assets
+        )
+    with pytest.raises(ValueError, match="runtime lock"):
+        release_install.check_requirements(
+            release_install._bundle_compiler(
+                spec.replace("wheels.foxlight.ai", "example.org"), tmp_path, assets
+            )
+        )
+    assert calls == [url]
+    with pytest.raises(ValueError, match="hash mismatch"):
+        release_install._bundle_compiler(
+            spec.replace(digest, "0" * 64), tmp_path, set()
+        )
+
+
+@pytest.mark.parametrize("stage", ["invalid", "existing", "created"])
+def test_cli_reports_only_a_partial_install_it_created(
+    tmp_path, monkeypatch, capsys, stage
+):
+    root = assets(tmp_path / "assets")
+    target = tmp_path / "destination"
+    monkeypatch.setattr(install_release, "__file__", str(root / "install.py"))
+    monkeypatch.setattr(sys, "argv", ["install.py", "--directory", str(target)])
+    monkeypatch.setattr(install_release.shutil, "which", lambda _: "uv")
+
+    def fail(*args, **kwargs):
+        assert stage == "created"
+        raise OSError("stopped during environment creation")
+
+    monkeypatch.setattr(install_release.subprocess, "run", fail)
+    if stage == "invalid":
+        (root / "requirements.lock").unlink()
+    if stage == "existing":
+        target.mkdir()
+    assert install_release.main() == 1
+    report = json.loads(capsys.readouterr().err)
+    assert report["partial_install_retained"] is (stage == "created")
+    assert target.is_dir() is (stage != "invalid")

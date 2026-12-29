@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import socket
+import sys
 import threading
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -510,6 +511,9 @@ def test_cancelled_update_retains_usable_cache(publisher, tmp_path):
 def test_cache_rejects_shared_directory_and_symlink_state(publisher, tmp_path):
     cache = tmp_path / "cache"
     cache.mkdir(mode=0o755)
+    if sys.platform != "win32":
+        # A restrictive umask would otherwise make the test directory private.
+        cache.chmod(0o755)
     with pytest.raises(PreservationError, match="owner-only"):
         follow(cache, publisher.bootstrap())
     make_private(cache)

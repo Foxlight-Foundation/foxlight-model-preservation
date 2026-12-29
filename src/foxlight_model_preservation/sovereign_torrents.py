@@ -33,12 +33,15 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from . import safefs
+from .ledger import TransferBudget
 from .models import PreservationError
-from .operations import OperationCancelled, OperationControl
+from .operations import BudgetExceeded, OperationCancelled, OperationControl
+from .signing import digest
 from .sovereign_listing import (
     LISTING_SALT,
     Listing,
@@ -49,6 +52,7 @@ from .sovereign_listing import (
 )
 from .storage import object_path
 from .torrent_binding import listen_interfaces, torrent_engine
+from .transfer import SourcesExhausted
 
 if TYPE_CHECKING:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -62,9 +66,10 @@ FILES_DIRECTORY = "scratch/native/files"
 # With upload totals set, allowance is reserved in steps of at most this, and
 # only from what is left; without totals, uploads are charged as they happen.
 RESERVE_BYTES = 64 * 1024**2
-# How often the upload watchdog checks. With totals set, the session's rate is
-# held to the remaining credit per second, so between two checks it can never
-# send more than a fraction of what is left.
+# The watchdog is cooperative. Native bandwidth grants and queued blocks can
+# outlive a rate update, so keep a conservative tail unused under upload totals.
+UPLOAD_HEADROOM = 64 * 1024
+# How often the upload watchdog checks.
 WATCH_SECONDS = 0.2
 # Without totals, uploads are charged once this much is owed, or a few seconds
 # after the last charge, so an idle or quiet mirror isn't rewriting its ledger.
@@ -247,6 +252,8 @@ class FileSharer:
         # Pirate Face torrents in this same session: infohash -> (handle, complete).
         self._pirate_face: dict[str, tuple[Any, bool]] = {}
         self._pirate_face_mappings: dict[str, tuple[tuple[int, str], ...]] = {}
+        self._repository_profiles: dict[str, tuple[str, str]] = {}
+        self._repository_providers: dict[str, frozenset[str]] = {}
         # This computer's own signed listing, shared beside its files.
         self._listings: dict[str, Any] = {}
         self._current: str | None = None
@@ -265,9 +272,19 @@ class FileSharer:
                 "alert_mask": 0,
                 **(settings or {}),
                 "upload_rate_limit": upload_rate,
-                "download_rate_limit": 1,
+                # Upload mode forbids model acquisition. Peer requests and
+                # acknowledgements must still arrive without a one-byte/s
+                # throttle when all addresses join the global rate class.
+                "download_rate_limit": 0,
             }
         )
+        # Local peers otherwise bypass the global bandwidth class, so the
+        # owner's one shared upload allowance would not apply on a LAN.
+        peers = engine.ip_filter()
+        mask = 1 << self.session.global_peer_class_id
+        peers.add_rule("0.0.0.0", "255.255.255.255", mask)  # noqa: S104 - IP filter
+        peers.add_rule("::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", mask)
+        self.session.set_peer_class_filter(peers)
 
     def port(self) -> int:
         """The listening port, for status and tests."""
@@ -367,31 +384,78 @@ class FileSharer:
         verified: bool,
         upload_rate: int = 0,
     ) -> None:
-        """Share a Pirate Face torrent (complete or partial) in upload mode.
+        """Keep the released Pirate Face entry point on the common upload owner."""
+        self.share_repository(
+            infohash,
+            data,
+            mapping,
+            complete=complete,
+            verified=verified,
+            upload_rate=upload_rate,
+            providers=frozenset({"pirateface"}),
+        )
+
+    def share_repository(
+        self,
+        infohash: str,
+        data: bytes,
+        mapping: Iterable[tuple[int, Path]],
+        *,
+        complete: bool,
+        verified: bool,
+        upload_rate: int = 0,
+        providers: frozenset[str] = frozenset({"pirateface"}),
+    ) -> None:
+        """Share one repository torrent for its currently authorized providers.
 
         Maps only held files onto stored objects via ``renamed_files``; missing
         files stay unmapped with ``default_dont_download`` and are never written.
         ``upload_rate`` is a per-torrent cap in bytes per second (0 = uncapped).
         """
+        if not providers or not providers <= {"pirateface", "openface"}:
+            raise PreservationError("repository_provider_invalid")
         if upload_rate < 0:
             raise PreservationError("upload rate must not be negative")
         resolved = tuple((index, str(path.resolve())) for index, path in mapping)
         if not resolved:
             raise PreservationError("pirate_face_mapping_invalid")
         limit = upload_rate if upload_rate > 0 else -1
+        top = self._engine.bdecode(data)
+        native = self._engine.torrent_info(top)
+        if str(native.info_hashes().v1) != infohash:
+            raise PreservationError("pirate_face_torrent_differs")
+        profile = (
+            digest(bytes(self._engine.bencode(top[b"info"]))),
+            digest(
+                bytes(
+                    self._engine.bencode(
+                        {
+                            key: top[key]
+                            for key in (
+                                b"announce",
+                                b"announce-list",
+                                b"url-list",
+                                b"httpseeds",
+                                b"nodes",
+                            )
+                            if key in top
+                        }
+                    )
+                )
+            ),
+        )
         with self._lock:
             existing = self._pirate_face.get(infohash)
             if (
                 existing is not None
                 and self._pirate_face_mappings.get(infohash) == resolved
+                and self._repository_profiles.get(infohash) == profile
             ):
+                self._repository_providers[infohash] = providers
                 existing[0].set_upload_limit(limit)
                 return
             if existing is not None:
                 self.stop_pirate_face(infohash)
-            native = self._engine.torrent_info(self._engine.bdecode(data))
-            if str(native.info_hashes().v1) != infohash:
-                raise PreservationError("pirate_face_torrent_differs")
             flags = self._engine.torrent_flags
             mode = (
                 flags.upload_mode | (flags.seed_mode if verified else 0)
@@ -411,21 +475,49 @@ class FileSharer:
             handle.set_upload_limit(limit)
             self._pirate_face[infohash] = (handle, complete)
             self._pirate_face_mappings[infohash] = resolved
+            self._repository_profiles[infohash] = profile
+            self._repository_providers[infohash] = providers
 
     def stop_pirate_face(self, infohash: str) -> None:
         """Stop sharing one Pirate Face torrent; stored objects are untouched."""
         with self._lock:
             entry = self._pirate_face.pop(infohash, None)
             self._pirate_face_mappings.pop(infohash, None)
+            self._repository_profiles.pop(infohash, None)
+            self._repository_providers.pop(infohash, None)
             if entry is not None:
                 handle, _complete = entry
+                handle.pause()
                 self._earlier += int(handle.status().total_payload_upload)
                 self.session.remove_torrent(handle)
 
     def pirate_face_shared(self) -> frozenset[str]:
         """Infohashes of Pirate Face torrents currently in this session."""
         with self._lock:
-            return frozenset(self._pirate_face)
+            return frozenset(
+                key
+                for key, providers in self._repository_providers.items()
+                if "pirateface" in providers
+            )
+
+    def repository_shared(self, provider: str | None = None) -> frozenset[str]:
+        """Count each native torrent once, optionally filtered by provider."""
+        with self._lock:
+            return frozenset(
+                key
+                for key, providers in self._repository_providers.items()
+                if provider is None or provider in providers
+            )
+
+    def repository_providers(self, infohash: str, providers: frozenset[str]) -> None:
+        """Narrow live attribution after a provider withdrawal with identical bytes."""
+        with self._lock:
+            if infohash in self._repository_providers:
+                self._repository_providers[infohash] = providers
+
+    def stop_repository(self, infohash: str) -> None:
+        """Remove one native repository handle after its last allowed mapping ends."""
+        self.stop_pirate_face(infohash)
 
     def pirate_face_check(self, infohash: str) -> tuple[bool, bool, bool, int]:
         """Return ``(checking, ready, errored, num_pieces)`` for a Pirate Face item."""
@@ -492,14 +584,19 @@ class FileSharer:
     def close(self) -> None:
         """Stop sharing everything now, not when this object is collected."""
         with self._lock:
+            self.session.pause()
             for handle in self._all():
+                # status() runs after the pause on the native thread. Retain
+                # its final counter before removal invalidates the handle.
+                self._earlier += int(handle.status().total_payload_upload)
                 self.session.remove_torrent(handle)
             self._handles.clear()
             self._pirate_face.clear()
             self._pirate_face_mappings.clear()
+            self._repository_profiles.clear()
+            self._repository_providers.clear()
             self._listings.clear()
             self._current = None
-            self.session.pause()
 
 
 def held_files(store: Path, manifest: str) -> tuple[tuple[str, int, str], ...]:
@@ -555,16 +652,20 @@ class FileSharing:
     time in the background (reading the stored file once). Upload is reserved
     from the mirror's egress allowance in steps ahead of what is sent; when the
     owner's daily or monthly total is reached, sharing pauses until it frees.
+    The controller supplies its run authorization check so the watchdog can
+    enforce expiry between ticks, including while spending reserved credit.
     """
 
     def __init__(
         self,
         ledger: MirrorLedger,
         *,
+        authorized: Callable[[MirrorState], bool] | None = None,
         settings: dict[str, str | int | bool] | None = None,
         listing_key: Callable[[], Ed25519PrivateKey] | None = None,
     ) -> None:
         self.ledger = ledger
+        self._authorized = authorized
         self.listing_key = listing_key
         # The listing the DHT pointer last named, and when it was stored.
         self._pointed: tuple[str, float] | None = None
@@ -586,14 +687,20 @@ class FileSharing:
         self._control = OperationControl()
         self._watch: threading.Thread | None = None
         self._watching = threading.Event()
-        self._pf_torrents: dict[str, Any] = {}
+        from .repository_sharing import RepositorySharing
+
+        self.repositories = RepositorySharing(ledger, self._owned_objects)
         # Immutable manifest digest -> object digests owned by that manifest.
         self._manifest_objects: dict[str, frozenset[str]] = {}
 
     def tick(self, state: MirrorState, allowed: Callable[[str], bool]) -> None:
         """Bring sharing in line with the policy and the copies it may serve."""
         policy = state.native_policy
-        if policy is None or not (policy.file_torrents or policy.pirate_face):
+        if (
+            policy is None
+            or not (policy.file_torrents or policy.pirate_face or policy.openface)
+            or (self._authorized is not None and not self._authorized(state))
+        ):
             self.stop()
             return
         store = self.ledger.path / "store"
@@ -613,7 +720,10 @@ class FileSharing:
                 return
             self._router = policy.map_ports
             self._charged = 0
-            self.paused = False
+            # No handles can upload before the watchdog checks the current
+            # grant and installs the rate for the first reservation.
+            self.sharer.pause()
+            self.paused = True
             self._watching.set()
             self._watch = threading.Thread(target=self._watchdog, daemon=True)
             self._watch.start()
@@ -653,11 +763,7 @@ class FileSharing:
             for sha256 in sharer.shared():
                 sharer.stop(sha256)
             sharer.share_listing(None)
-        if policy.pirate_face:
-            self._tick_pirate_face(sharer, state, allowed, store)
-        else:
-            for infohash in sharer.pirate_face_shared():
-                sharer.stop_pirate_face(infohash)
+        self.repositories.tick(sharer, state, allowed)
 
     def _owned_objects(self, store: Path, manifest: str) -> frozenset[str]:
         """Return object digests owned by ``manifest`` (manifests are immutable)."""
@@ -669,126 +775,6 @@ class FileSharing:
             if owned:
                 self._manifest_objects[manifest] = owned
         return owned
-
-    def _tick_pirate_face(
-        self,
-        sharer: FileSharer,
-        state: MirrorState,
-        allowed: Callable[[str], bool],
-        store: Path,
-    ) -> None:
-        """Keep matched Pirate Face torrents running in this shared session."""
-        from .pirateface_find import MAX_TORRENT_BYTES, parse_torrent
-        from .pirateface_seed import (
-            TORRENTS_DIRECTORY,
-            is_complete_mapping,
-            record_seed,
-            seedable,
-        )
-        from .storage import directory as open_directory
-
-        groups: dict[str, list[tuple[str, Any]]] = {}
-        for manifest in sorted(state.models):
-            if allowed(manifest) and seedable(state, manifest):
-                record = state.pirate_face[manifest]
-                if record.infohash is not None:
-                    groups.setdefault(record.infohash, []).append((manifest, record))
-        for infohash in sharer.pirate_face_shared() - groups.keys():
-            sharer.stop_pirate_face(infohash)
-        home = self.ledger.path / TORRENTS_DIRECTORY
-        for infohash, items in groups.items():
-            swarm = self._pf_torrents.get(infohash)
-            if swarm is None:
-                try:
-                    with open_directory(home) as root:
-                        descriptor = safefs.open_at(
-                            root, infohash + ".torrent", os.O_RDONLY
-                        )
-                        with os.fdopen(descriptor, "rb") as stream:
-                            data = stream.read(MAX_TORRENT_BYTES + 1)
-                    swarm = parse_torrent(data, infohash, items[0][1].repository)
-                except (PreservationError, OSError, ValueError):
-                    continue
-                self._pf_torrents[infohash] = swarm
-            merged: list[str | None] = [None] * len(swarm.files)
-            for manifest, record in items:
-                if len(record.objects) != len(swarm.files):
-                    continue
-                owned = self._owned_objects(store, manifest)
-                for idx, sha256 in enumerate(record.objects):
-                    if sha256 is not None and sha256 in owned and merged[idx] is None:
-                        merged[idx] = sha256
-            mapping = tuple(
-                (item.index, store / object_path(sha256))
-                for item, sha256 in zip(swarm.files, merged, strict=True)
-                if sha256 is not None
-            )
-            if not mapping:
-                sharer.stop_pirate_face(infohash)
-                continue
-            complete = is_complete_mapping(merged)
-            all_verified = all(
-                record.verified and tuple(record.objects) == tuple(merged)
-                for _manifest, record in items
-            )
-            upload_rate = (
-                state.native_policy.upload_rate
-                if state.native_policy is not None
-                else 0
-            )
-            try:
-                sharer.share_pirate_face(
-                    infohash,
-                    swarm.data,
-                    mapping,
-                    complete=complete,
-                    verified=complete and all_verified,
-                    upload_rate=upload_rate,
-                )
-            except (PreservationError, OSError, RuntimeError) as error:
-                for manifest, record in items:
-                    record_seed(
-                        self.ledger,
-                        manifest,
-                        checked=(infohash, record.objects),
-                        error=str(error)[:400],
-                        verified=False,
-                    )
-                continue
-            checking, ready, errored, _pieces = sharer.pirate_face_check(infohash)
-            if errored:
-                sharer.stop_pirate_face(infohash)
-                for manifest, record in items:
-                    record_seed(
-                        self.ledger,
-                        manifest,
-                        checked=(infohash, record.objects),
-                        error="pirate_face_seed_failed",
-                        verified=False,
-                    )
-            elif not checking:
-                if ready:
-                    now = int(time.time())
-                    for manifest, record in items:
-                        if not record.verified:
-                            record_seed(
-                                self.ledger,
-                                manifest,
-                                checked=(infohash, record.objects),
-                                verified=True,
-                                last_started=now,
-                                sessions=record.sessions + 1,
-                            )
-                else:
-                    sharer.stop_pirate_face(infohash)
-                    for manifest, record in items:
-                        record_seed(
-                            self.ledger,
-                            manifest,
-                            checked=(infohash, record.objects),
-                            error="pirate_face_copy_differs",
-                            verified=False,
-                        )
 
     def _point(self, sharer: FileSharer, listing: Listing | None) -> None:
         """Store the DHT pointer to the current listing: when it changes, and
@@ -815,25 +801,37 @@ class FileSharing:
         while self._watching.is_set():
             sharer = self.sharer
             if sharer is not None:
-                with contextlib.suppress(PreservationError, OSError, RuntimeError):
+                try:
                     self.spend(sharer)
+                except (ValueError, OSError, RuntimeError):
+                    # A failed ledger read or reservation leaves no current
+                    # evidence that uploading may continue. Retry while paused.
+                    self._pause(sharer)
             time.sleep(WATCH_SECONDS)
+
+    def _can_upload(self, state: MirrorState, now: int | None) -> bool:
+        return _serving(state, now) and (
+            self._authorized is None or self._authorized(state)
+        )
 
     def spend(self, sharer: FileSharer, now: int | None = None) -> None:
         """Charge uploads to the mirror's allowance, within its limits.
 
         Without upload totals, what was sent is charged as it happens and the
         rate is never limited. With totals, allowance is reserved from what is
-        left, in small steps, and the session's rate is held to the credit
-        remaining per second, so a check never lets it overrun the total.
+        left, in small steps. Rate updates leave room for queued native blocks;
+        the final small tail stays reserved but unused. This is a cooperative
+        payload bound, not a hard packet or operating-system traffic meter.
         Serving hours and a paused mirror pause sharing too.
         """
         uploaded = sharer.uploaded()
         state = self.ledger.read()
-        if not _serving(state, now):
-            # Paused, left, or outside serving hours: nothing goes out, and
-            # nothing is written to find that out.
-            self._pause(sharer, True)
+        if not self.repositories.prune(sharer, state):
+            self._pause(sharer)
+            return
+        if not self._can_upload(state, now):
+            # A prior reservation never extends the owner's grant.
+            self._pause(sharer)
             return
         period = _period(now)
         if period != self._period:
@@ -844,37 +842,43 @@ class FileSharing:
         left = _allowance_left(state, now)
         if left is None:
             owed = max(0, uploaded - self._charged)
-            ok = True
             if owed >= CHARGE_BYTES or (
                 owed > 0 and time.monotonic() - self._charged_at >= CHARGE_SECONDS
             ):
-                ok = self.ledger.reserve(owed, now=now)
-                if ok:
-                    self._charged += owed
-                    self._charged_at = time.monotonic()
-            self._pause(sharer, not ok)
-            sharer.set_upload_rate(0)
+                if not self.ledger.reserve(owed, now=now, authorized=self._authorized):
+                    self._pause(sharer)
+                    return
+                self._charged += owed
+                self._charged_at = time.monotonic()
+            self._apply_rate(sharer, 0, now)
             return
         credit = self._charged - uploaded
         if credit < RESERVE_BYTES // 4 and left > 0:
             step = min(RESERVE_BYTES, left)
-            if self.ledger.reserve(step, now=now):
-                self._charged += step
-                credit += step
-        if credit <= 0:
-            self._pause(sharer, True)
+            if not self.ledger.reserve(step, now=now, authorized=self._authorized):
+                self._pause(sharer)
+                return
+            self._charged += step
+            credit += step
+        if credit <= UPLOAD_HEADROOM:
+            self._pause(sharer)
             return
-        self._pause(sharer, False)
-        # At most the remaining credit per second: never more than a fraction
-        # of it between two checks.
-        sharer.set_upload_rate(max(1024, credit))
+        # A block can already have bandwidth granted when the next update
+        # arrives. Do not spend the tail by rounding a tiny credit up forever.
+        self._apply_rate(sharer, max(1024, (credit - UPLOAD_HEADROOM) // 2), now)
 
-    def _pause(self, sharer: FileSharer, paused: bool) -> None:
-        if paused and not self.paused:
+    def _pause(self, sharer: FileSharer) -> None:
+        if not self.paused:
             sharer.pause()
-        elif not paused and self.paused:
+            self.paused = True
+
+    def _apply_rate(self, sharer: FileSharer, rate: int, now: int | None) -> None:
+        sharer.set_upload_rate(rate)
+        # A durable reservation can finish after the grant has changed.
+        # Recheck before activating a new or previously paused session.
+        if self.paused and self._can_upload(self.ledger.read(), now):
             sharer.resume()
-        self.paused = paused
+            self.paused = False
 
     def _make(self, stored: Path, sha256: str) -> None:
         try:
@@ -892,6 +896,9 @@ class FileSharing:
             "unavailable": self.unavailable,
             "files": len(self.sharer.shared()) if self.sharer else 0,
             "pirate_face": len(self.sharer.pirate_face_shared()) if self.sharer else 0,
+            "openface": len(self.sharer.repository_shared("openface"))
+            if self.sharer
+            else 0,
             "peers": self.sharer.active_peers() if self.sharer else 0,
             "listing": bool(self.sharer and self.sharer.listing()),
             "uploaded_bytes": self.sharer.uploaded() if self.sharer else 0,
@@ -1035,7 +1042,7 @@ class FileSwarmReceiver:
 
         known = self._files.get(sha256)
         if known is None:
-            raise PreservationError("swarm_file_unknown")
+            raise SourcesExhausted("swarm_file_unknown")
         infohash, size = known
         engine = cast(Any, torrent_engine())
         if self._session is None:
@@ -1061,7 +1068,7 @@ class FileSwarmReceiver:
                 or info.piece_length() != piece_length(size)
                 or not hashes.has_v2()
             ):
-                raise PreservationError("swarm_file_mismatch")
+                raise SourcesExhausted("swarm_file_mismatch")
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.unlink(missing_ok=True)
             handle.rename_file(0, str(destination))
@@ -1095,7 +1102,7 @@ class FileSwarmReceiver:
                         return
                 time.sleep(0.5)
             destination.unlink(missing_ok=True)
-            raise PreservationError("swarm_file_mismatch")
+            raise SourcesExhausted("swarm_file_mismatch")
         finally:
             session.remove_torrent(handle)
 
@@ -1118,7 +1125,7 @@ class FileSwarmReceiver:
             if current != last:
                 last, moved_at = current, now
             if now - moved_at > self.stall_seconds:
-                raise PreservationError("swarm_unavailable")
+                raise SourcesExhausted("swarm_unavailable")
             time.sleep(0.1)
 
     def close(self) -> None:
@@ -1128,20 +1135,12 @@ class FileSwarmReceiver:
             self._session = None
 
 
-class SwarmSources:
-    """Several swarms as one source: each file from the first that delivers it.
-
-    A swarm that doesn't list a file, or can't deliver it (no peers, a
-    mismatch), passes it to the next; every file is still checked by whichever
-    receiver delivers it.
-    """
-
-    def __init__(self, receivers: Iterable[Any]) -> None:
-        self._receivers = list(receivers)
+class SwarmSource(Protocol):
+    """One receive-only source with a local inventory and a verified fetch."""
 
     def has(self, path: str, size: int, sha256: str | None = None) -> bool:
-        """Whether any of the swarms lists this file."""
-        return any(item.has(path, size, sha256) for item in self._receivers)
+        """Check the reviewed file against this source's available metadata."""
+        ...
 
     def fetch(
         self,
@@ -1152,21 +1151,186 @@ class SwarmSources:
         *,
         deadline: float,
     ) -> None:
-        """Fetch from each swarm in turn until one delivers the checked file."""
-        from .operations import OperationError
-
-        failure: BaseException | None = None
-        for item in self._receivers:
-            try:
-                item.fetch(path, sha256, destination, control, deadline=deadline)
-                return
-            except OperationError:
-                raise
-            except (PreservationError, OSError, ValueError) as error:
-                failure = error
-        raise failure or PreservationError("swarm_file_unknown")
+        """Verify the file or signal a retryable miss with SourcesExhausted."""
+        ...
 
     def close(self) -> None:
-        """Close every swarm."""
-        for item in self._receivers:
-            item.close()
+        """Stop any work still owned by this source."""
+        ...
+
+
+@dataclass
+class SwarmRoute:
+    """A reviewed transport hint. Only a matching, permitted file may open it."""
+
+    provider: Literal["sovereign", "pirateface", "openface"]
+    allowed: Callable[[], bool]
+    # Repository torrents must not be tried for a different companion member.
+    # Object torrents are addressed by digest and length across all members.
+    origin: tuple[str, str] | None = None
+    receiver: SwarmSource | None = None
+    lookup: Callable[[float], SwarmSource | None] | None = None
+
+    def eligible(
+        self, path: str, size: int, sha256: str, origin: tuple[str, str] | None
+    ) -> bool:
+        """Require a matching local inventory or a pending lookup for this origin."""
+        if self.origin is not None and self.origin != origin:
+            return False
+        if self.lookup is None and (
+            self.receiver is None or not self.receiver.has(path, size, sha256)
+        ):
+            return False
+        return self.allowed()
+
+    def resolve(self, deadline: float) -> SwarmSource | None:
+        """Look up a permitted candidate at most once per save, including misses."""
+        if self.lookup is not None:
+            self.receiver = self.lookup(deadline)
+            self.lookup = None
+        return self.receiver
+
+    def close(self) -> None:
+        """Stop the receiver and release the cached inventory."""
+        if self.receiver is not None:
+            self.receiver.close()
+            self.receiver = None
+        self.lookup = None
+
+
+class SwarmSources:
+    """Try reviewed receive-only sources under the same deadline and allowance."""
+
+    def __init__(self, receivers: Iterable[SwarmSource | SwarmRoute]) -> None:
+        self._receivers = tuple(receivers)
+        self.supplied: dict[str, int] = {}
+
+    def has(
+        self,
+        path: str,
+        size: int,
+        sha256: str,
+        *,
+        origin: tuple[str, str] | None = None,
+    ) -> bool:
+        """Whether any source can be tried, without fetching remote metadata."""
+        return any(
+            item.eligible(path, size, sha256, origin)
+            if isinstance(item, SwarmRoute)
+            else item.has(path, size, sha256)
+            for item in self._receivers
+        )
+
+    def fetch(
+        self,
+        path: str,
+        sha256: str,
+        destination: Path,
+        control: OperationControl,
+        *,
+        size: int,
+        deadline: float,
+        origin: tuple[str, str] | None = None,
+        budget: TransferBudget | None = None,
+        before_transfer: Callable[[], None] | None = None,
+    ) -> None:
+        """Check each offer against the selection. Only a source miss can retry."""
+
+        def checkpoint() -> None:
+            control.checkpoint()
+            if time.monotonic() >= deadline:
+                raise PreservationError("swarm_deadline_exceeded")
+
+        def has_backup(start: int) -> bool:
+            # Look up metadata only after a failed piece and a stall. Do not
+            # start another transfer, spend its allowance or skip consent.
+            checkpoint()
+            if budget is not None and size > budget.remaining:
+                return False
+            for other in self._receivers[start:]:
+                if not isinstance(other, SwarmRoute) or not other.eligible(
+                    path, size, sha256, origin
+                ):
+                    continue
+                candidate = other.resolve(deadline)
+                checkpoint()
+                if (
+                    candidate is not None
+                    and other.allowed()
+                    and candidate.has(path, size, sha256)
+                ):
+                    return True
+            return False
+
+        from .swarm import SwarmReceiver
+
+        failure: SourcesExhausted | None = None
+        for position, item in enumerate(self._receivers):
+            checkpoint()
+            if isinstance(item, SwarmRoute):
+                if not item.eligible(path, size, sha256, origin):
+                    continue
+                if budget is not None and size > budget.remaining:
+                    raise BudgetExceeded("cumulative transfer budget exceeded")
+                receiver = item.resolve(deadline)
+                checkpoint()
+                if receiver is None or not item.allowed():
+                    continue
+            else:
+                receiver = item
+            if not receiver.has(path, size, sha256):
+                continue
+            if budget is not None:
+                # A native attempt may write the entire file before failing its
+                # hash. Charge the full selection before starting any peer.
+                budget.reserve(size)
+            if before_transfer is not None:
+                before_transfer()
+                before_transfer = None
+            checkpoint()
+            if budget is not None:
+                budget.consume(size)
+            try:
+                if (
+                    isinstance(item, SwarmRoute)
+                    and isinstance(receiver, SwarmReceiver)
+                    and position + 1 < len(self._receivers)
+                ):
+                    receiver.fetch(
+                        path,
+                        sha256,
+                        destination,
+                        control,
+                        deadline=deadline,
+                        has_backup=partial(has_backup, position + 1),
+                    )
+                else:
+                    receiver.fetch(
+                        path, sha256, destination, control, deadline=deadline
+                    )
+            except SourcesExhausted as error:
+                failure = error
+                # A stalled repository handle may still be writing. Shut it
+                # down before the next route opens this same destination.
+                if isinstance(item, SwarmRoute):
+                    receiver.close()
+                continue
+            if isinstance(item, SwarmRoute):
+                self.supplied[item.provider] = self.supplied.get(item.provider, 0) + 1
+            return
+        checkpoint()
+        raise failure or SourcesExhausted("swarm_file_unknown")
+
+    def stop_transfers(self) -> None:
+        """Quiesce native writers before moving a raced file. Keep future routes."""
+        with contextlib.ExitStack() as cleanup:
+            for item in self._receivers:
+                receiver = item.receiver if isinstance(item, SwarmRoute) else item
+                if receiver is not None:
+                    cleanup.callback(receiver.close)
+
+    def close(self) -> None:
+        """Close every receiver even if a previous close fails."""
+        with contextlib.ExitStack() as cleanup:
+            for item in self._receivers:
+                cleanup.callback(item.close)

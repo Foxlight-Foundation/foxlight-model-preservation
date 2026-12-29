@@ -1,3 +1,4 @@
+import {distinct,useContinuation} from './continuation';
 import {useEffect, useRef, useState} from 'react';
 import {api, bytes, errorText, type PublicationMember} from './client';
 import {Callout, Consent, Details, Icon, Mono, Pill, Progress, Row, Sheet, Step, ago} from './ui';
@@ -25,15 +26,16 @@ interface Selection {
   manifest_id:string; configured:boolean; available:boolean; policy_id:string|null;
   model:RetainedModel|null;
 }
+const hasPendingCopies=(page:Catalog)=>page.models.some(model=>model.state==='pending');
 const active=(job:RetainedJob)=>['queued','running','cancelling'].includes(job.state);
 const terminal=(job:RetainedJob)=>['succeeded','failed','cancelled','interrupted'].includes(job.state);
 const filename=(job:RetainedJob)=>new URL(`api/mirror-kit/${encodeURIComponent(job.job_id)}`,location.href).href;
 export const retainedName=(model:RetainedModel)=>model.name||`Retained model ${model.manifest_id.slice(0,12)}`;
 
 /** Recover from custody even when the original import/copy receipt is gone. */
-export function RetainedLibrary({blocked,onOverlayChange,onSharing}:{blocked:boolean;onOverlayChange:(open:boolean)=>void;onSharing:()=>void}) {
+export function RetainedLibrary({blocked,onOverlayChange,onSharing}:{blocked:boolean;onOverlayChange:(open:boolean)=>void;onSharing?:()=>void}) {
   const [supported,setSupported]=useState(false),[pendingSupported,setPendingSupported]=useState(false),[catalog,setCatalog]=useState<Catalog|null>(null);
-  const [offset,setOffset]=useState(0),[error,setError]=useState('');
+  const [error,setError]=useState('');
   const [selection,setSelection]=useState<{model:RetainedModel;policy:string}|null>(null);
   const overlay=useRef(onOverlayChange);overlay.current=onOverlayChange;
   useEffect(()=>{if(blocked)setSelection(null);},[blocked]);
@@ -43,26 +45,35 @@ export function RetainedLibrary({blocked,onOverlayChange,onSharing}:{blocked:boo
     if(!supported)return;
     let current=true,timer:number|undefined;
     async function read(){
-      try{const value=await api<Catalog>('mirror-read',{offset});if(current){setCatalog(value);setError('');}}
+      try{const value=await api<Catalog>('mirror-read',{offset:0});if(current){setCatalog(value);setError('');}}
       catch(reason){if(current)setError(reason instanceof Error?reason.message:'host_unavailable');}
       finally{if(current)timer=window.setTimeout(()=>void read(),2000);}
     }
     void read();return()=>{current=false;window.clearTimeout(timer);};
-  },[supported,offset]);
+  },[supported]);
+  const {pages,sentinel}=useContinuation<Catalog>(
+    JSON.stringify([catalog?.policy_id,catalog?.models.map(m=>m.manifest_id),catalog?.next_offset,catalog?.available]),
+    catalog?.available&&catalog.configured?catalog.next_offset:null,
+    async(offset,signal)=>{
+      const result=await api<Catalog>('mirror-read',{offset},signal);
+      if(!result.available||result.policy_id!==catalog?.policy_id)throw new Error('mirror_policy_changed');
+      return result;
+    },'retained copies',hasPendingCopies);
+  const models=distinct([...(catalog?.models??[]),...pages.flatMap(p=>p.models)],m=>m.manifest_id);
   if(!supported||(!catalog?.configured&&!error))return null;
   return <>
     <section aria-labelledby="retained-library-title" inert={blocked||Boolean(selection)}>
-      <div className="sk-page-head"><div><h2 id="retained-library-title">Retained mirror copies</h2><p>Recover complete signed copies kept on this host, including companions and provenance.</p></div><button className="sk-btn sk-quiet" onClick={onSharing}>Manage mirror</button></div>
+      <div className="sk-page-head"><div><h2 id="retained-library-title">Retained mirror copies</h2><p>Recover complete signed copies kept on this host, including companions and provenance.</p></div>{onSharing&&<button className="sk-btn sk-quiet" onClick={onSharing}>Manage mirror</button>}</div>
       {error&&<Callout tone="bad" role="alert">{errorText(error)}</Callout>}
       {catalog&&!catalog.available&&<Callout tone="warn">Mirror storage is unavailable or busy. Reconnect it to inspect and recover retained copies. This does not mean your mirror is empty.</Callout>}
-      {catalog?.available&&catalog.models.length===0&&<p className="sk-hint">No selections on this page. Manage your mirror to retain public models.</p>}
-      <div className="sk-cards">{catalog?.models.map(model=><article className="sk-card" key={model.manifest_id} aria-label={`Retained copy ${retainedName(model)}`}>
+      {catalog?.available&&!models.length&&!sentinel&&<p className="sk-hint">No retained copies yet. Manage your mirror to retain public models.</p>}
+      <div className="sk-cards">{catalog&&models.map(model=><article className="sk-card" key={model.manifest_id} aria-label={`Retained copy ${retainedName(model)}`}>
         <div className="sk-model-head"><div className="sk-model-title"><h3>{retainedName(model)}</h3><p className="sk-meta">{model.state}{model.size_bytes!=null?` · ${bytes(model.size_bytes)}`:''}{model.member_count?` · ${model.member_count} members`:''}</p></div><Pill tone={model.state==='retained'?'ok':'muted'}>{model.state}</Pill></div>
         {model.error_code&&<Callout tone="warn">{errorText(model.error_code)}</Callout>}
         {model.state==='retained'&&<button className="sk-btn sk-outline" disabled={!catalog.available||!catalog.policy_id||Boolean(error)} onClick={()=>{if(catalog.policy_id)setSelection({model,policy:catalog.policy_id});}}><Icon name="download"/>Save recovery kit</button>}
         {model.state==='pending'&&(pendingSupported?<button className="sk-btn sk-outline" disabled={!catalog.available||!catalog.policy_id||Boolean(error)} onClick={()=>{if(catalog.policy_id)setSelection({model,policy:catalog.policy_id});}}><Icon name="check"/>Check local bytes</button>:<p className="sk-hint">Update the preservation host to check pending copies offline. Existing retained-copy and sharing controls remain available.</p>)}
       </article>)}</div>
-      <div className="sk-actions">{offset>0&&<button className="sk-btn sk-quiet" onClick={()=>setOffset(0)}>First retained copies</button>}{catalog?.next_offset!=null&&<button className="sk-btn sk-quiet" onClick={()=>setOffset(catalog.next_offset!)}>Next retained copies</button>}</div>
+      {sentinel}
     </section>
     {selection&&(selection.model.state==='pending'?<PendingRecovery model={selection.model} policyId={selection.policy} onClose={()=>setSelection(null)}/>:<RetainedRecovery model={selection.model} policyId={selection.policy} onClose={()=>setSelection(null)}/>)}
   </>;

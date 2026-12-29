@@ -115,6 +115,20 @@ owners refuse v5; unchanged complete stores and kits remain independently usable
 by existing archive readers. Legacy source selections without an original private
 record still require their published wrapper for offline recovery.
 
+Owner-state v9 adds independent exact OpenFace held-file sharing choices. Its
+local binding digest uses the `sovereign.openface-sharing.v1` domain and includes
+the selected repository/revision/scope, both torrent identities, original
+metadata digests and lengths, source and exact manifest/object mapping.
+Checking receipts grant no authority. Disabling a binding narrows the existing
+restart grant; a fresh explicit approval is required to re-enable it and clears
+restart permission. A separate `sovereign.openface-sharing-review.v1` digest
+binds the exact binding, policy and monotonic local decision counter, so an
+older review cannot undo a later withdrawal. The counter stays outside binding
+and restart identity. Older owners refuse v9. With OpenFace unused, legacy wire
+encodings and policy IDs remain unchanged. This local extension changes no
+signed archive, kit, publisher-trust or public-listing format. See the
+[operator preview](openface.md#operator-preview-share-an-exact-held-copy).
+
 Restore verifies the store, copies and verifies each declared file into a fresh
 private tree, then publishes that tree into a newly reserved empty destination.
 It refuses existing destinations and never adds files to an existing installation.
@@ -210,6 +224,18 @@ must independently verify registry evidence; preserving arbitrary metadata or
 serializing a verification label never grants registry authority. See
 [cards and provenance](cards-and-provenance.md) for exact encoding, trust and
 historical-recovery semantics.
+
+When Find saves a single, supported model from a pinned file selection,
+the owner can compile a card from the reviewed inventory and downloaded
+headers before signing. The bundle must fit the selected files and account
+for every selected weight. The owner records the exact bundle identifier,
+loader root and format in the existing member. This uses the same retained
+card encoding, with no registry proof. It requires no additional remote
+lookup during packing and grants no permission to run or publish the model.
+
+Ambiguous or unsupported files can still be preserved as files. Previously
+retained cards and registry proofs keep their exact encoding. A later
+reader must verify the capture and apply its own execution policy.
 
 ## Additive card metadata
 

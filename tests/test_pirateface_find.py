@@ -68,7 +68,7 @@ SEARCH = (
 
 @pytest.fixture
 def service():
-    state = {"requests": [], "entry": None}
+    state = {"requests": [], "entry": None, "search": SEARCH}
 
     class Handler(BaseHTTPRequestHandler):
         def _send(self, status, body):
@@ -80,7 +80,7 @@ def service():
         def do_GET(self):
             state["requests"].append(("GET", self.path))
             if self.path.startswith("/s/"):
-                return self._send(200, SEARCH.encode())
+                return self._send(200, state["search"].encode())
             if self.path.startswith("/api/torrents?"):
                 entry = state["entry"]
                 if entry is None:
@@ -122,6 +122,25 @@ def test_search_parses_listed_torrents_and_their_pinned_commit(service):
     assert first["revision"] == COMMIT and first["infohash"] == INFOHASH
     assert results[1].revision is None and results[1].seeds == 1
     assert search("   ", source=f"http://127.0.0.1:{port}", policy=LOCAL) == []
+
+
+def test_search_accepts_binary_sizes_alongside_decimal_sizes(service):
+    port, state = service
+    state["search"] = "".join(
+        f"Qwen/Model-{i}    {size}  1 seed  magnet:?xt=urn:btih:{INFOHASH}\n"
+        for i, size in enumerate(
+            ["42 B", "1 KiB", "3 MiB", "1.5 GiB", "2 TiB", "1.5 GB", "1 iB", "1 XB"]
+        )
+    )
+    results = search("qwen", source=f"http://127.0.0.1:{port}", policy=LOCAL)
+    assert [row.size_bytes for row in results] == [
+        42,
+        1024,
+        3 * 1024**2,
+        1536 * 1024**2,
+        2 * 1024**4,
+        1_500_000_000,
+    ]
 
 
 def test_lookup_reads_an_exact_entry_and_unlisted_models(service):
@@ -223,3 +242,79 @@ def test_padding_files_keep_every_files_native_index():
         ("config.json", 0),
         ("model.safetensors", 2),
     ]
+
+
+def _inventory(rows):
+    info = {"files": rows, "name": "demo", "piece length": 16384, "pieces": b"x" * 20}
+    return parse_torrent(
+        bencode({"info": info}),
+        hashlib.sha1(bencode(info), usedforsecurity=False).hexdigest(),
+        "example/demo",
+    )
+
+
+def test_padding_never_hides_a_companion_from_rescue(monkeypatch):
+    from foxlight_model_preservation import pirateface_find
+    from foxlight_model_preservation.local_host.owner import LocalOwner
+
+    monkeypatch.setattr(pirateface_find, "MAX_TORRENT_FILES", 3)
+    paths = ["config.json", "model.safetensors", "tokenizer.json"]
+    rows = []
+    for path in paths:
+        rows.append({"length": 1, "path": [path]})
+        rows.append({"attr": "p", "length": 16383, "path": [".pad", "16383"]})
+    swarm = _inventory(rows)
+    assert [item.index for item in swarm.files] == [0, 2, 4]
+    entry = pirateface_find.SwarmEntry(
+        "example/demo",
+        COMMIT,
+        False,
+        0,
+        0,
+        swarm.infohash,
+        "",
+        tuple((path, "b" * 64) for path in paths),
+    )
+    snapshot = LocalOwner._rescued_snapshot(entry, swarm)
+    assert set(snapshot.default_selection()) == set(paths)
+
+
+def test_inventory_limits_are_whole_table_decisions(monkeypatch):
+    from foxlight_model_preservation import pirateface_find
+
+    monkeypatch.setattr(pirateface_find, "MAX_TORRENT_FILES", 3)
+    rows = [{"length": 1, "path": [str(i)]} for i in range(4)]
+    pad = {"attr": "p", "length": 10, "path": [".pad", "10"]}
+    assert len(_inventory(rows[:3]).files) == 3
+    for invalid in (
+        rows,
+        [pad, *rows],
+        [*rows[:3], pad, rows[0]],
+        [pad],
+        [*rows[:3], pad, pad, pad, pad],
+        [{**rows[0], "attr": 1}],
+    ):
+        with pytest.raises(PreservationError, match="pirate_face_torrent_invalid"):
+            _inventory(invalid)
+
+
+def test_lookup_does_not_truncate_or_overwrite_hashes(service, monkeypatch):
+    from foxlight_model_preservation import pirateface_find
+
+    monkeypatch.setattr(pirateface_find, "MAX_TORRENT_FILES", 2)
+    port, state = service
+    source = f"http://127.0.0.1:{port}"
+    paths = ["config.json", "model.safetensors", "tokenizer.json"]
+    rows = [{"path": path, "sha256": "a" * 64} for path in paths]
+    state["entry"] = {
+        "repoId": "Qwen/Qwen-Test",
+        "infohash": INFOHASH,
+        "torrent": f"/api/torrents/{INFOHASH}.torrent",
+        "files": rows[:2],
+    }
+    entry = lookup("Qwen/Qwen-Test", source=source, policy=LOCAL)
+    assert entry is not None and len(entry.hashes) == 2
+    for invalid in (rows, [rows[0], {**rows[0], "sha256": "b" * 64}]):
+        state["entry"]["files"] = invalid
+        with pytest.raises(PreservationError, match="pirate_face_response_invalid"):
+            lookup("Qwen/Qwen-Test", source=source, policy=LOCAL)

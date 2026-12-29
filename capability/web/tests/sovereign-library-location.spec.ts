@@ -29,7 +29,7 @@ test('model copies can be kept on another drive, and older copies moved there',a
   await page.getByRole('button',{name:'Choose folder'}).click();
   await expect(page.getByLabel('Folder path')).toHaveValue(drive);
   await page.getByRole('button',{name:'Review folder'}).click();
-  await expect(page.getByText('16.4 TB',{exact:false})).toBeVisible();
+  await expect(page.getByText('18.0 TB',{exact:false})).toBeVisible();
   const keep=page.getByRole('button',{name:'Keep new copies here'});
   await expect(keep).toBeDisabled();
   await page.getByText('Keep new model copies in this folder.').click();

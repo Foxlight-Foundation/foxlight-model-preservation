@@ -1,0 +1,36 @@
+{
+  "team": "ZP9J3449GF",
+  "certificate_sha1": "A148825F0E5B1F0F29C7A314129AB6D090EF9FF5",
+  "inputs": {
+    "architecture": "arm64",
+    "build_number": "28",
+    "library": {
+      "sha256": "e0eed9b80a378fdc3f7b230a3236e4ad90a9d37cee99be27fbb6532ccc6cf25b",
+      "source_revision": "5eec5254fbd897c937ef8d0b339a350dabf26551",
+      "url": "https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/library-v0.38.1/foxlight-preservation-library-0.38.1-install.zip"
+    },
+    "minimum_macos": "13.0",
+    "python": {
+      "sha256": "0a1956c23fcc2a800fc5ffe61632dbade3d8e1b4ab94aeb0cc47e028892cac97",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260408/cpython-3.13.13%2B20260408-aarch64-apple-darwin-install_only_stripped.tar.gz"
+    },
+    "schema_version": "sovereign.macos-inputs.v1",
+    "version": "1.0.0"
+  },
+  "source_revision": "d497e2f55ab5432002b6339e362164ebabd1b2ce",
+  "app_codedirectory_sha256": "bb70837d77c69ad60bffc045a96488c03fdb73f5aab3a4dd2c7f5ffe79fff5cc",
+  "app_notarization": "a9c665b3-0bfc-4230-8ac6-61fa9f21ce1f",
+  "artifacts": {
+    "Sovereign-1.0.0-macos-arm64.dmg": "e2aa09bf3e9210836acb49de3782f00fabfead0e66fdfb978e896bf0e7cb9f62",
+    "Sovereign-1.0.0-macos-arm64.zip": "44b73f0dc8061f8980895599873947e6aad639c9e268cea40d5eff2313c8a5b4"
+  },
+  "dmg_notarization": "e767bb67-cb70-4de1-9e78-5621bfbfb0fa",
+  "schema_version": "sovereign.macos-publication.v1",
+  "tag": "sovereign-macos-v1.0.0-build28",
+  "predicate_type": "https://foxlight.ai/attestations/macos-verification/v1",
+  "qualification_limits": [
+    "Apple silicon only. The declared minimum is macOS 13. The bundled libtorrent targets macOS 14, so public DHT features may be unavailable on macOS 13.",
+    "The DMG and ZIP contain the same Developer ID signed, notarized and stapled app, build 28 with Core 0.41.1 and Library 0.38.1.",
+    "Container verification covers Gatekeeper, signatures, receipts, bundled offline CLI recovery and tamper refusal. These checks do not cover every macOS version, a complete clean-host GUI journey, model inference or public-network privacy."
+  ]
+}

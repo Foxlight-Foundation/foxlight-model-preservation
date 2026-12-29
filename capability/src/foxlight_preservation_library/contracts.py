@@ -18,6 +18,10 @@ if TYPE_CHECKING:
     from skulk_capability_sdk.contracts import Manifest
 
 
+class CoreRefused(ValueError):
+    """A bounded host-safe code; never raw response text or secret paths."""
+
+
 class Contract(BaseModel):
     """Strict public UI values independent of the optional managed SDK."""
 
@@ -38,7 +42,10 @@ class Settings(Contract):
     skulk_api_url: str = Field(
         default="http://127.0.0.1:52415",
         max_length=256,
-        description="Local Skulk Core authority on the model-store-owning host.",
+        description=(
+            "Skulk address on this computer. Skulk connects to your Sovereign "
+            "Library automatically, even when it’s on another computer."
+        ),
     )
 
     @field_validator("skulk_api_url")
@@ -198,8 +205,8 @@ class CopyResult(Contract):
     member_count: int | None = Field(default=None, ge=1)
 
 
-BUNDLE_VERSION = "0.38.0"
-"""Managed bundle version; tests keep it equal to this package's version."""
+BUNDLE_VERSION = "1.1.10"
+"""Managed bundle version checked against the managed runtime recipe."""
 
 
 def build_manifest(*, executable: str, executable_sha256: str) -> Manifest:

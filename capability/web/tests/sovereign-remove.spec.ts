@@ -47,7 +47,7 @@ test('a running save shows how much is left',async({page})=>{
   await page.goto('/');
   await page.getByRole('button',{name:'Activity',exact:true}).click();
   const tile=page.locator('.sk-job',{hasText:'big-model'});
-  await expect(tile.getByText(/of 27\.9 GB · 20%/)).toBeVisible();
+  await expect(tile.getByText(/of 30\.0 GB · 20%/)).toBeVisible();
   await expect(tile.getByRole('progressbar',{name:'Download progress'})).toBeVisible();
 });
 
@@ -58,7 +58,7 @@ test('progress counts what is kept, not every byte ever received',async({page})=
   await common(page,{copies:[],jobs:[job]});
   await page.goto('/');
   await page.getByRole('button',{name:'Activity',exact:true}).click();
-  await expect(page.locator('.sk-job',{hasText:'big-model'}).getByText(/of 27\.9 GB · 20%/)).toBeVisible();
+  await expect(page.locator('.sk-job',{hasText:'big-model'}).getByText(/of 30\.0 GB · 20%/)).toBeVisible();
 });
 
 test('a save shows every stage as a ring with its percentage, and which one is running',async({page},info)=>{
@@ -76,11 +76,11 @@ test('a save shows every stage as a ring with its percentage, and which one is r
   await expect(ring('Check & sign')).toHaveAttribute('aria-valuetext','Waiting');
   await expect(ring('Final check')).toContainText('4');
   await expect(tile.getByText('Step 1 of 4: Downloading the files from their source…')).toBeVisible();
-  await expect(tile.getByText(/^20% · 5\.6 GB of 27\.9 GB/)).toBeVisible();
+  await expect(tile.getByText(/^20% · 6\.0 GB of 30\.0 GB/)).toBeVisible();
   // A resumed save first reads back what it already downloaded: said plainly, with its own count.
   state.jobs=[{...working,stage:'resuming',stages:stages(0,3_000_000_000,size)}];
   await expect(tile.getByText('Step 1 of 4: Checking the part downloaded earlier…')).toBeVisible({timeout:10_000});
-  await expect(tile.getByText(/2\.8 GB of 27\.9 GB checked/)).toBeVisible();
+  await expect(tile.getByText(/3\.0 GB of 30\.0 GB checked/)).toBeVisible();
   await expect(tile.getByText(/reads back what was already downloaded/)).toBeVisible();
   state.jobs=[{...working,stages:stages(0,6_000_000_000,size)}];
   await expect(tile.getByText('Step 1 of 4: Downloading the files from their source…')).toBeVisible({timeout:10_000});
@@ -99,6 +99,6 @@ test('a save shows every stage as a ring with its percentage, and which one is r
   await expect(ring('Store')).toContainText('99%',{timeout:10_000});
   // Without a known size the ring spins and the amount still counts up.
   state.jobs=[{...working,stages:stages(3,4_000_000_000).map(item=>({...item,total:null}))}];
-  await expect(tile.getByText(/3\.7 GB processed/)).toBeVisible({timeout:10_000});
+  await expect(tile.getByText(/4\.0 GB processed/)).toBeVisible({timeout:10_000});
   await expect(tile.locator('.sk-ring[data-spinning]')).toHaveCount(1);
 });

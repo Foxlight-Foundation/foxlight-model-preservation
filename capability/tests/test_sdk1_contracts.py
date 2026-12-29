@@ -34,5 +34,14 @@ def test_complete_contract_matches_original_sdk050() -> None:
     assert current["surfaces"][0]["title"] == "Sovereign"
     assert original["surfaces"][0]["title"] == "Model Preservation"
     current["surfaces"][0]["title"] = original["surfaces"][0]["title"]
+    # Protocol 4 carries settings across a description change. Keep every
+    # other field, including the address and validation rules, identical.
+    setting = current["configuration_schema"]["properties"]["skulk_api_url"]
+    previous = original["configuration_schema"]["properties"]["skulk_api_url"]
+    assert current["protocol"] >= 3
+    assert "model-store-owning host" in previous["description"]
+    assert "on this computer" in setting["description"]
+    assert "model-store-owning host" not in setting["description"]
+    setting["description"] = previous["description"]
     assert current == original
     assert json.loads(Settings().model_dump_json()) == baseline["settings"]

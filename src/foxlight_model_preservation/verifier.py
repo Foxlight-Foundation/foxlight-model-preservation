@@ -1,15 +1,14 @@
 """Open Verified Weights Standard (`PMF-Verify v1` & `Verify-Before-Load v1`).
 
-Standalone, dependency-free signing and pre-load verification for open AI
+Standalone signing and pre-load verification for open AI
 model directories. Supports distinct DSSE domains for upstream publisher
-releases and chained quantizer/converter derivations, optional chunked
+releases and converter claims with authenticated parent releases, optional chunked
 SHA-256 Merkle proofs, pinned-handle regular-file verification (refusing
 symlinks), and deterministic runtime admission receipts.
 
 This module requires no Skulk runtime, GPU, Hugging Face account, or network
-access. Verification guarantees tamper evidence and fail-closed refusal inside
-conforming runtimes under an explicit operator trust policy; it does not claim
-DRM over non-conforming loaders on general-purpose hardware.
+access. The caller must constrain loading to the verified snapshot. Signatures
+authenticate claims about bytes, not model behavior or transformation history.
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO, Literal, Self, cast, final
@@ -39,8 +39,9 @@ from .models import (
     Record,
     TrustProfile,
     canonical_path,
+    check_file_paths,
 )
-from .operations import OperationControl
+from .operations import OperationControl, OperationError
 from .pmf_models import PMF_TYPE, PMFManifest
 from .signing import (
     Envelope,
@@ -53,7 +54,7 @@ from .signing import (
     sign_record,
     strict_json,
 )
-from .storage import CHUNK_SIZE, directory, open_file
+from .storage import CHUNK_SIZE, directory, open_file, read_metadata
 
 PUBLISHER_RELEASE_VERSION = "pmf.publisher-release.v1"
 PUBLISHER_RELEASE_TYPE = "application/vnd.pmf.publisher-release.v1+json"
@@ -180,14 +181,11 @@ class VerifiedFileEntry(Record):
 
 
 def _validate_closure_files(files: tuple[VerifiedFileEntry, ...]) -> None:
-    seen: set[str] = set()
+    check_file_paths([entry.path for entry in files])
     total = 0
     for entry in files:
-        if entry.path in seen:
-            raise PreservationError(f"duplicate closure file path: {entry.path}")
-        if entry.path == DEFAULT_ENVELOPE_RELPATH or entry.path.startswith(".pmf/"):
+        if entry.path.split("/", 1)[0].casefold() == ".pmf":
             raise PreservationError("closure must not include .pmf metadata files")
-        seen.add(entry.path)
         total += entry.size
     if total > MAX_TOTAL_BYTES:
         raise PreservationError("closure total bytes exceed supported limit")
@@ -250,7 +248,7 @@ class RuntimeTrustPolicy(Record):
     """Operator-owned policy enforced by conforming runtimes before loading weights."""
 
     schema_version: Literal["pmf.runtime-policy.v1"] = RUNTIME_POLICY_VERSION
-    mode: PolicyMode = "observe"
+    mode: PolicyMode = "enforce"
     policy_version: int = Field(default=1, ge=1)
     publisher_roots: dict[str, TrustProfile] = Field(default_factory=dict)
     converter_roots: dict[str, TrustProfile] = Field(default_factory=dict)
@@ -278,6 +276,7 @@ class FileSystemFingerprint(Record):
 class RuntimeAdmissionReceipt(Record):
     """Deterministic pre-load decision emitted by Verify-Before-Load v1."""
 
+    schema_version: Literal["pmf.runtime-admission.v1"] = "pmf.runtime-admission.v1"
     allowed: bool
     mode: PolicyMode
     decision: Literal["allow", "observe_only", "deny"]
@@ -289,6 +288,8 @@ class RuntimeAdmissionReceipt(Record):
     publisher_id: str | None = None
     converter_id: str | None = None
     parent_manifest_ids: tuple[Digest, ...] = ()
+    authenticated_parent_publishers: tuple[str, ...] = ()
+    capture_manifest_id: Digest | None = None
     verified_files: int = 0
     verified_bytes: int = 0
     policy_version: int = 1
@@ -395,10 +396,10 @@ def _walk_regular_files(root_fd: int, prefix: str = "") -> list[str]:
     """List canonical relative paths under a pinned root, refusing symlinks."""
     found: list[str] = []
     for name in sorted(safefs.list_dir(root_fd)):
-        rel = name if not prefix else f"{prefix}/{name}"
-        if rel == ".pmf" or rel.startswith(".pmf/"):
-            continue
+        rel = canonical_path(name if not prefix else f"{prefix}/{name}")
         info = safefs.stat_at(root_fd, name, follow=False)
+        if rel == ".pmf" and stat.S_ISDIR(info.st_mode):
+            continue
         if stat.S_ISLNK(info.st_mode):
             raise PreservationError(f"symlink refused inside verified model dir: {rel}")
         if stat.S_ISDIR(info.st_mode):
@@ -484,7 +485,10 @@ def sign_derivation_receipt(
 
 def load_runtime_policy(data: bytes) -> RuntimeTrustPolicy:
     """Parse and validate an operator-supplied Verify-Before-Load policy."""
-    policy = RuntimeTrustPolicy.model_validate_json(canonical_bytes(strict_json(data)))
+    value = strict_json(data)
+    if not isinstance(value, dict) or not {"mode", "schema_version"} <= value.keys():
+        raise PreservationError("policy requires explicit mode and version")
+    policy = RuntimeTrustPolicy.model_validate_json(canonical_bytes(value))
     all_profiles = (
         *policy.publisher_roots.values(),
         *policy.converter_roots.values(),
@@ -520,55 +524,12 @@ def _verify_envelope_against_profile(
                 public.verify(decode_base64(signature.sig), message)
             except (InvalidSignature, PreservationError):
                 continue
-            if key.key_id in revoked_keys:
+            if key.key_id in revoked_keys or key.key_id in profile.revoked_keys:
                 saw_revoked = True
             else:
                 accepted.add(key.key_id)
             break
     return tuple(sorted(accepted)), saw_revoked
-
-
-def _decision_for_failure(
-    policy: RuntimeTrustPolicy,
-    reason_code: DenialCode,
-    detail: str,
-    *,
-    authority_class: AuthorityClass = "none",
-    manifest_id: str | None = None,
-    signer_key_ids: tuple[str, ...] = (),
-    publisher_id: str | None = None,
-    converter_id: str | None = None,
-    parent_manifest_ids: tuple[str, ...] = (),
-) -> RuntimeAdmissionReceipt:
-    if policy.mode == "observe":
-        return RuntimeAdmissionReceipt(
-            allowed=True,
-            mode="observe",
-            decision="observe_only",
-            reason_code=reason_code,
-            detail=detail,
-            authority_class=authority_class,
-            manifest_id=manifest_id,
-            signer_key_ids=signer_key_ids,
-            publisher_id=publisher_id,
-            converter_id=converter_id,
-            parent_manifest_ids=parent_manifest_ids,
-            policy_version=policy.policy_version,
-        )
-    return RuntimeAdmissionReceipt(
-        allowed=False,
-        mode=policy.mode,
-        decision="deny",
-        reason_code=reason_code,
-        detail=detail,
-        authority_class=authority_class,
-        manifest_id=manifest_id,
-        signer_key_ids=signer_key_ids,
-        publisher_id=publisher_id,
-        converter_id=converter_id,
-        parent_manifest_ids=parent_manifest_ids,
-        policy_version=policy.policy_version,
-    )
 
 
 def _read_bounded_envelope(
@@ -578,15 +539,14 @@ def _read_bounded_envelope(
     envelope_path: Path | None,
 ) -> bytes:
     if envelope_bytes is not None:
+        if envelope_path is not None:
+            raise PreservationError("choose exactly one envelope source")
         if len(envelope_bytes) > MAX_METADATA_BYTES:
             raise PreservationError("signed envelope exceeds metadata size limit")
         return envelope_bytes
     if envelope_path is not None:
-        with envelope_path.open("rb") as stream:
-            data = stream.read(MAX_METADATA_BYTES + 1)
-        if len(data) > MAX_METADATA_BYTES:
-            raise PreservationError("signed envelope exceeds metadata size limit")
-        return data
+        with directory(envelope_path.parent) as parent:
+            return read_metadata(parent, envelope_path.name)
     with directory(model_dir) as root_fd:
         with open_file(root_fd, DEFAULT_ENVELOPE_RELPATH) as stream:
             data = stream.read(MAX_METADATA_BYTES + 1)
@@ -629,6 +589,8 @@ def _verify_closure_on_disk(
                     with open_file(root_fd, entry.path) as stream:
                         fd = stream.fileno()
                         before_stat = os.fstat(fd)
+                        if before_stat.st_size != entry.size:
+                            raise PreservationError("file length differs from manifest")
                         before_id = safefs.identity(before_stat)
                         before_ctime = safefs.change_time(fd)
                         merkle_size = (
@@ -644,6 +606,8 @@ def _verify_closure_on_disk(
                         after_stat = os.fstat(fd)
                         after_id = safefs.identity(after_stat)
                         after_ctime = safefs.change_time(fd)
+                except OperationError:
+                    raise
                 except (OSError, PreservationError) as error:
                     code: DenialCode = (
                         "tampered_bytes"
@@ -716,6 +680,8 @@ def _verify_closure_on_disk(
                     )
                 )
                 verified_bytes += actual_size
+    except OperationError:
+        raise
     except (OSError, PreservationError) as error:
         return (
             "companion_mismatch",
@@ -752,6 +718,178 @@ def check_fingerprints_unchanged(
     return True
 
 
+PMF_VERIFY_PROFILE = "pmf.verify.v1"
+
+
+class _Refusal(PreservationError):
+    def __init__(self, code: DenialCode, detail: str) -> None:
+        super().__init__(detail)
+        self.code: DenialCode = code
+
+
+@dataclass(frozen=True)
+class _Evidence:
+    envelope: Envelope
+    payload: bytes
+    identity: str
+
+
+def _decode(raw: bytes, policy: RuntimeTrustPolicy, expected: str | None) -> _Evidence:
+    envelope = Envelope.model_validate_json(canonical_bytes(strict_json(raw)))
+    payload = decode_base64(envelope.payload)
+    decoded = strict_json(payload)
+    if not isinstance(decoded, dict) or "schema_version" not in decoded:
+        raise PreservationError("signed record must have a schema version")
+    if canonical_bytes(decoded) != payload:
+        raise PreservationError("signed payload must be canonical JSON")
+    identity = digest(payload)
+    if expected is not None and identity != expected:
+        raise PreservationError("unexpected manifest ID")
+    if identity in policy.revoked_manifest_ids:
+        raise _Refusal("revoked_or_expired_trust", "manifest ID revoked")
+    return _Evidence(envelope, payload, identity)
+
+
+def _authenticate(
+    evidence: _Evidence,
+    profiles: tuple[TrustProfile, ...],
+    policy: RuntimeTrustPolicy,
+    *,
+    named: bool = True,
+) -> tuple[str, ...]:
+    revoked = frozenset(policy.revoked_key_ids)
+    saw_revoked = False
+    for profile in profiles:
+        keys, invalidated = _verify_envelope_against_profile(
+            evidence.envelope, evidence.payload, profile, revoked
+        )
+        if len(keys) >= profile.threshold:
+            return keys
+        saw_revoked |= invalidated
+    if saw_revoked:
+        raise _Refusal(
+            "revoked_or_expired_trust", "revoked signer cannot meet threshold"
+        )
+    if named and profiles:
+        raise _Refusal(
+            "impersonated_origin", "signature threshold for claimed identity not met"
+        )
+    raise _Refusal("untrusted_signer", "no matching enrolled authority")
+
+
+def _publisher(
+    evidence: _Evidence, policy: RuntimeTrustPolicy
+) -> tuple[PublisherRelease, tuple[str, ...]]:
+    if evidence.envelope.payloadType != PUBLISHER_RELEASE_TYPE:
+        raise PreservationError("expected publisher release")
+    release = PublisherRelease.model_validate_json(evidence.payload)
+    if release.required_features:
+        raise _Refusal("unsupported_critical_feature", "unsupported publisher feature")
+    profile = policy.publisher_roots.get(release.publisher_id)
+    keys = _authenticate(evidence, (profile,) if profile else (), policy)
+    return release, keys
+
+
+def _derivation(
+    evidence: _Evidence, policy: RuntimeTrustPolicy, parents: tuple[bytes | Path, ...]
+) -> tuple[DerivationReceipt, tuple[str, ...]]:
+    receipt = DerivationReceipt.model_validate_json(evidence.payload)
+    if receipt.required_features:
+        raise _Refusal("unsupported_critical_feature", "unsupported derivation feature")
+    if not policy.allow_derivations:
+        raise _Refusal("untrusted_signer", "policy disallows derivations")
+    profile = policy.converter_roots.get(receipt.converter_id)
+    keys = _authenticate(evidence, (profile,) if profile else (), policy)
+    for parent in receipt.parents:
+        if parent.manifest_id in policy.revoked_manifest_ids:
+            raise _Refusal("revoked_or_expired_trust", "parent release revoked")
+        if parent.publisher_id not in policy.publisher_roots:
+            raise _Refusal("untrusted_signer", "parent publisher is not enrolled")
+    if len(parents) != len(receipt.parents):
+        raise PreservationError(
+            "supply one signed publisher release per parent in order"
+        )
+    for parent, raw in zip(receipt.parents, parents, strict=True):
+        if isinstance(raw, Path):
+            with directory(raw.parent) as root:
+                raw = read_metadata(root, raw.name)
+        release, _ = _publisher(_decode(raw, policy, parent.manifest_id), policy)
+        if release.publisher_id != parent.publisher_id:
+            raise _Refusal(
+                "impersonated_origin", "publisher differs from signed parent"
+            )
+    return receipt, keys
+
+
+def _capture_entries(manifest: PMFManifest) -> tuple[VerifiedFileEntry, ...]:
+    members = tuple(
+        VerifiedFileEntry(
+            path=f"members/{member.member_id}/{item.path}",
+            size=item.size,
+            sha256=item.sha256,
+            role=classify_file_role(item.path),
+        )
+        for member in manifest.members
+        for item in member.files
+    )
+    documents = tuple(
+        VerifiedFileEntry(
+            path=f"documents/{doc.document_id}", size=doc.size, sha256=doc.sha256
+        )
+        for doc in manifest.documents
+    )
+    return members + documents
+
+
+def _profile_evidence(
+    model_dir: Path, manifest: PMFManifest
+) -> tuple[str, bytes, tuple[bytes, ...]]:
+    """Read only explicitly bound evidence, preserving document order."""
+    matches = [p for p in manifest.profiles if p.profile_id == PMF_VERIFY_PROFILE]
+    if len(matches) != 1 or len(matches[0].documents) > 33:
+        raise PreservationError("expected one PMF-Verify profile with 1–33 documents")
+    profile = matches[0]
+    if profile.member_id is not None and len(manifest.members) != 1:
+        raise PreservationError("member-scoped evidence requires a single member")
+    prefix = f"members/{profile.member_id}/" if profile.member_id else ""
+    docs = {doc.document_id: doc for doc in manifest.documents}
+    if sum(docs[name].size for name in profile.documents) > MAX_METADATA_BYTES:
+        raise PreservationError("profile evidence exceeds metadata limit")
+    records: list[bytes] = []
+    with directory(model_dir) as root:
+        for index, name in enumerate(profile.documents):
+            doc = docs[name]
+            role = "parent-release" if index else "verified-release"
+            if doc.role != role or doc.media_type != "application/json":
+                raise PreservationError(
+                    "unexpected PMF-Verify evidence role or media type"
+                )
+            raw = read_metadata(root, f"documents/{name}")
+            if len(raw) != doc.size or digest(raw) != doc.sha256:
+                raise _Refusal("companion_mismatch", "PMF-Verify evidence differs")
+            records.append(raw)
+    return prefix, records[0], tuple(records[1:])
+
+
+def _bind_profile(
+    manifest: PMFManifest, prefix: str, files: tuple[VerifiedFileEntry, ...]
+) -> tuple[VerifiedFileEntry, ...]:
+    """Require exact coverage, then verify each object only once on disk."""
+    selected = {prefix + f.path: f for f in files}
+    result: list[VerifiedFileEntry] = []
+    for entry in _capture_entries(manifest):
+        if entry.path.startswith("documents/"):
+            result.append(entry)
+            continue
+        signed = selected.pop(entry.path, None)
+        if signed is None or (signed.size, signed.sha256) != (entry.size, entry.sha256):
+            raise _Refusal("companion_mismatch", "signed files differ from PMF members")
+        result.append(signed.model_copy(update={"path": entry.path}))
+    if selected:
+        raise _Refusal("companion_mismatch", "PMF omits signed files")
+    return tuple(result)
+
+
 def verify_for_runtime(
     model_dir: Path,
     policy: RuntimeTrustPolicy,
@@ -759,441 +897,147 @@ def verify_for_runtime(
     envelope_bytes: bytes | None = None,
     envelope_path: Path | None = None,
     expected_manifest_id: str | None = None,
+    parent_envelopes: tuple[bytes | Path, ...] = (),
+    pmf_capture_id: str | None = None,
     control: OperationControl | None = None,
 ) -> RuntimeAdmissionReceipt:
-    """Execute Verify-Before-Load v1 on ``model_dir`` under ``policy``."""
+    """Check a standalone release, derivation, owner capture or explicit PMF profile.
+
+    The optional capture ID selects restored PMF evidence. The expected manifest
+    ID always pins the selected runtime claim, including inside that profile.
+    """
     if policy.mode == "disabled":
         return RuntimeAdmissionReceipt(
             allowed=True,
             mode="disabled",
             decision="allow",
             reason_code=None,
-            detail="runtime model verification is disabled by policy",
+            detail="verification disabled",
             authority_class="none",
             policy_version=policy.policy_version,
         )
-
+    authority: AuthorityClass = "none"
+    identity: str | None = None
+    publisher: str | None = None
+    converter: str | None = None
+    parent_ids: tuple[str, ...] = ()
+    parent_publishers: tuple[str, ...] = ()
+    capture: PMFManifest | None = None
+    prefix = ""
     try:
-        raw_envelope = _read_bounded_envelope(
-            model_dir, envelope_bytes=envelope_bytes, envelope_path=envelope_path
-        )
-        envelope = Envelope.model_validate_json(
-            canonical_bytes(strict_json(raw_envelope))
-        )
-        payload = decode_base64(envelope.payload)
-        manifest_id = digest(payload)
-    except (OSError, ValueError, PreservationError) as error:
-        return _decision_for_failure(
-            policy,
-            "unverified_artifact",
-            f"missing or invalid verification envelope: {error}",
-        )
-
-    if expected_manifest_id is not None and manifest_id != expected_manifest_id:
-        return _decision_for_failure(
-            policy,
-            "unverified_artifact",
-            "envelope manifest_id does not match expected_manifest_id",
-            manifest_id=manifest_id,
-        )
-
-    revoked_manifests = frozenset(policy.revoked_manifest_ids)
-    revoked_keys = frozenset(policy.revoked_key_ids)
-    if manifest_id in revoked_manifests:
-        return _decision_for_failure(
-            policy,
-            "revoked_or_expired_trust",
-            "manifest_id is explicitly revoked by runtime policy",
-            manifest_id=manifest_id,
-        )
-
-    if envelope.payloadType == PUBLISHER_RELEASE_TYPE:
-        return _verify_publisher_release(
-            model_dir,
-            policy,
-            envelope,
-            payload,
-            manifest_id,
-            revoked_keys,
-            control,
-        )
-    if envelope.payloadType == DERIVATION_RECEIPT_TYPE:
-        return _verify_derivation_receipt(
-            model_dir,
-            policy,
-            envelope,
-            payload,
-            manifest_id,
-            revoked_manifests,
-            revoked_keys,
-            control,
-        )
-    if envelope.payloadType == PMF_TYPE:
-        return _verify_owner_capture(
-            model_dir,
-            policy,
-            envelope,
-            payload,
-            manifest_id,
-            revoked_keys,
-            control,
-        )
-    return _decision_for_failure(
-        policy,
-        "unsupported_critical_feature",
-        f"unsupported DSSE payloadType: {envelope.payloadType}",
-        manifest_id=manifest_id,
-    )
-
-
-def _verify_publisher_release(
-    model_dir: Path,
-    policy: RuntimeTrustPolicy,
-    envelope: Envelope,
-    payload: bytes,
-    manifest_id: str,
-    revoked_keys: frozenset[str],
-    control: OperationControl | None,
-) -> RuntimeAdmissionReceipt:
-    try:
-        release = PublisherRelease.model_validate_json(
-            canonical_bytes(strict_json(payload))
-        )
-    except (ValueError, PreservationError) as error:
-        return _decision_for_failure(
-            policy,
-            "unverified_artifact",
-            f"invalid publisher-release payload: {error}",
-            authority_class="publisher-release",
-            manifest_id=manifest_id,
-        )
-
-    if release.required_features:
-        return _decision_for_failure(
-            policy,
-            "unsupported_critical_feature",
-            f"unsupported required features: {', '.join(release.required_features)}",
-            authority_class="publisher-release",
-            manifest_id=manifest_id,
-            publisher_id=release.publisher_id,
-        )
-
-    profile = policy.publisher_roots.get(release.publisher_id)
-    if profile is None:
-        return _decision_for_failure(
-            policy,
-            "untrusted_signer",
-            f"publisher '{release.publisher_id}' is not enrolled in policy",
-            authority_class="publisher-release",
-            manifest_id=manifest_id,
-            publisher_id=release.publisher_id,
-        )
-
-    accepted, saw_revoked = _verify_envelope_against_profile(
-        envelope, payload, profile, revoked_keys
-    )
-    if len(accepted) < profile.threshold:
-        if saw_revoked:
-            return _decision_for_failure(
-                policy,
-                "revoked_or_expired_trust",
-                f"signing key for publisher '{release.publisher_id}' is revoked",
-                authority_class="publisher-release",
-                manifest_id=manifest_id,
-                publisher_id=release.publisher_id,
-            )
-        return _decision_for_failure(
-            policy,
-            "impersonated_origin",
-            f"signature does not match enrolled keys for publisher "
-            f"'{release.publisher_id}'",
-            authority_class="publisher-release",
-            manifest_id=manifest_id,
-            publisher_id=release.publisher_id,
-        )
-
-    error_code, detail, file_count, byte_count, fingerprints = _verify_closure_on_disk(
-        model_dir,
-        release.files,
-        reject_unlisted_files=policy.reject_unlisted_files,
-        control=control,
-    )
-    if error_code is not None:
-        return _decision_for_failure(
-            policy,
-            error_code,
-            detail,
-            authority_class="publisher-release",
-            manifest_id=manifest_id,
-            signer_key_ids=accepted,
-            publisher_id=release.publisher_id,
-        )
-
-    return RuntimeAdmissionReceipt(
-        allowed=True,
-        mode=policy.mode,
-        decision="allow",
-        reason_code=None,
-        detail="verified publisher release closure",
-        authority_class="publisher-release",
-        manifest_id=manifest_id,
-        signer_key_ids=accepted,
-        publisher_id=release.publisher_id,
-        verified_files=file_count,
-        verified_bytes=byte_count,
-        policy_version=policy.policy_version,
-        fingerprints=fingerprints,
-    )
-
-
-def _verify_derivation_receipt(
-    model_dir: Path,
-    policy: RuntimeTrustPolicy,
-    envelope: Envelope,
-    payload: bytes,
-    manifest_id: str,
-    revoked_manifests: frozenset[str],
-    revoked_keys: frozenset[str],
-    control: OperationControl | None,
-) -> RuntimeAdmissionReceipt:
-    try:
-        receipt = DerivationReceipt.model_validate_json(
-            canonical_bytes(strict_json(payload))
-        )
-    except (ValueError, PreservationError) as error:
-        return _decision_for_failure(
-            policy,
-            "unverified_artifact",
-            f"invalid derivation-receipt payload: {error}",
-            authority_class="derivation-receipt",
-            manifest_id=manifest_id,
-        )
-
-    parent_ids = tuple(parent.manifest_id for parent in receipt.parents)
-    if receipt.required_features:
-        return _decision_for_failure(
-            policy,
-            "unsupported_critical_feature",
-            f"unsupported required features: {', '.join(receipt.required_features)}",
-            authority_class="derivation-receipt",
-            manifest_id=manifest_id,
-            converter_id=receipt.converter_id,
-            parent_manifest_ids=parent_ids,
-        )
-
-    if not policy.allow_derivations:
-        return _decision_for_failure(
-            policy,
-            "untrusted_signer",
-            "derived models are disallowed by runtime policy",
-            authority_class="derivation-receipt",
-            manifest_id=manifest_id,
-            converter_id=receipt.converter_id,
-            parent_manifest_ids=parent_ids,
-        )
-
-    for parent in receipt.parents:
-        if parent.manifest_id in revoked_manifests:
-            return _decision_for_failure(
-                policy,
-                "revoked_or_expired_trust",
-                f"parent manifest {parent.manifest_id} is revoked by runtime policy",
-                authority_class="derivation-receipt",
-                manifest_id=manifest_id,
-                converter_id=receipt.converter_id,
-                parent_manifest_ids=parent_ids,
-            )
-        if parent.publisher_id not in policy.publisher_roots:
-            return _decision_for_failure(
-                policy,
-                "untrusted_signer",
-                f"parent publisher '{parent.publisher_id}' is not enrolled in policy",
-                authority_class="derivation-receipt",
-                manifest_id=manifest_id,
-                converter_id=receipt.converter_id,
-                parent_manifest_ids=parent_ids,
-            )
-
-    profile = policy.converter_roots.get(receipt.converter_id)
-    if profile is None:
-        return _decision_for_failure(
-            policy,
-            "untrusted_signer",
-            f"converter '{receipt.converter_id}' is not enrolled in policy",
-            authority_class="derivation-receipt",
-            manifest_id=manifest_id,
-            converter_id=receipt.converter_id,
-            parent_manifest_ids=parent_ids,
-        )
-
-    accepted, saw_revoked = _verify_envelope_against_profile(
-        envelope, payload, profile, revoked_keys
-    )
-    if len(accepted) < profile.threshold:
-        if saw_revoked:
-            return _decision_for_failure(
-                policy,
-                "revoked_or_expired_trust",
-                f"signing key for converter '{receipt.converter_id}' is revoked",
-                authority_class="derivation-receipt",
-                manifest_id=manifest_id,
-                converter_id=receipt.converter_id,
-                parent_manifest_ids=parent_ids,
-            )
-        return _decision_for_failure(
-            policy,
-            "impersonated_origin",
-            f"signature does not match enrolled keys for converter "
-            f"'{receipt.converter_id}'",
-            authority_class="derivation-receipt",
-            manifest_id=manifest_id,
-            converter_id=receipt.converter_id,
-            parent_manifest_ids=parent_ids,
-        )
-
-    error_code, detail, file_count, byte_count, fingerprints = _verify_closure_on_disk(
-        model_dir,
-        receipt.files,
-        reject_unlisted_files=policy.reject_unlisted_files,
-        control=control,
-    )
-    if error_code is not None:
-        return _decision_for_failure(
-            policy,
-            error_code,
-            detail,
-            authority_class="derivation-receipt",
-            manifest_id=manifest_id,
-            signer_key_ids=accepted,
-            converter_id=receipt.converter_id,
-            parent_manifest_ids=parent_ids,
-        )
-
-    return RuntimeAdmissionReceipt(
-        allowed=True,
-        mode=policy.mode,
-        decision="allow",
-        reason_code=None,
-        detail=(
-            f"verified {receipt.transform_kind} derivation from enrolled converter "
-            f"'{receipt.converter_id}'"
-        ),
-        authority_class="derivation-receipt",
-        manifest_id=manifest_id,
-        signer_key_ids=accepted,
-        publisher_id=receipt.parents[0].publisher_id,
-        converter_id=receipt.converter_id,
-        parent_manifest_ids=parent_ids,
-        verified_files=file_count,
-        verified_bytes=byte_count,
-        policy_version=policy.policy_version,
-        fingerprints=fingerprints,
-    )
-
-
-def _verify_owner_capture(
-    model_dir: Path,
-    policy: RuntimeTrustPolicy,
-    envelope: Envelope,
-    payload: bytes,
-    manifest_id: str,
-    revoked_keys: frozenset[str],
-    control: OperationControl | None,
-) -> RuntimeAdmissionReceipt:
-    try:
-        manifest = PMFManifest.model_validate_json(
-            canonical_bytes(strict_json(payload))
-        )
-    except (ValueError, PreservationError) as error:
-        return _decision_for_failure(
-            policy,
-            "unverified_artifact",
-            f"invalid PMF owner-capture payload: {error}",
-            authority_class="owner-capture",
-            manifest_id=manifest_id,
-        )
-
-    if manifest.required_features or any(p.required for p in manifest.profiles):
-        return _decision_for_failure(
-            policy,
-            "unsupported_critical_feature",
-            "unsupported required PMF feature or profile",
-            authority_class="owner-capture",
-            manifest_id=manifest_id,
-        )
-
-    if not policy.allow_owner_captures:
-        return _decision_for_failure(
-            policy,
-            "untrusted_signer",
-            "owner-capture PMF archives do not establish publisher provenance and "
-            "are disallowed by policy",
-            authority_class="owner-capture",
-            manifest_id=manifest_id,
-        )
-
-    accepted: tuple[str, ...] = ()
-    saw_revoked = False
-    for profile in policy.owner_capture_roots:
-        keys, revoked = _verify_envelope_against_profile(
-            envelope, payload, profile, revoked_keys
-        )
-        saw_revoked = saw_revoked or revoked
-        if len(keys) >= profile.threshold:
-            accepted = keys
-            break
-    if not accepted:
-        return _decision_for_failure(
-            policy,
-            "revoked_or_expired_trust" if saw_revoked else "untrusted_signer",
-            "owner-capture signature is revoked or not enrolled in policy",
-            authority_class="owner-capture",
-            manifest_id=manifest_id,
-        )
-
-    entries: list[VerifiedFileEntry] = []
-    for member in manifest.members:
-        for file_id in member.files:
-            rel = canonical_path(f"members/{member.member_id}/{file_id.path}")
-            entries.append(
-                VerifiedFileEntry(
-                    path=rel,
-                    size=file_id.size,
-                    sha256=file_id.sha256,
-                    role=classify_file_role(file_id.path),
+        if pmf_capture_id is not None:
+            if (
+                envelope_path is not None
+                or envelope_bytes is not None
+                or parent_envelopes
+            ):
+                raise PreservationError(
+                    "PMF-Verify evidence must come from the capture"
                 )
+            with directory(model_dir) as root:
+                outer = _decode(
+                    read_metadata(root, ".pmf/envelope.json"), policy, pmf_capture_id
+                )
+            if outer.envelope.payloadType != PMF_TYPE:
+                raise PreservationError("expected PMF owner capture")
+            _authenticate(outer, policy.owner_capture_roots, policy, named=False)
+            capture = _read_capture(outer)
+            prefix, raw, parent_envelopes = _profile_evidence(model_dir, capture)
+        else:
+            raw = _read_bounded_envelope(
+                model_dir, envelope_bytes=envelope_bytes, envelope_path=envelope_path
             )
-
-    error_code, detail, file_count, byte_count, fingerprints = _verify_closure_on_disk(
-        model_dir,
-        tuple(entries),
-        reject_unlisted_files=False,
-        control=control,
-    )
-    if error_code is not None:
-        return _decision_for_failure(
-            policy,
-            error_code,
-            detail,
-            authority_class="owner-capture",
-            manifest_id=manifest_id,
-            signer_key_ids=accepted,
+        evidence = _decode(raw, policy, expected_manifest_id)
+        identity = evidence.identity
+        domain = evidence.envelope.payloadType
+        if parent_envelopes and domain != DERIVATION_RECEIPT_TYPE:
+            raise PreservationError("only derivations take parent evidence")
+        if domain == PUBLISHER_RELEASE_TYPE:
+            authority = "publisher-release"
+            release, keys = _publisher(evidence, policy)
+            publisher = release.publisher_id
+            files = release.files
+            detail = "verified publisher release and selected files"
+        elif domain == DERIVATION_RECEIPT_TYPE:
+            authority = "derivation-receipt"
+            derivation, keys = _derivation(evidence, policy, parent_envelopes)
+            converter = derivation.converter_id
+            parent_ids = tuple(p.manifest_id for p in derivation.parents)
+            parent_publishers = tuple(p.publisher_id for p in derivation.parents)
+            files = derivation.files
+            detail = (
+                "Verified converter, output files and parent signatures. "
+                "The converter attests to the transformation."
+            )
+        elif domain == PMF_TYPE and capture is None:
+            authority = "owner-capture"
+            if not policy.allow_owner_captures:
+                raise _Refusal(
+                    "untrusted_signer", "owner captures disallowed by policy"
+                )
+            keys = _authenticate(
+                evidence, policy.owner_capture_roots, policy, named=False
+            )
+            files = _capture_entries(_read_capture(evidence))
+            detail = "verified explicitly permitted owner capture"
+        else:
+            raise _Refusal(
+                "unsupported_critical_feature", "unsupported signed payload type"
+            )
+        if capture is not None:
+            files = _bind_profile(capture, prefix, files)
+        code, message, count, size, fingerprints = _verify_closure_on_disk(
+            model_dir,
+            files,
+            reject_unlisted_files=policy.reject_unlisted_files,
+            control=control,
         )
-
+        if code is not None:
+            raise _Refusal(code, message)
+    except OperationError:
+        raise
+    except (ValueError, OSError) as error:
+        observe = policy.mode == "observe"
+        return RuntimeAdmissionReceipt(
+            allowed=observe,
+            mode=policy.mode,
+            decision="observe_only" if observe else "deny",
+            reason_code=error.code
+            if isinstance(error, _Refusal)
+            else "unverified_artifact",
+            detail=str(error),
+            authority_class=authority,
+            manifest_id=identity,
+            policy_version=policy.policy_version,
+        )
     return RuntimeAdmissionReceipt(
         allowed=True,
         mode=policy.mode,
         decision="allow",
         reason_code=None,
-        detail="verified explicitly permitted owner-capture PMF archive",
-        authority_class="owner-capture",
-        manifest_id=manifest_id,
-        signer_key_ids=accepted,
-        verified_files=file_count,
-        verified_bytes=byte_count,
+        detail=detail,
+        authority_class=authority,
+        manifest_id=identity,
+        signer_key_ids=keys,
+        publisher_id=publisher,
+        converter_id=converter,
+        parent_manifest_ids=parent_ids,
+        authenticated_parent_publishers=parent_publishers,
+        capture_manifest_id=pmf_capture_id,
+        verified_files=count,
+        verified_bytes=size,
         policy_version=policy.policy_version,
         fingerprints=fingerprints,
     )
+
+
+def _read_capture(evidence: _Evidence) -> PMFManifest:
+    manifest = PMFManifest.model_validate_json(evidence.payload)
+    if manifest.required_features or any(p.required for p in manifest.profiles):
+        raise _Refusal(
+            "unsupported_critical_feature", "unsupported required PMF semantics"
+        )
+    return manifest
 
 
 def serialize_receipt(receipt: RuntimeAdmissionReceipt) -> dict[str, JsonValue]:

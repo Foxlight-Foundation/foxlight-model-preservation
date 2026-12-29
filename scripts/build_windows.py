@@ -191,6 +191,7 @@ def main() -> None:
             str(python),
             "--target",
             str(site),
+            "--no-deps",
             "--require-hashes",
             "--no-index",
             "--find-links",

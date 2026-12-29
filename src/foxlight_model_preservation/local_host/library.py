@@ -306,8 +306,8 @@ class Library:
             "identity": list(safefs.identity(info)) if info else None,
             "parent_identity": list(_identity(parent)),
             "reattach": reattach,
-            "same_drive": (info.st_dev if info else _identity(parent)[0])
-            == os.stat(self.home).st_dev,
+            "same_drive": (safefs.identity(info) if info else _identity(parent))[0]
+            == _identity(self.home)[0],
             "expires_at": int(time.time()) + 600,
         }
         review_id = digest(identity_json(value))

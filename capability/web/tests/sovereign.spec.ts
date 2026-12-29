@@ -107,7 +107,7 @@ test('Keep a copy in the review is the confirmation and stays receive-only',asyn
  await page.route('**/api/desktop-start',route=>{submitted=route.request().postDataJSON();return route.fulfill({json:{}});});
  await page.goto('/');
  // Each file version says, in plain words, which apps can open it.
- await expect(page.getByText('For apps such as LM Studio, Ollama and Jan, on most computers.',{exact:true})).toBeVisible();
+ await expect(page.getByText('For Skulk on compatible Windows or Linux computers. Also used by LM Studio, Ollama and Jan.',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Keep a copy',exact:true}).click();
  await expect(page.getByText('example/required-companion',{exact:true})).toBeVisible();
  await expect(page.getByText('Included with this copy · needed for picture inputs',{exact:true})).toBeVisible();
@@ -117,7 +117,7 @@ test('Keep a copy in the review is the confirmation and stays receive-only',asyn
  const start=page.getByRole('dialog').getByRole('button',{name:'Keep a copy',exact:true});await expect(start).toBeEnabled();
  expect(submitted).toBeNull();await start.click();
  await expect(page.getByRole('heading',{name:'Activity',exact:true})).toBeVisible();
- expect(submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true});
+ await expect.poll(()=>submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true});
 });
 test('a missing signed companion stays browsable with an explained disabled action',async({page})=>{
  let plans=0;
@@ -190,7 +190,7 @@ test('a model under use-restricted terms is kept only after I accept these terms
  await page.screenshot({path:shot('terms-acceptance',info)});
  await accept.getByRole('checkbox',{name:'I accept the Llama 3.1 Community License.'}).check();
  await start.click();
- expect(submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true,accepted_terms:['llama3.1']});
+ await expect.poll(()=>submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true,accepted_terms:['llama3.1']});
 });
 test('plain permissive terms are shown but ask for no acceptance',async({page})=>{
  let submitted:Record<string,unknown>|null=null;
@@ -203,7 +203,7 @@ test('plain permissive terms are shown but ask for no acceptance',async({page})=
  await expect(page.getByLabel('Licence terms').getByRole('checkbox')).toHaveCount(0);
  await expect(page.getByText('Needs your acceptance',{exact:true})).toHaveCount(0);
  await page.getByRole('dialog').getByRole('button',{name:'Keep a copy',exact:true}).click();
- expect(submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true});
+ await expect.poll(()=>submitted).toEqual({plan_id:id,operation_id:expect.any(String),confirmed:true});
 });
 
 test('getting listings for the first time shows a loader, not a silent wait',async({page})=>{
@@ -244,15 +244,19 @@ test('a save that neither Hugging Face nor any mirror could supply says so plain
  await page.route('**/api/library*',route=>route.fulfill({json:{...empty,jobs:[job]}}));
  await page.route('**/api/desktop-search',route=>route.fulfill({json:{catalog_id:id,results:[model],total:1,next_offset:null}}));
  await page.goto('/');await page.getByRole('button',{name:'Activity',exact:true}).click();
- await expect(page.getByText('saving again continues where it stopped',{exact:false})).toBeVisible();
+ await expect(page.getByText('Try saving the same version again.',{exact:false})).toBeVisible();
 });
 
 test('a finished save says where its files came from',async({page})=>{
  const done={job_id:'f'.repeat(32),kind:'receive',state:'succeeded',name:'example/model',error_code:null,output:null,copy_id:null,sources:{origin_files:7,mirror_files:3,mirrors:['starter.foxlight.ai']}};
  const plain={...done,job_id:'a'.repeat(32),name:'example/other',sources:{origin_files:4,mirror_files:0,mirrors:[]}};
- await page.route('**/api/library*',route=>route.fulfill({json:{...empty,jobs:[done,plain]}}));
+ const peers={...done,job_id:'b'.repeat(32),name:'example/peer',sources:{origin_files:0,mirror_files:0,swarm_files:1,pirateface_files:1,mirrors:[]}};
+ const legacy={...done,job_id:'d'.repeat(32),name:'example/old',sources:{origin_files:0,mirror_files:0,swarm_files:2,mirrors:[]}};
+ await page.route('**/api/library*',route=>route.fulfill({json:{...empty,jobs:[done,plain,peers,legacy]}}));
  await page.route('**/api/desktop-search',route=>route.fulfill({json:{catalog_id:id,results:[model],total:1,next_offset:null}}));
  await page.goto('/');await page.getByRole('button',{name:'Activity',exact:true}).click();
+ await expect(page.getByText('From Pirate Face peers',{exact:true})).toBeVisible();
+ await expect(page.getByText('From community swarm',{exact:true})).toBeVisible();
  await expect(page.getByText('From Hugging Face and community mirrors (starter.foxlight.ai): 3 of 10 files',{exact:true})).toBeVisible();
  await expect(page.getByText('From Hugging Face',{exact:true})).toBeVisible();
 });
@@ -329,4 +333,92 @@ test('opening a side sheet while scrolled keeps the header in place',async({page
  await expect(page.getByRole('heading',{name:'Your model, kept safe'})).toBeVisible();
  const header=await page.locator('.sk-header').boundingBox();
  expect(header?.y).toBe(0);
+});
+
+for(const all of [true,false])test('new Library discloses searches and peer directories before '+(all?'all sources':'individual choices'),async({page})=>{
+ let pending=true,updates=0;
+ const choices:string[]=[];
+ await page.route('**/api/library*',r=>r.fulfill({json:{...empty,source_choice_pending:pending,openface_tracker:!pending&&all,pirate_face_tracker:!pending&&all,sovereign_swarm:!pending&&all}}));
+ await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:updates?id:null,results:[],total:0,next_offset:null}}));
+ await page.route('**/api/desktop-browse-sources',r=>{choices.push(r.request().postDataJSON().choice);pending=false;return r.fulfill({json:{}});});
+ await page.route('**/api/desktop-refresh',r=>{updates++;return r.fulfill({json:{}});});
+ await page.goto('/');
+ await expect(page.getByText(/Search Sovereign and send search words/)).toBeVisible();
+ await expect(page.getByText(/OpenFace and Pirate Face trackers/)).toBeVisible();
+ await expect(page.getByText(/Sharing stays off/)).toBeVisible();
+ expect(choices).toEqual([]);expect(updates).toBe(0);
+ await page.getByRole('button',{name:all?'Use all sources':'Choose sources',exact:true}).click();
+ if(!all){
+   const options=page.getByRole('checkbox');
+   await expect(options).toHaveCount(8);
+   for(const option of await options.all())await expect(option).toBeChecked();
+   await page.getByRole('checkbox',{name:'OpenFace peer downloads'}).uncheck();
+   await expect(page.getByRole('checkbox',{name:'OpenFace tracker'})).not.toBeChecked();
+   await page.getByRole('button',{name:'Back',exact:true}).click();
+   expect(choices).toEqual([]);expect(updates).toBe(0);
+   await page.getByRole('button',{name:'Choose sources'}).click();
+   await expect(page.getByRole('checkbox',{name:'OpenFace tracker'})).toBeChecked();
+   await page.getByRole('button',{name:'Save choices'}).click();
+ }
+ await expect(page.getByRole('searchbox',{name:'Search models'})).toBeVisible();
+ expect(choices).toEqual(['all']);expect(updates).toBe(1);
+ await expect(page.getByRole('button',{name:'Use all sources'})).toHaveCount(0);
+});
+
+for(const managed of [false,true])test('Find checks catalog age once per visit and keeps manual refresh in '+(managed?'Skulk':'standalone'),async({page})=>{
+ const checks:unknown[]=[];
+ const saved={...empty,source_choice_pending:false,hub_search:false,pirate_face_search:false,openface_search:false,sovereign_swarm:false};
+ await page.route('**/api/library*',r=>r.fulfill({json:managed?{locations:[],models:[],jobs:[],copies:[],sovereign_find:'sovereign.find.v1'}:saved}));
+ await page.route('**/api/desktop-find-page',r=>r.fulfill({json:saved}));
+ await page.route('**/api/desktop-search',r=>r.fulfill({json:{catalog_id:id,results:[model],total:1,next_offset:null}}));
+ await page.route('**/api/desktop-held-search',r=>r.fulfill({json:{results:[]}}));
+ await page.route('**/api/desktop-refresh',r=>{
+   checks.push(r.request().postDataJSON());
+   return r.fulfill({json:{started:false}});
+ });
+ await page.goto('/');
+ const find=page.getByRole('button',{name:'Find',exact:true});
+ const library=page.getByRole('button',{name:'Library',exact:true});
+ if(managed){
+   await expect(find).toBeVisible();
+   expect(checks).toEqual([]);
+   await find.click();
+ }
+ await expect.poll(()=>checks).toEqual([{if_stale:true}]);
+ const refresh=page.getByRole('button',{name:'Refresh catalog'});
+ await refresh.click();
+ await expect.poll(()=>checks).toEqual([{if_stale:true},{}]);
+ const offline=page.getByRole('checkbox',{name:'Search saved listings only'});
+ await offline.check();
+ await library.click();
+ await find.click();
+ await expect(offline).toBeChecked();
+ await expect(refresh).toHaveCount(0);
+ expect(checks).toHaveLength(2);
+ await offline.uncheck();
+ await expect.poll(()=>checks).toEqual([{if_stale:true},{},{if_stale:true}]);
+});
+
+test('a background catalog refresh keeps the current search usable and updates its results',async({page})=>{
+ let state='running',checks=0;
+ const job={job_id:id,kind:'catalog_refresh',created_at:1,updated_at:1};
+ await page.route('**/api/library*',r=>r.fulfill({json:{...empty,source_choice_pending:false,jobs:checks?[{...job,state}]:[]}}));
+ await page.route('**/api/desktop-refresh',r=>{
+   checks++;
+   return r.fulfill({json:{...job,state}});
+ });
+ await page.route('**/api/desktop-search',r=>{
+   const done=state==='succeeded';
+   const results=[{...model,name:done?'Qwen refreshed':'Qwen saved'}];
+   return r.fulfill({json:{catalog_id:done?card:id,results,total:1,next_offset:null}});
+ });
+ await page.goto('/');
+ await expect(page.getByText('Updating model listings…')).toBeVisible();
+ const search=page.getByRole('searchbox',{name:'Search models',exact:true});
+ await search.fill('Qwen');
+ await expect(page.getByText('Qwen saved',{exact:true}).first()).toBeVisible();
+ state='succeeded';
+ await expect(page.getByText('Qwen refreshed',{exact:true}).first()).toBeVisible();
+ await expect(search).toHaveValue('Qwen');
+ expect(checks).toBe(1);
 });

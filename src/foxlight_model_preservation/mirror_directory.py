@@ -75,6 +75,7 @@ from .operations import (
     OperationError,
     RequestChanged,
 )
+from .search_rank import MATCH_ORDER, holding_match
 from .signing import (
     Envelope,
     canonical_bytes,
@@ -718,13 +719,15 @@ class MirrorDirectory:
 
     def torrents(
         self,
-        manifest: str,
+        manifest: str | None,
         *,
         policy: TransferPolicy = DEFAULT_POLICY,
         now: int | None = None,
     ) -> list[dict[str, str]]:
         """Torrents that live mirrors say carry a copy, most widely listed first.
 
+        With no manifest, return only content-addressed Sovereign objects.
+        This also works before a Hub selection has ever been packed.
         A Sovereign torrent carries one file of the copy: its entry names that
         file's SHA-256 as ``object``.
 
@@ -748,7 +751,11 @@ class MirrorDirectory:
             except (FileNotFoundError, ValueError, PreservationError):
                 continue
             for entry in listed.entries:
-                if entry.manifest == manifest:
+                if (
+                    entry.source == "sovereign"
+                    if manifest is None
+                    else entry.manifest == manifest
+                ):
                     key = (entry.infohash, entry.source, entry.object or "")
                     counts[key] = counts.get(key, 0) + 1
         # And the torrents in listings read from computers sharing them.
@@ -760,7 +767,11 @@ class MirrorDirectory:
             except (OSError, ValueError, PreservationError):
                 continue
             for entry in listed.entries:
-                if entry.manifest == manifest:
+                if (
+                    entry.source == "sovereign"
+                    if manifest is None
+                    else entry.manifest == manifest
+                ):
                     key = (entry.infohash, entry.source, entry.object or "")
                     counts[key] = counts.get(key, 0) + 1
         ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
@@ -800,19 +811,29 @@ class MirrorDirectory:
         *,
         policy: TransferPolicy = DEFAULT_POLICY,
         limit: int = 48,
+        manifests: frozenset[str] | None = None,
         now: int | None = None,
     ) -> list[dict[str, JsonValue]]:
         """Search, on this device, what known mirrors say they keep.
 
-        One result per copy (manifest), with every mirror that lists it; the
-        most widely kept first. Names and origins are the mirrors' claims.
+        Filter by exact manifest IDs before ranking. Each signing key counts
+        once per manifest, preferring HTTP when the same key also publishes
+        a peer listing. Keys identify reports, not independent custodians.
         """
+        if manifests is not None and not manifests:
+            return []
         instant = int(time.time()) if now is None else now
         terms = query.casefold().split()
         found: dict[str, dict[str, JsonValue]] = {}
         mirrors: dict[str, list[str]] = {}
+        mirror_keys: dict[str, set[str]] = {}
+        peer_keys: dict[str, set[str]] = {}
 
         def matches(entry: Holding) -> bool:
+            if manifests is not None and entry.manifest not in manifests:
+                return False
+            if not terms:
+                return True
             text = " ".join(
                 filter(
                     None,
@@ -832,28 +853,38 @@ class MirrorDirectory:
                 if not matches(entry):
                     continue
                 found.setdefault(entry.manifest, entry.model_dump(mode="json"))
+                mirror_keys.setdefault(entry.manifest, set()).add(
+                    held.mirror_key.key_id
+                )
                 listed = mirrors.setdefault(entry.manifest, [])
                 listed.extend(address for address in addresses if address not in listed)
         # Computers sharing over BitTorrent, from the listings read from them.
-        computers: dict[str, int] = {}
         for _card, held, _folder in self._read_listings(instant):
             for entry in held.entries:
                 if not matches(entry):
                     continue
                 found.setdefault(entry.manifest, entry.model_dump(mode="json"))
                 mirrors.setdefault(entry.manifest, [])
-                computers[entry.manifest] = computers.get(entry.manifest, 0) + 1
+                peer_keys.setdefault(entry.manifest, set()).add(held.mirror_key.key_id)
         rows = [
             {
                 **row,
                 "mirrors": cast(JsonValue, mirrors[key][:8]),
-                "mirror_count": len(mirrors[key]),
-                "computers": computers.get(key, 0),
+                "mirror_count": len(mirror_keys.get(key, set())),
+                "computers": len(
+                    peer_keys.get(key, set()) - mirror_keys.get(key, set())
+                ),
             }
             for key, row in found.items()
         ]
+        if terms:
+            for row in rows:
+                row["search_match"] = holding_match(
+                    terms, str(row["name"]), str(row.get("origin_repository") or "")
+                )
         rows.sort(
             key=lambda row: (
+                MATCH_ORDER.index(str(row["search_match"])) if terms else 0,
                 -(cast(int, row["mirror_count"]) + cast(int, row["computers"])),
                 str(row["name"]),
             )
@@ -867,24 +898,16 @@ class MirrorDirectory:
         policy: TransferPolicy = DEFAULT_POLICY,
         now: int | None = None,
     ) -> dict[str, int]:
-        """Count distinct live mirrors plus listing computers for exact manifests."""
-        wanted = {m.lower() for m in manifests}
-        if not wanted:
-            return {}
-        instant = int(time.time()) if now is None else now
-        mirrors: dict[str, set[str]] = {m: set() for m in wanted}
-        computers: dict[str, int] = {m: 0 for m in wanted}
-        for addresses, _score, held in self._live_holdings(policy, instant):
-            for entry in held.entries:
-                key = entry.manifest.lower()
-                if key in mirrors:
-                    mirrors[key].update(addresses)
-        for _card, held, _folder in self._read_listings(instant):
-            for entry in held.entries:
-                key = entry.manifest.lower()
-                if key in computers:
-                    computers[key] += 1
-        return {m: len(mirrors[m]) + computers[m] for m in wanted}
+        """Count reporting keys for each requested manifest across both channels."""
+        wanted = frozenset(m.lower() for m in manifests)
+        counts = dict.fromkeys(wanted, 0)
+        for row in self.held_models(
+            policy=policy, now=now, manifests=wanted, limit=len(wanted)
+        ):
+            counts[str(row["manifest"])] = cast(int, row["mirror_count"]) + cast(
+                int, row["computers"]
+            )
+        return counts
 
     def holders(
         self,

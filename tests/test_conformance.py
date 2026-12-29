@@ -58,3 +58,76 @@ def test_public_invitation_vector_preserves_original_signed_identity() -> None:
     )
     assert invitation.envelope.payload == original["envelope"]["payload"]
     assert invitation.manifest_id == original["manifest"]
+
+
+def test_rfc_002_pmf_recovery_kit(tmp_path: Path) -> None:
+    """Build the draft's exact example independently of the kit writer."""
+    import hashlib
+    import struct
+
+    from foxlight_model_preservation.kits import import_kit, inspect_kit, verify_kit
+    from foxlight_model_preservation.pmf import restore_pmf
+
+    vector = json.loads(Path("examples/conformance/pmf-v0.1.json").read_bytes())
+    trust_bytes = canonical_bytes(vector["trust"])
+    envelope = base64.b64decode(vector["envelope_base64"], validate=True)
+    objects = b"".join(
+        base64.b64decode(data, validate=True)
+        for _, data in sorted(vector["objects_base64"].items())
+    )
+    kit = tmp_path / "fixture.foxkit"
+    content = (
+        b"FOXLIGHT-RECOVERY-KIT\x00\x02\r\n"
+        + struct.pack(">QQ", len(trust_bytes), len(envelope))
+        + trust_bytes
+        + envelope
+        + objects
+    )
+    assert len(content) == 3040
+    assert hashlib.sha256(content).hexdigest() == (
+        "caaccfb151c9d5765cf86c7706e0bd7bf005562932c9b3a466f6c78312f0d877"
+    )
+    kit.write_bytes(content)
+    identity = vector["manifest_id"]
+    trust = load_trust(trust_bytes)
+    store = tmp_path / "imported"
+    import_kit(kit, store, trust=trust, expected_manifest_id=identity)
+    output = tmp_path / "restored"
+    manifest = restore_pmf(store, identity, trust, output)
+    assert manifest.total_bytes == 191
+    for member in manifest.members:
+        for file in member.files:
+            restored = output / "members" / member.member_id / file.path
+            assert restored.read_bytes() == base64.b64decode(
+                vector["objects_base64"][file.sha256]
+            )
+    for document in manifest.documents:
+        restored = output / "documents" / document.document_id
+        assert restored.read_bytes() == base64.b64decode(
+            vector["objects_base64"][document.sha256]
+        )
+    assert (output / ".pmf/envelope.json").read_bytes() == envelope
+
+    # A single changed object byte survives metadata inspection only.
+    kit.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
+    assert inspect_kit(kit).manifest_id == identity
+    with pytest.raises(ValueError, match="integrity"):
+        verify_kit(kit, trust=trust, expected_manifest_id=identity)
+
+
+def test_rfc_002_manifest_example() -> None:
+    """Check the complete printed example against both the schema and signed fixture."""
+    from jsonschema import Draft202012Validator
+
+    from foxlight_model_preservation.pmf import load_pmf
+
+    draft = Path("docs/rfcs/0002-portable-model-format.md").read_text(encoding="utf-8")
+    section = draft.split("### Complete JSON example", 1)[1].split("### ", 1)[0]
+    example = json.loads(section.split("```json\n", 1)[1].split("\n```", 1)[0])
+    schema = json.loads(Path("docs/schemas/PMFManifestV0_1.json").read_bytes())
+    Draft202012Validator(schema).validate(example)
+    payload = canonical_bytes(example)
+    load_pmf(payload)
+    vector = json.loads(Path("examples/conformance/pmf-v0.1.json").read_bytes())
+    envelope = json.loads(base64.b64decode(vector["envelope_base64"], validate=True))
+    assert payload == base64.b64decode(envelope["payload"], validate=True)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import errno
 import http.client
 import os
 import re
@@ -26,11 +27,21 @@ from urllib.parse import urlsplit
 from pydantic import Field, JsonValue, ValidationError
 
 from .. import hub, pirateface_find, safefs, sovereign_listing
-from ..archives import ArchiveManifest, published_archive_manifest, verify_archive
+from ..archives import (
+    ArchiveManifest,
+    published_archive_manifest,
+    verify_archive,
+    verify_archive_manifest,
+)
 from ..cards import ArtifactFile, ModelCardEnvelope, identity_json
 from ..collections import BudgetStrategy, plan_collection_budget, verify_collection
 from ..hf_mirror import publish_hf_mirror, review_hf_mirror, validate_write_token
-from ..input_resolver import DedupFile, preview_deduplication, resolve_input
+from ..input_resolver import (
+    DedupFile,
+    preview_deduplication,
+    require_search_terms,
+    resolve_input,
+)
 from ..ipfs_car import export_car_v1
 from ..kits import export_kit, import_kit, inspect_kit, read_kit_envelope
 from ..ledger import TransferBudget
@@ -54,16 +65,18 @@ from ..models import (
     Record,
     TrustProfile,
 )
+from ..openface_sharing import checked_archive
 from ..operations import (
     OperationCancelled,
     OperationControl,
     OperationError,
     Progress,
+    StorageFailed,
     failure_code,
 )
 from ..pmf import restore_pmf
 from ..pmf_models import PMFManifest
-from ..pmf_preservation import import_preservation
+from ..pmf_preservation import import_preservation, pack_download
 from ..portable_drive import (
     PortableCopyInput,
     export_portable_drive,
@@ -82,16 +95,18 @@ from ..signing import (
     load_trust,
     strict_json,
 )
+from ..sovereign_torrents import SwarmSources
 from ..storage import (
     atomic_bytes,
     directory,
+    manifest_path,
     object_path,
     pack,
     read_metadata,
     writer_lock,
 )
-from ..swarm import SwarmReceiver
 from ..transfer import SourcesExhausted, TransferPolicy, fetch_object
+from . import adaptive, openface_receive, skulk_link, skulk_start, source_choice
 from .adopt import (
     confirm_local_hf_origin,
     discover_local_models,
@@ -102,10 +117,15 @@ from .adopt import (
 from .backups import Backups
 from .catalog import RegistryCatalog, with_licence
 from .community import CommunityMirror
+from .compiled_card import compiler_inventory, with_owner_card
 from .impact import build_impact_summary, scarcity_info
 from .library import Library, move_tree
+from .openface import OpenFaceDiscovery
+from .openface_sharing import control as openface_sharing_control
 from .presentation import (
     PURPOSE_WORDS,
+    adapter_base,
+    adapter_only,
     captured_card_metadata,
     card_license,
     card_summary,
@@ -113,22 +133,26 @@ from .presentation import (
     manifest_summary,
     metadata_page,
     search_words,
+    upstream_coding,
 )
+from .recovery import Recovery, review_request, same_selection
 from .selection import (
     NOTICE,
     NOTICE_PATH,
     OriginHTTPError,
-    check_companions,
-    companion_files,
     download_file,
     held_recipe,
+    hub_listing_files,
     hub_recipe,
+    listing_selection,
     registry_file_map,
     registry_recipe,
 )
 from .sharing import Sharing
 from .sources import HandoffReference, SourceLibrary
+from .swarm_routes import held_routes, reviewed_sources
 from .updates import check_for_updates, installed_software
+from .weight_layout import CONSOLIDATED, preferred_files
 
 
 def recipe_task(plan: dict[str, JsonValue]) -> str | None:
@@ -185,6 +209,15 @@ class Job(Record):
     receipt: dict[str, JsonValue] | None = None
     request_sha256: str | None = None
 
+    @property
+    def activity_id(self) -> str:
+        """A resumed save has a fresh request receipt but one Activity row."""
+        if self.kind == "receive" and self.receipt:
+            parent = self.receipt.get("download_id")
+            if isinstance(parent, str):
+                return parent
+        return self.job_id
+
 
 class Journal(Record):
     """Versioned local ownership; unrelated Skulk and mirror state is untouched."""
@@ -196,9 +229,8 @@ class Journal(Record):
 
 # Consecutive origin attempts that add no bytes before mirrors are tried.
 ORIGIN_STALLS = 4
-# Bytes each finishing step reads or writes, in model sizes: checking and
-# signing hashes the files, copies them (hashing as it goes) and checks them
-# again; storing hashes, copies and hashes; the last check reads once.
+# Progress is measured against the selected size. Direct downloads verify the
+# staged objects during signing. Store then publishes the completed directory.
 FINISHING_WORK = {"verify": 1, "sign": 1, "store": 1}
 
 
@@ -219,6 +251,10 @@ SAVE_STAGES = {
 }
 # A copy already in PMF is kept exactly as fetched: nothing to store again.
 PMF_SOURCE_STAGES = ("download", "verify")
+
+
+def _job_binding(operation_id: str, plan_id: str) -> bytes:
+    return identity_json({"operation_id": operation_id, "plan_id": plan_id})
 
 
 def _size(path: Path) -> int:
@@ -278,6 +314,18 @@ def _pause(control: OperationControl, deadline: float, seconds: float) -> None:
         time.sleep(min(0.5, max(0.0, end - time.monotonic())))
 
 
+def _check_write_failure(error: OSError) -> None:
+    """Keep local write failures out of the network retry loop."""
+    if error.errno in (
+        errno.ENOSPC,
+        errno.EIO,
+        errno.EROFS,
+        errno.EFBIG,
+        getattr(errno, "EDQUOT", errno.ENOSPC),
+    ):
+        raise StorageFailed("receiver storage failed") from error
+
+
 class LocalOwner:
     """Own local storage and bounded background work with one process writer."""
 
@@ -285,8 +333,15 @@ class LocalOwner:
     # Reaching community mirrors for their holdings: public HTTPS only.
     _held_policy = TransferPolicy(timeout=15, deadline_seconds=60)
 
-    def __init__(self, home: Path, *, catalog: RegistryCatalog | None = None) -> None:
+    def __init__(
+        self,
+        home: Path,
+        *,
+        catalog: RegistryCatalog | None = None,
+        skulk_transport: skulk_link.Transport | None = None,
+    ) -> None:
         self.home = home.absolute()
+        self._skulk = skulk_link.SkulkLink(skulk_transport)
         self._stack = ExitStack()
         try:
             self._root = self._stack.enter_context(directory(self.home, create=True))
@@ -297,6 +352,8 @@ class LocalOwner:
             self.catalog = catalog or RegistryCatalog(home / "registry")
             self.library = Library(self.home)
             self.sources = SourceLibrary(self.home)
+            self.openface = OpenFaceDiscovery(self.home)
+            self._stack.callback(self.openface.close)
             self.backups = Backups(self.home)
             self.sharing = Sharing(self.home, self.library)
             self.community = CommunityMirror(self.home, self.sharing)
@@ -312,6 +369,8 @@ class LocalOwner:
             self._move: dict[str, JsonValue] | None = None
             # Set while the community pool itself is being moved.
             self._community_hold = False
+            self._openface_pause: threading.Event | None = None
+            self._openface_epoch = uuid.uuid4().hex
             # Set by each worker once it has fully stopped touching the pool.
             self._community_parked = threading.Event()
             self._gossip_parked = threading.Event()
@@ -336,11 +395,14 @@ class LocalOwner:
             self._controls: dict[str, OperationControl] = {}
             self._progress: dict[str, Progress] = {}
             self._totals: dict[str, int | None] = {}
+            self._resume_choices: dict[str, bool] = {}
+            self._archive_index: dict[str, tuple[str, str | None]] = {}
             # In-memory-only per-job write tokens (never persisted on disk).
             self._ephemeral_tokens: dict[str, str] = {}
             # Per running save: bytes of finished files, and the resume buffer
             # of the file in progress (its size is what is kept so far).
             self._kept: dict[str, tuple[int, Path | None]] = {}
+            self._challenger_progress: dict[str, int] = {}
             self._buffer_sizes = _BufferSizes()
             # The finishing stage a downloaded save is in, after its download.
             self._finishing: dict[str, str] = {}
@@ -370,6 +432,7 @@ class LocalOwner:
                         atomic_bytes(self._root, "journal-before-v2.json", raw)
             except FileNotFoundError:
                 self._journal = Journal()
+                source_choice.initialize(self._root)
             self._journal = self._journal.model_copy(
                 update={
                     "jobs": tuple(
@@ -723,6 +786,7 @@ class LocalOwner:
                 self._idle.wait_for(lambda: self._closed)
                 return
             self._closing = True
+            self.openface.close()
             self._idle.notify_all()
             for control in self._controls.values():
                 control.cancel()
@@ -783,10 +847,18 @@ class LocalOwner:
             self._check()
             if not 0 <= offset <= 2**31:
                 raise PreservationError("invalid_page")
+            # The last attempt represents the whole download. Keep all request
+            # receipts so repeated Start requests still return their own outcome.
+            latest = {job.activity_id: job for job in self._journal.jobs}
             recent = sorted(
-                self._journal.jobs, key=lambda job: job.created_at, reverse=True
+                latest.values(), key=lambda job: job.created_at, reverse=True
             )
-            history = self._history_names()
+            seen = set(latest)
+            history: list[str] = []
+            for name, (group, _) in self._history().items():
+                if group not in seen:
+                    history.append(name)
+                    seen.add(group)
             selected = recent[offset : offset + 48]
             if len(selected) < 48:
                 start = max(0, offset - len(recent))
@@ -808,7 +880,8 @@ class LocalOwner:
             jobs = metadata_page(
                 [
                     {
-                        **item.model_dump(mode="json"),
+                        **self._visible_job(item).model_dump(mode="json"),
+                        "can_resume": self._can_resume(item),
                         "stage": self._progress[item.job_id].stage
                         if item.job_id in self._progress
                         else item.state,
@@ -853,10 +926,17 @@ class LocalOwner:
             return {
                 "host_kind": "sovereign",
                 "software": installed_software(),
+                "source_choice_pending": source_choice.pending(self._root),
+                "pirate_face_tracker": self.pirate_face_enabled("tracker"),
                 "hub_search": self.hub_search_enabled(),
+                "skulk_start": self._enabled(skulk_start.PERMISSION),
+                **self.openface.read(),
+                "openface_swarm": self._enabled("openface-swarm.json"),
+                "openface_tracker": self._enabled("openface-tracker.json"),
                 "library": library,
                 "pirate_face_search": self.pirate_face_enabled(),
                 "pirate_face_swarm": self.pirate_face_enabled("swarm"),
+                "sovereign_swarm": self.sovereign_swarm_enabled(),
                 "keep_available_ask": self._keep_available_ask(),
                 "hub_token": self._hub_token_user(),
                 "locations": [],
@@ -875,6 +955,83 @@ class LocalOwner:
                 "storage_label": "Sovereign on this device",
             }
 
+    def _saved_plan_id(self, copy_id: str) -> str | None:
+        """Keep Find independent of the visible Activity history."""
+        try:
+            job = self._job(copy_id)
+        except PreservationError:
+            raw = read_metadata(self._root, "history/copy-plans/" + copy_id + ".json")
+            if digest(raw) != copy_id:
+                return None
+            binding = strict_json(raw)
+            key = binding.get("plan_id") if isinstance(binding, dict) else None
+            if isinstance(key, str) and re.fullmatch(r"[a-f0-9]{64}", key):
+                return key
+            return None
+        if (
+            job.kind == "receive"
+            and job.state == "succeeded"
+            and job.copy_id == copy_id
+            and digest(_job_binding(job.operation_id, job.plan_id)) == copy_id
+        ):
+            return job.plan_id
+        return None
+
+    def _saved_selection(self, item: Copy) -> dict[str, JsonValue] | None:
+        """Identify a completed local Find selection for display only.
+
+        Match the original review by its digest. A provider used to transport
+        a different selection is never evidence that its entire archive was
+        saved. Missing receipts and imported archives keep manifest matching.
+        """
+        try:
+            plan_id = self._saved_plan_id(item.copy_id)
+            if not plan_id:
+                return None
+            raw = read_metadata(self._root, "plans/" + plan_id + ".json")
+            if digest(raw) != plan_id:
+                return None
+            plan = strict_json(raw)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(plan, dict) or plan.get("kind") != "receive":
+            return None
+        selection: dict[str, JsonValue] = {}
+        if plan.get("origin") == "openface":
+            key = plan.get("selection_id")
+            if isinstance(key, str) and re.fullmatch(r"[a-f0-9]{64}", key):
+                if not plan.get("alternate_bytes"):
+                    return {"openface": key}
+                selection["openface_model"] = key
+        listing = plan.get("listing") or plan
+        if isinstance(listing, dict):
+            catalog, card = listing.get("catalog_id"), listing.get("card_id")
+            if isinstance(catalog, str) and isinstance(card, str):
+                selection.update(catalog_id=catalog, card_id=card)
+        # hub_recipe pins one repository, commit and exact set of paths.
+        # A rescue additionally has to match the original Pirate Face torrent.
+        recipe = plan.get("recipe")
+        members = recipe.get("members") if isinstance(recipe, dict) else None
+        if (
+            isinstance(members, list)
+            and len(members) == 1
+            and isinstance(members[0], dict)
+        ):
+            artifact = members[0].get("artifact_identity")
+            if isinstance(artifact, str) and re.fullmatch(
+                r"hub:[a-f0-9]{64}", artifact
+            ):
+                if plan.get("origin") == "hub" or "openface_model" in selection:
+                    selection["files"] = artifact
+                elif plan.get("origin") == "pirateface":
+                    swarm = plan.get("swarm")
+                    torrent = swarm.get("infohash") if isinstance(swarm, dict) else None
+                    if isinstance(torrent, str) and re.fullmatch(
+                        r"[a-f0-9]{40}", torrent
+                    ):
+                        selection["files"] = torrent + ":" + artifact
+        return selection or None
+
     def _copy_view(self, item: Copy) -> dict[str, JsonValue]:
         # Immutable identities make this a display cache, never an authority or
         # a journal migration. Actual export/restore still reverify every byte.
@@ -887,11 +1044,16 @@ class LocalOwner:
             except (ValueError, OSError):
                 summary = {"metadata_status": "unavailable"}
                 searchable = ""
-            self._summaries[item.copy_id] = summary
+            # A local save is separate from the signed model description.
+            view: dict[str, JsonValue] = {"details": summary}
+            selection = self._saved_selection(item)
+            if selection is not None:
+                view["saved_selection"] = selection
+            self._summaries[item.copy_id] = view
             self._search_metadata[item.copy_id] = searchable
         return {
             **item.model_dump(mode="json", exclude={"trust"}),
-            "details": self._summaries[item.copy_id],
+            **self._summaries[item.copy_id],
         }
 
     def _search_copies(
@@ -929,18 +1091,45 @@ class LocalOwner:
             else None,
         }
 
-    def _history_names(self) -> list[str]:
-        current = {job.job_id for job in self._journal.jobs}
-        with directory(self.home / "history/receipts", create=True) as root:
-            return sorted(
-                (
-                    name
-                    for name in safefs.list_dir(root)
-                    if re.fullmatch(r"[0-9]{20}-[0-9a-f]{64}\.json", name)
-                    and name[21:85] not in current
-                ),
-                reverse=True,
-            )
+    def _history(self) -> dict[str, tuple[str, str | None]]:
+        """Index immutable receipts newest first without retaining full jobs.
+
+        Only the first observation of an archived receipt reads it. Activity
+        paging, retry and removal all need the same grouping across rollover.
+        """
+        with self._lock, directory(self.home / "history/receipts", create=True) as root:
+            current = {job.job_id for job in self._journal.jobs}
+            index: dict[str, tuple[str, str | None]] = {}
+            for name in sorted(safefs.list_dir(root), reverse=True):
+                if (
+                    not re.fullmatch(r"[0-9]{20}-[0-9a-f]{64}\.json", name)
+                    or name[21:85] in current
+                ):
+                    continue
+                cached = self._archive_index.get(name)
+                if cached is None:
+                    job = Job.model_validate_json(read_metadata(root, name))
+                    if job.job_id != name[21:85]:
+                        raise PreservationError("invalid_job_identity")
+                    stopped = job.kind == "receive" and job.state in {
+                        "failed",
+                        "cancelled",
+                        "interrupted",
+                    }
+                    cached = (job.activity_id, job.name if stopped else None)
+                index[name] = cached
+            self._archive_index = index
+            return index
+
+    def _latest_attempt(self, job: Job) -> bool:
+        """Reject a second resume from an old tab, including after rollover."""
+        for current in reversed(self._journal.jobs):
+            if current.activity_id == job.activity_id:
+                return current.job_id == job.job_id
+        for name, (group, _) in self._history().items():
+            if group == job.activity_id:
+                return name[21:85] == job.job_id
+        return False
 
     def _job_done(self, job: Job) -> int | None:
         """Bytes of a running save that are actually kept: finished files plus
@@ -953,7 +1142,10 @@ class LocalOwner:
             return finished
         # Never read on this path: on some drives it waits for the download's
         # own writes, and the window gives up on answers that take too long.
-        return finished + self._buffer_sizes.size(partial)
+        return finished + max(
+            self._buffer_sizes.size(partial),
+            self._challenger_progress.get(job.job_id, 0),
+        )
 
     def _follow_fetch(
         self, job_id: str, previous: Progress | None, snapshot: Progress
@@ -999,8 +1191,7 @@ class LocalOwner:
         """Each stage of a running save: done, active or waiting, with progress.
 
         The download counts kept bytes against the reviewed size. Each later
-        stage reads the whole model more than once (hashing, then copying and
-        hashing again), so its work is a multiple of the model's size.
+        stage reports the bytes processed by its own operation.
         """
         names = self._stage_names.get(job.job_id) or SAVE_STAGES.get(job.kind)
         if names is None or job.state not in {"queued", "running"}:
@@ -1085,6 +1276,14 @@ class LocalOwner:
             self._totals[job.job_id] = size if type(size) is int and size > 0 else None
         return self._totals[job.job_id]
 
+    def _visible_job(self, job: Job) -> Job:
+        """Report success only once the caller can clear the Activity entry."""
+        # _record_copy commits the copy and its success receipt together for
+        # crash recovery. The worker still owns its files until _finish.
+        if job.state == "succeeded" and job.job_id in self._controls:
+            return job.model_copy(update={"state": "running"})
+        return job
+
     def _remove_activity(self, body: dict[str, JsonValue]) -> dict[str, JsonValue]:
         """Remove finished entries from Activity, with what only they use.
 
@@ -1096,34 +1295,46 @@ class LocalOwner:
         replayed: its operation receipt stays.
         """
         identifiers = body.get("job_ids")
+        history = self._history()
         if body == {"finished": True}:
-            selected = [job.job_id for job in self._journal.jobs] + [
-                name[21:85] for name in self._history_names()
-            ]
+            groups = {job.activity_id for job in self._journal.jobs}
+            groups.update(group for group, _ in history.values())
         elif (
             set(body) == {"job_ids"}
             and isinstance(identifiers, list)
             and 0 < len(identifiers) <= 256
             and all(isinstance(item, str) for item in identifiers)
         ):
-            selected = [str(item) for item in identifiers]
+            groups = {self._job(str(item)).activity_id for item in identifiers}
         else:
             raise PreservationError("invalid_control")
+        active = {
+            job.activity_id
+            for job in self._journal.jobs
+            if job.state in {"queued", "running"} or job.job_id in self._controls
+        }
+        groups.difference_update(active)
         removed: set[str] = set()
-        for identifier in dict.fromkeys(selected):
-            job = self._job(identifier)
-            if job.state in {"queued", "running"} or job.job_id in self._controls:
+        with directory(self.home / "history/receipts", create=True) as root:
+            # Remove older attempts first, so a partial cleanup cannot expose
+            # a previous attempt in place of the one the person selected.
+            for name, (group, _) in reversed(history.items()):
+                if group not in groups:
+                    continue
+                prior = Job.model_validate_json(read_metadata(root, name))
+                if prior.job_id != name[21:85] or prior.activity_id != group:
+                    raise PreservationError("invalid_job_identity")
+                self._remove_job_files(prior)
+                safefs.unlink_at(root, name)
+        for job in self._journal.jobs:
+            if job.activity_id not in groups:
                 continue
-            # Replays of this request stay recognised after it leaves Activity.
+            # Archived requests already have this durable replay binding.
             atomic_bytes(
                 self._root,
                 "history/operations/" + digest(job.operation_id.encode()) + ".json",
                 encode_record(job),
             )
-            with directory(self.home / "history/receipts", create=True) as root:
-                for name in safefs.list_dir(root):
-                    if name.endswith("-" + job.job_id + ".json"):
-                        safefs.unlink_at(root, name)
             self._remove_job_files(job)
             removed.add(job.job_id)
         if removed:
@@ -1135,7 +1346,7 @@ class LocalOwner:
                 }
             )
             self._save()
-        return {"removed": len(removed)}
+        return {"removed": len(groups)}
 
     def _discard_work(self, job_ids: Sequence[str]) -> None:
         """Delete finished jobs' working folders; never a saved copy itself."""
@@ -1159,6 +1370,20 @@ class LocalOwner:
                 self.library.find(relative).unlink(missing_ok=True)
         self._discard_work([job.job_id])
         saved = {copy.copy_id for copy in self._journal.copies}
+        if (
+            job.kind == "receive"
+            and job.state == "succeeded"
+            and job.job_id == job.copy_id
+            and job.job_id in saved
+        ):
+            # The replay receipt is keyed by operation. Keep just its lookup
+            # by copy until removal, without keeping an entry in Activity.
+            with contextlib.suppress(OSError, PreservationError):
+                atomic_bytes(
+                    self._root,
+                    "history/copy-plans/" + job.job_id + ".json",
+                    _job_binding(job.operation_id, job.plan_id),
+                )
         if job.kind in {"receive", "source_receive", "kit_import"} and (
             job.job_id not in saved
         ):
@@ -1229,6 +1454,9 @@ class LocalOwner:
         )
         self._save()
         self.community.forget(copy.copy_id)
+        with contextlib.suppress(OSError, PreservationError):
+            with directory(self.home / "history/copy-plans") as bindings:
+                safefs.unlink_at(bindings, copy.copy_id + ".json")
         self._summaries.pop(copy.copy_id, None)
         self._search_metadata.pop(copy.copy_id, None)
         self._discard_work([copy.copy_id])
@@ -1315,9 +1543,7 @@ class LocalOwner:
         wanted = (
             sorted(str(item) for item in required) if isinstance(required, list) else []
         )
-        job_id = digest(
-            identity_json({"operation_id": operation_id, "plan_id": plan_id})
-        )
+        job_id = digest(_job_binding(operation_id, plan_id))
         if any(job.job_id == job_id for job in self._journal.jobs):
             return  # A replay of a started job; its acceptance is on record.
         if accepted is None:
@@ -1344,19 +1570,58 @@ class LocalOwner:
             self._root, "terms-acceptance/" + job_id + ".json", encode_record(record)
         )
 
-    def _plan(self, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    @staticmethod
+    def _try_origin(plan: dict[str, JsonValue]) -> bool:
+        return plan.get("origin") != "pirateface" and not (
+            plan.get("origin") == "openface"
+            and plan.get("origin_confirmed") is not True
+        )
+
+    def _plan(
+        self,
+        value: dict[str, JsonValue],
+        *,
+        download: tuple[Recipe, dict[tuple[str, str, str], ArtifactFile]] | None = None,
+    ) -> dict[str, JsonValue]:
         if value.get("kind") in {"receive", "source_receive"}:
             # This is the same conservative reserve enforced again by the
             # worker, observed now so the person can choose before downloading.
             selected_bytes = cast(int, value["size_bytes"])
+            free = self.library.free_bytes()
+            required = working_space(selected_bytes)
+            if download is not None and free is not None and free < required:
+                retained, _ = self._recovery(value).retained_bytes(
+                    *download,
+                    origin=self._try_origin(value),
+                    mirrors=value.get("origin_only") is not True,
+                    needed=required - free,
+                )
+                required -= retained
             value = {
                 **value,
-                "required_free_bytes": working_space(selected_bytes),
-                "free_bytes": self.library.free_bytes(),
+                "required_free_bytes": required,
+                "free_bytes": free,
             }
-        value = {**value, "expires_at": int(time.time()) + 600}
+        if value.get("kind") == "receive":
+            peer_sources: list[JsonValue] = []
+            if value.get("file_swarms"):
+                peer_sources.append("sovereign")
+            if value.get("openface_ids"):
+                peer_sources.append("openface")
+            if value.get("swarm"):
+                peer_sources.append("pirateface")
+            if peer_sources:
+                value["peer_sources"] = peer_sources
+        return self._store_review({**value, "expires_at": int(time.time()) + 600})
+
+    def _store_review(self, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
         from ..models import MAX_METADATA_BYTES
 
+        if (
+            "compiler_inventory" in value
+            and len(identity_json(value)) > MAX_METADATA_BYTES
+        ):
+            value.pop("compiler_inventory")
         if len(identity_json(value)) > MAX_METADATA_BYTES:
             raise PreservationError("metadata_preview_too_large")
         plan_id = digest(identity_json(value))
@@ -1368,6 +1633,7 @@ class LocalOwner:
                 if key
                 not in {
                     "recipe",
+                    "compiler_inventory",
                     "trust",
                     "selection",
                     "source_policy",
@@ -1380,10 +1646,67 @@ class LocalOwner:
             "plan_id": plan_id,
         }
 
+    def _skulk_item(self, copy: Copy, verify: bool) -> skulk_link.InventoryItem:
+        store = self._copy_store(copy.copy_id)
+        if verify:
+            control = OperationControl()
+            control.limit_deadline(time.monotonic() + 270)
+            manifest = verify_archive(
+                store, copy.manifest_id, copy.trust, control=control
+            )
+        else:
+            with directory(store) as source:
+                manifest = verify_archive_manifest(
+                    read_metadata(source, manifest_path(copy.manifest_id)),
+                    copy.trust,
+                    copy.manifest_id,
+                )
+        return skulk_link.InventoryItem(
+            selection=skulk_link.selection(copy.copy_id, copy.manifest_id, manifest),
+            name=manifest.name,
+            size_bytes=sum(f.size for m in manifest.members for f in m.files),
+            member_count=len(manifest.members),
+        )
+
+    def skulk_inventory(self, offset: int = 0) -> skulk_link.InventoryPage:
+        """Read one local metadata page. Never connect, publish or admit models."""
+        if type(offset) is not int or not 0 <= offset <= 256:
+            raise PreservationError("invalid_page")
+        with self._backup_call():
+            with self._lock:
+                copies = self._journal.copies
+            page = copies[offset : offset + 16]
+            items: list[skulk_link.InventoryItem] = []
+            for copy in page:
+                try:
+                    items.append(self._skulk_item(copy, False))
+                except (ValueError, OSError):
+                    continue
+            return skulk_link.InventoryPage(
+                items=tuple(items),
+                unavailable=len(page) - len(items),
+                next_offset=offset + 16 if offset + 16 < len(copies) else None,
+            )
+
+    def _skulk_selection(self, identifier: str, verify: bool) -> skulk_link.Selection:
+        with self._lock:
+            copy = self._copy(identifier)
+        item = self._skulk_item(copy, verify)
+        with self._lock:
+            if (
+                self._closing
+                or self._move_thread is not None
+                or self._copy(identifier) != copy
+            ):
+                raise PreservationError("sovereign_copy_unavailable")
+        return item.selection
+
     def control(self, action: str, body: dict[str, JsonValue]) -> dict[str, JsonValue]:
         """Validate explicit view controls; never accept arbitrary API forwarding."""
         # An unavailable NAS can block OS filesystem calls. Do not hold the
         # owner's receipt/search lock while inspecting an explicitly chosen path.
+        if action == "plan" and set(body) == {"resume_job_id"}:
+            return self._resume_plan(str(body["resume_job_id"]))
         if action == "resolve-input" and set(body) == {"query"}:
             if not isinstance(body["query"], str):
                 raise PreservationError("invalid_control")
@@ -1553,7 +1876,37 @@ class LocalOwner:
             with self._backup_call():
                 return {
                     "runtimes": cast(JsonValue, detect_local_runtimes()),
+                    "skulk": self._skulk.status(),
+                    "startup": {
+                        "available": skulk_start.desktop() is not None,
+                        "allowed": self._enabled(skulk_start.PERMISSION),
+                    },
                 }
+        if action == "skulk-permission":
+            if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                atomic_bytes(self._root, skulk_start.PERMISSION, identity_json(body))
+                return {"enabled": body["enabled"]}
+        if action == "skulk-start":
+            identifier = body.get("copy_id")
+            if set(body) != {"copy_id", "manifest_id"} or not isinstance(
+                identifier, str
+            ):
+                raise PreservationError("invalid_control")
+            with self._backup_call():
+                with self._lock:
+                    if self._copy(identifier).manifest_id != body["manifest_id"]:
+                        raise PreservationError("invalid_control")
+
+                def allowed() -> bool:
+                    return not self._closing and self._enabled(skulk_start.PERMISSION)
+
+                return {"state": skulk_start.start(allowed)}
+        if action == "skulk":
+            with self._backup_call():
+                return self._skulk.control(body, self._skulk_selection)
         if action == "runtime-handoff":
             if (
                 set(body) - {"destination"} != {"copy_id", "runtime"}
@@ -1762,22 +2115,30 @@ class LocalOwner:
                 copies = tuple(self._journal.copies)
             with self._backup_call():
                 community_view = self.community.read(copies)
+                rows = community_view.get("copies")
+                community_copies = (
+                    cast(list[dict[str, JsonValue]], rows)
+                    if isinstance(rows, list)
+                    else []
+                )
+                wanted = {item.manifest_id for item in copies}
+                for row in community_copies:
+                    public = row.get("public_manifest_id")
+                    if isinstance(public, str):
+                        wanted.add(public)
                 held_rows = self.community.directory.held_models(
-                    "", policy=self._held_policy, limit=500
+                    policy=self._held_policy,
+                    manifests=frozenset(wanted),
+                    limit=len(wanted),
                 )
             pf_raw = community_view.get("pirate_face")
             pf_seeding = pf_raw.get("seeding") if isinstance(pf_raw, dict) else None
             pf_sharing = pf_seeding if isinstance(pf_seeding, int) else 0
             today_raw = community_view.get("uploaded_today_bytes")
             month_raw = community_view.get("uploaded_this_month_bytes")
-            community_copies_raw = community_view.get("copies")
             return build_impact_summary(
                 copies,
-                community_copies=(
-                    cast(list[dict[str, JsonValue]], community_copies_raw)
-                    if isinstance(community_copies_raw, list)
-                    else ()
-                ),
+                community_copies=community_copies,
                 held_rows=held_rows,
                 uploaded_today_bytes=int(today_raw)
                 if isinstance(today_raw, int)
@@ -1869,6 +2230,63 @@ class LocalOwner:
         library_result = self._library_control(action, body)
         if library_result is not None:
             return library_result
+        if action == "browse-sources":
+            if set(body) != {"choice"}:
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                source_choice.choose(self._root, body["choice"])
+            return {"source_choice_pending": False}
+        if action in {
+            "pirate-face-tracker",
+            "pirate-face-swarm",
+            "sovereign-swarm",
+            "openface-swarm",
+            "openface-tracker",
+        }:
+            if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+                raise PreservationError("invalid_control")
+            with self._lock:
+                self._check()
+                if (
+                    action == "openface-tracker"
+                    and body["enabled"]
+                    and not (
+                        self._enabled("openface-swarm.json")
+                        and openface_receive.official_search(self.openface)
+                    )
+                ):
+                    raise PreservationError("invalid_control")
+                if (
+                    action == "pirate-face-tracker"
+                    and body["enabled"]
+                    and not self.pirate_face_enabled("swarm")
+                ):
+                    raise PreservationError("invalid_control")
+                if (
+                    action in {"openface-swarm", "pirate-face-swarm"}
+                    and not body["enabled"]
+                ):
+                    atomic_bytes(
+                        self._root,
+                        action.removesuffix("-swarm") + "-tracker.json",
+                        identity_json({"enabled": False}),
+                    )
+                atomic_bytes(
+                    self._root,
+                    f"{action}.json",
+                    identity_json({"enabled": body["enabled"]}),
+                )
+            return {action.replace("-", "_"): body["enabled"]}
+        if action.startswith("community-openface-"):
+            return self._openface_sharing(
+                action.removeprefix("community-openface-"), body
+            )
+        if action.startswith("openface-"):
+            self._open_check()
+            result = self.openface.control(action, body)
+            if result is not None:
+                return result
         hub_result = self._hub_control(action, body)
         if hub_result is not None:
             return hub_result
@@ -1901,6 +2319,8 @@ class LocalOwner:
                 return self.community.bucket_model_keys(manifest_id)
             if action == "community-configure":
                 try:
+                    if "enabled" in body:
+                        self._openface_epoch = uuid.uuid4().hex
                     policy = self.community.configure(body)
                 finally:
                     # Any policy change re-runs discovery under the new choice,
@@ -1975,7 +2395,7 @@ class LocalOwner:
             if action == "job-read" and set(body) == {"job_id"}:
                 job = self._job(str(body["job_id"]))
                 return {
-                    **job.model_dump(mode="json"),
+                    **self._visible_job(job).model_dump(mode="json"),
                     "stage": self._progress[job.job_id].stage
                     if job.job_id in self._progress
                     else job.state,
@@ -2057,7 +2477,20 @@ class LocalOwner:
                     str(body.get("purpose", "")),
                     body.get("ready_only") is True,
                 )
-            if action == "refresh" and not body:
+            if action == "refresh":
+                if body and (set(body) != {"if_stale"} or body["if_stale"] is not True):
+                    raise PreservationError("invalid_control")
+                if body and source_choice.pending(self._root):
+                    return {"started": False}
+                # A second window can open Find before the first job is visible.
+                for job in reversed(self._journal.jobs):
+                    if job.kind == "catalog_refresh" and job.state in {
+                        "queued",
+                        "running",
+                    }:
+                        return self._visible_job(job).model_dump(mode="json")
+                if body and not self.catalog.refresh_due():
+                    return {"started": False}
                 return self._start(
                     self._plan(
                         {
@@ -2286,7 +2719,8 @@ class LocalOwner:
                                 if file.path != NOTICE_PATH
                             ),
                             "source": "huggingface.co and public HTTPS CDN redirects",
-                        }
+                        },
+                        download=(recipe, selected_files),
                     )
                 if kind in {"kit_export", "restore"} and set(body) == {
                     "kind",
@@ -2374,7 +2808,7 @@ class LocalOwner:
                 )
                 details = plan.get("details")
                 if (
-                    plan.get("origin") in {"mirror", "pirateface"}
+                    plan.get("origin") in {"mirror", "pirateface", "openface"}
                     and isinstance(details, dict)
                     and details.get("origin_check") != "matches"
                     and body.get("accept_unconfirmed_origin") is not True
@@ -2527,7 +2961,7 @@ class LocalOwner:
         if existing.kind != kind or existing.request_sha256 != request_sha256:
             raise PreservationError("request_changed")
         return {
-            **existing.model_dump(mode="json"),
+            **self._visible_job(existing).model_dump(mode="json"),
             "stage": self._progress[existing.job_id].stage
             if existing.job_id in self._progress
             else existing.state,
@@ -2598,7 +3032,7 @@ class LocalOwner:
         if previous:
             if previous.operation_id != operation_id or previous.plan_id != plan_id:
                 raise PreservationError("request_changed")
-            return previous.model_dump(mode="json")
+            return self._visible_job(previous).model_dump(mode="json")
         if cast(int, plan["expires_at"]) <= time.time():
             raise PreservationError("plan_missing_or_expired")
         if len(self._controls) >= 4:
@@ -2621,11 +3055,15 @@ class LocalOwner:
             >= 256
         ):
             raise PreservationError("sovereign_library_capacity_reached")
+        receipt: dict[str, JsonValue] | None = None
+        if plan["kind"] == "receive" and "resume_job_id" in plan:
+            prior = self._job(str(plan["resume_job_id"]))
+            if self._stopped_plan(prior) is None or not self._latest_attempt(prior):
+                raise PreservationError("plan_changed")
+            receipt = {"download_id": prior.activity_id}
         self._archive_history()
         job = Job(
-            job_id=digest(
-                identity_json({"operation_id": operation_id, "plan_id": plan_id})
-            ),
+            job_id=digest(_job_binding(operation_id, plan_id)),
             operation_id=operation_id,
             plan_id=plan_id,
             kind=cast(JobKind, plan["kind"]),
@@ -2633,6 +3071,7 @@ class LocalOwner:
             created_at=time.time(),
             name=str(plan["name"]),
             request_sha256=request_sha256,
+            receipt=receipt,
         )
         self._journal = self._journal.model_copy(
             update={"jobs": (*self._journal.jobs, job)}
@@ -3092,6 +3531,12 @@ class LocalOwner:
         }
         if counts.get("swarm", 0):
             result["swarm_files"] = counts["swarm"]
+            providers = value.get("swarm_providers")
+            if isinstance(providers, dict):
+                for provider in ("sovereign", "pirateface", "openface"):
+                    number = providers.get(provider)
+                    if type(number) is int and 0 < number <= counts["swarm"]:
+                        result[provider + "_files"] = number
         if counts.get("local", 0):
             result["local_files"] = counts["local"]
         return result
@@ -3157,11 +3602,90 @@ class LocalOwner:
                 ):
                     control.advance(reused=expected_size)
                     return True
-            except OSError:
-                pass
+            except OSError as error:
+                _check_write_failure(error)
             with contextlib.suppress(OSError):
                 destination.unlink()
         return False
+
+    def _stopped_plan(self, job: Job) -> dict[str, JsonValue] | None:
+        """Read the original review for an inactive, unpublished Find download."""
+        if (
+            job.kind != "receive"
+            or job.state not in {"failed", "cancelled", "interrupted"}
+            or job.job_id in self._controls
+            or any(copy.copy_id == job.job_id for copy in self._journal.copies)
+        ):
+            return None
+        try:
+            raw = read_metadata(self._root, "plans/" + job.plan_id + ".json")
+            previous = strict_json(raw)
+        except (OSError, ValueError):
+            return None
+        if (
+            isinstance(previous, dict)
+            and digest(raw) == job.plan_id
+            and previous.get("kind") == "receive"
+            and previous.get("origin") != "local"
+        ):
+            return previous
+        return None
+
+    def _can_resume(self, job: Job) -> bool:
+        # Activity polls frequently. Read large, immutable plans once, then
+        # revalidate the actual request on click.
+        if job.kind != "receive" or job.state not in {
+            "failed",
+            "cancelled",
+            "interrupted",
+        }:
+            return False
+        if job.job_id not in self._resume_choices:
+            self._resume_choices[job.job_id] = (
+                review_request(self._stopped_plan(job) or {}) is not None
+            )
+        return self._resume_choices[job.job_id]
+
+    def _resume_plan(self, identifier: str) -> dict[str, JsonValue]:
+        with self._lock:
+            self._check()
+            prior = self._job(identifier)
+            if not self._latest_attempt(prior):
+                raise PreservationError("plan_changed")
+            previous = self._stopped_plan(prior)
+            request = review_request(previous) if previous else None
+            if previous is None or request is None:
+                raise PreservationError("job_unavailable")
+        # All network work, including fresh access checks, is outside the lock.
+        self._data()
+        current = self.control("plan", request)
+        if not same_selection(previous, current):
+            raise PreservationError("plan_changed")
+        key = str(current["plan_id"])
+        raw = read_metadata(self._root, "plans/" + key + ".json")
+        full = strict_json(raw)
+        if not isinstance(full, dict) or digest(raw) != key:
+            raise PreservationError("plan_changed")
+        return self._store_review({**full, "resume_job_id": identifier})
+
+    def _recovery(self, plan: dict[str, JsonValue]) -> Recovery:
+        """Limit reuse to the current drive and stopped saves of this selection."""
+        stopped: list[str] = []
+
+        def consider(prior: Job) -> None:
+            previous = self._stopped_plan(prior)
+            if previous is not None and same_selection(previous, plan):
+                stopped.append(prior.job_id)
+
+        with self._lock:
+            for prior in reversed(self._journal.jobs):
+                if prior.name == plan["name"]:
+                    consider(prior)
+            with directory(self.home / "history/receipts", create=True) as root:
+                for name, (_, stopped_name) in self._history().items():
+                    if stopped_name == plan["name"]:
+                        consider(Job.model_validate_json(read_metadata(root, name)))
+        return Recovery(self._data(), tuple(stopped))
 
     def _save_file(
         self,
@@ -3174,16 +3698,19 @@ class LocalOwner:
         *,
         deadline: float,
         preferred: tuple[str, ...] = (),
-        swarm: SwarmReceiver | None = None,
+        swarm: SwarmSources | None = None,
         origin: bool = True,
+        origin_only: bool = False,
         job_id: str | None = None,
+        recovery: Recovery | None = None,
+        mirror_credit: int = 0,
     ) -> str:
         """Download one signed catalog file, falling back to mirrors by its hash.
 
         If an already-saved Library store holds a verified object matching the
         signed SHA-256 and byte length, it is cloned/copied and re-verified
         locally with zero network transfer, returning ``"local"``. Otherwise the
-        origin is tried first, then mirrors, then an opt-in Pirate Face swarm.
+        origin is tried first, then mirrors, then permitted peer routes.
         """
         # A file with a signed hash resumes from a buffer kept in the library
         # folder under that hash, so saving again after a failure continues
@@ -3191,15 +3718,31 @@ class LocalOwner:
         key = (file.object_id or "").removeprefix("sha256:") or digest(
             file.path.encode()
         )
+
+        def check_drive() -> None:
+            if recovery is not None and self._data() != recovery.library:
+                raise StorageFailed("library_storage_unavailable")
+
+        check_drive()
         if file.object_id is not None and file.object_id.startswith("sha256:"):
-            if self._reuse_local_object(key, file.size_bytes, destination, control):
+            if recovery is not None and recovery.take(
+                destination.relative_to(staging.parent).as_posix(),
+                key,
+                file.size_bytes,
+                destination,
+                control,
+            ):
+                return "local"
+            if not mirror_credit and self._reuse_local_object(
+                key, file.size_bytes, destination, control
+            ):
                 return "local"
         with contextlib.ExitStack() as held:
             partial = staging / "partial" / (key + ".partial")
             if file.object_id is not None and file.object_id.startswith("sha256:"):
                 shared = self._shared_partial(key, held, destination)
                 partial = shared or partial
-                if shared is not None and origin:
+                if shared is not None and origin and not mirror_credit:
                     # Kept from an earlier save of this file: already done.
                     control.advance(reused=_size(shared))
             if job_id is not None:
@@ -3208,75 +3751,186 @@ class LocalOwner:
                 finished = self._kept.get(job_id, (0, None))[0]
                 self._kept[job_id] = (finished, partial)
             origin_error: BaseException | None = None
-            stalls = 0
-            while origin and stalls < ORIGIN_STALLS:
-                before = _size(partial)
-                try:
-                    download_file(
-                        repository,
-                        revision,
-                        file,
-                        destination,
-                        control,
-                        deadline=deadline,
-                        partial=partial,
-                        token=self._hub_token(),
-                    )
-                    return "origin"
-                except OperationError:
-                    raise
-                except OriginHTTPError as error:
-                    origin_error = error
-                    if error.status_code < 500 and error.status_code not in {408, 429}:
-                        # Missing or refused: mirrors, not a retry.
-                        break
-                except (OSError, ValueError, http.client.HTTPException) as error:
-                    origin_error = error
-                # Large files over home connections drop now and then: keep
-                # resuming while each attempt gets further, and give up only
-                # after several attempts in a row add nothing.
-                stalls = 0 if _size(partial) > before else stalls + 1
-                if stalls < ORIGIN_STALLS:
-                    _pause(control, deadline, min(60.0, 5.0 * 2**stalls))
-        if file.object_id is None or not file.object_id.startswith("sha256:"):
-            raise PreservationError("origin_unavailable") from origin_error
-        self._room_for_fallback(key, file.size_bytes, destination)
-        try:
-            return self._save_from_mirrors(
-                file, destination, staging, control, deadline, preferred, origin_error
+            signed = bool(file.object_id and file.object_id.startswith("sha256:"))
+            budget = TransferBudget(
+                min(MAX_TOTAL_BYTES, file.size_bytes * 4 + 64 * 1024**2)
             )
-        except OperationError:
-            raise
-        except (OSError, ValueError) as error:
-            if swarm is None or not swarm.has(
-                file.path, file.size_bytes, file.object_id.removeprefix("sha256:")
-            ):
-                raise
-            # A mirror that sent part of the file and gave up leaves those
-            # bytes behind; the swarm writes its own whole copy, so they go.
-            with contextlib.suppress(OSError):
-                (staging / "mirror" / ".partial" / key).unlink(missing_ok=True)
-            control.phase("downloading")
-            try:
-                swarm.fetch(
-                    file.path,
-                    file.object_id.removeprefix("sha256:"),
-                    destination,
-                    control,
-                    deadline=deadline,
-                )
-            except OperationError:
-                raise
-            except PreservationError as swarm_error:
-                if str(swarm_error).startswith("swarm_"):
+
+            # A retry may restart at zero when an origin ignores Range.
+            # Convert cumulative network traffic back to bytes actually kept.
+            base = _size(partial)
+
+            def primary(worker: OperationControl) -> str:
+                nonlocal origin_error
+
+                def starting_at(offset: int) -> None:
+                    nonlocal base
+                    base = offset - worker.progress.bytes_received
+
+                stalls = 0
+                while stalls < ORIGIN_STALLS:
+                    worker.checkpoint()
+                    if origin_error is not None:
+                        check_drive()
+                    before = _size(partial)
+                    try:
+                        download_file(
+                            repository,
+                            revision,
+                            file,
+                            destination,
+                            worker,
+                            deadline=deadline,
+                            partial=partial,
+                            token=self._hub_token(),
+                            on_offset=starting_at,
+                        )
+                        return "origin"
+                    except OperationError:
+                        raise
+                    except OriginHTTPError as error:
+                        if error.status_code in {401, 403}:
+                            raise PreservationError("hub_access_required") from error
+                        origin_error = error
+                        if error.status_code < 500 and error.status_code not in {
+                            408,
+                            429,
+                        }:
+                            # Missing or refused: mirrors, not a retry.
+                            break
+                    except (OSError, ValueError, http.client.HTTPException) as error:
+                        if isinstance(error, OSError):
+                            _check_write_failure(error)
+                        origin_error = error
+                    check_drive()
+                    # Large files over home connections drop now and then: keep
+                    # resuming while each attempt gets further, and give up only
+                    # after several attempts in a row add nothing.
+                    stalls = 0 if _size(partial) > before else stalls + 1
+                    if stalls < ORIGIN_STALLS:
+                        # Reconnect quickly after a productive transfer. Keep
+                        # the longer backoff for an explicit server refusal.
+                        delay = 0.25 if not stalls else 2.0 ** (stalls - 1)
+                        if isinstance(origin_error, OriginHTTPError):
+                            delay = min(60.0, 5.0 * 2**stalls)
+                        _pause(worker, deadline, delay)
+                raise SourcesExhausted("origin_unavailable") from origin_error
+
+            # Reuse this file's exclusions if the origin fails after a probe.
+            rejected: set[str] = set()
+
+            def fallback(target: Path, worker: OperationControl) -> str:
+                worker.checkpoint()
+                check_drive()
+                if recovery is not None:
+                    recovery.resume_mirror(
+                        key,
+                        file.size_bytes,
+                        staging / "mirror" / ".partial" / key,
+                        required=mirror_credit,
+                    )
+                try:
+                    return self._save_from_mirrors(
+                        file,
+                        target,
+                        staging,
+                        worker,
+                        deadline,
+                        preferred,
+                        origin_error,
+                        rejected,
+                        budget,
+                    )
+                except SourcesExhausted:
+                    if swarm is None or not swarm.has(
+                        file.path, file.size_bytes, key, origin=(repository, revision)
+                    ):
+                        raise
+                    pending = staging / "mirror" / ".partial" / key
+                    worker.phase("downloading")
+                    swarm.fetch(
+                        file.path,
+                        key,
+                        target,
+                        worker,
+                        size=file.size_bytes,
+                        deadline=deadline,
+                        origin=(repository, revision),
+                        budget=budget,
+                        before_transfer=lambda: pending.unlink(missing_ok=True),
+                    )
+                    return "swarm"
+
+            challenger = staging / "alternate" / key
+
+            def challenge(worker: OperationControl) -> str:
+                try:
+                    try:
+                        return fallback(challenger, worker)
+                    finally:
+                        if swarm is not None:
+                            swarm.stop_transfers()
+                except (OperationCancelled, SourcesExhausted):
+                    challenger.unlink(missing_ok=True)
                     raise
-                raise PreservationError("origin_unavailable") from swarm_error
-            except (OSError, ValueError) as swarm_error:
-                raise PreservationError("origin_unavailable") from swarm_error
-            del error
-            # The file is complete: its kept origin buffer is no longer needed.
-            self._release_origin_buffer(key, destination)
-            return "swarm"
+
+            def observe_alternate(received: int) -> None:
+                if job_id is not None:
+                    # Never add two counts of the same file or show completion
+                    # before the receiver has checked the full object.
+                    self._challenger_progress[job_id] = min(
+                        file.size_bytes - 1, received
+                    )
+
+            def room() -> bool:
+                free = self.library.free_bytes()
+                return free is not None and free >= 2 * file.size_bytes + 64 * 1024**2
+
+            if origin and not mirror_credit:
+                remaining = file.size_bytes - base
+                try:
+                    if origin_only or not signed or remaining < adaptive.MINIMUM_FILE:
+                        return primary(control)
+                    previous = dict(swarm.supplied) if swarm is not None else {}
+                    try:
+                        source = adaptive.compete(
+                            control,
+                            deadline=deadline,
+                            size=file.size_bytes,
+                            origin_base=lambda: base,
+                            origin=primary,
+                            alternate=challenge,
+                            can_compete=room,
+                            observe_alternate=observe_alternate,
+                        )
+                    finally:
+                        if job_id is not None:
+                            self._challenger_progress.pop(job_id, None)
+                    if source == "origin":
+                        if swarm is not None:
+                            swarm.supplied = previous
+                        challenger.unlink(missing_ok=True)
+                        (staging / "mirror" / ".partial" / key).unlink(missing_ok=True)
+                    else:
+                        with directory(destination.parent, create=True):
+                            pass
+                        os.replace(challenger, destination)
+                        partial.unlink(missing_ok=True)
+                    return source
+                except SourcesExhausted:
+                    # A parked or timed-out probe cannot rule out a supplier
+                    # under the normal timeout. Keep the same budget and any
+                    # resumable mirror prefix when the origin also fails.
+                    control.checkpoint()
+            if origin_only or not signed:
+                raise PreservationError("origin_unavailable") from origin_error
+            if partial == staging / "partial" / (key + ".partial"):
+                partial.unlink(missing_ok=True)
+        if not mirror_credit:
+            self._room_for_fallback(key, file.size_bytes, destination)
+        source = fallback(destination, control)
+        self._release_origin_buffer(key, destination)
+        return source
 
     def _release_origin_buffer(self, key: str, destination: Path) -> None:
         """Delete this file's kept origin buffer, under its lock."""
@@ -3338,6 +3992,8 @@ class LocalOwner:
         deadline: float,
         preferred: tuple[str, ...],
         origin_error: BaseException | None,
+        rejected: set[str],
+        budget: TransferBudget,
     ) -> str:
         """Fetch one file by SHA-256 from community mirrors."""
         key = (file.object_id or "").removeprefix("sha256:")
@@ -3345,12 +4001,12 @@ class LocalOwner:
         # The origin may have left a partial file in place; mirror bytes
         # replace it. A resumable origin buffer is kept until a mirror succeeds.
         destination.unlink(missing_ok=True)
-        (staging / "partial" / (key + ".partial")).unlink(missing_ok=True)
-        policy = TransferPolicy()
+        competing = destination.parent == staging / "alternate"
+        policy = TransferPolicy(timeout=3) if competing else TransferPolicy()
         seeds = load_seeds()[:4]
         mirrors = self.community.directory
         sha256 = key
-        if seeds and time.monotonic() - self._seeds_learned_at > 3600:
+        if not competing and seeds and time.monotonic() - self._seeds_learned_at > 3600:
             # Read the seeds' own cards and signed object coverage (at most
             # one hourly, bounded, never expanding past them) so mirrors that
             # claim this file can be asked first.
@@ -3380,7 +4036,7 @@ class LocalOwner:
         held = tuple(address for address in preferred if permitted(address, policy))
         sources = tuple(dict.fromkeys((*held, *claimed, *seeds, *known)))
         if not sources:
-            raise PreservationError("origin_unavailable") from origin_error
+            raise SourcesExhausted("origin_unavailable") from origin_error
         control.phase("mirroring")
         identity = FileIdentity(
             path=file.path,
@@ -3396,23 +4052,17 @@ class LocalOwner:
                     root,
                     policy,
                     deadline=deadline,
-                    # One bad mirror can spend a full transfer twice (a retry)
-                    # before the next is tried, so the save's allowance for
-                    # this file is bounded but leaves room for that.
-                    budget=TransferBudget(
-                        min(MAX_TOTAL_BYTES, identity.size * 4 + 64 * 1024**2)
-                    ),
+                    budget=budget,
                     control=control,
                     source_outcome=outcomes.__setitem__,
+                    rejected=rejected,
                 )
         except SourcesExhausted:
-            raise PreservationError("origin_unavailable") from origin_error
+            raise SourcesExhausted("origin_unavailable") from origin_error
         finally:
             self.community.directory.record_many(outcomes, seeds=seeds)
         destination.parent.mkdir(parents=True, exist_ok=True)
         os.replace(mirror_store / object_path(identity.sha256), destination)
-        with contextlib.suppress(OSError, PreservationError):
-            (self._data() / "partials" / (key + ".partial")).unlink(missing_ok=True)
         control.phase("downloading")
         return used
 
@@ -3519,7 +4169,7 @@ class LocalOwner:
                 ),
             )
             return
-        if plan.get("origin") in {"mirror", "pirateface"}:
+        if plan.get("origin") in {"mirror", "pirateface", "openface"}:
             # The plan holds the exact recipe and files reviewed; the job
             # verifies every byte against them.
             recipe = Recipe.model_validate_json(identity_json(plan["recipe"]))
@@ -3567,17 +4217,45 @@ class LocalOwner:
                 self.catalog.verify_current(proof, card.card_id)
         selected_bytes = cast(int, plan["size_bytes"])
         free = self.library.free_bytes()
-        # Unknown (the drive didn't answer in time): each write checks again.
-        if free is not None and free < working_space(selected_bytes):
-            raise PreservationError("insufficient_space")
-        work = self._work(job.job_id)
+        recovery = self._recovery(plan)
+        required = working_space(selected_bytes)
+        # A fresh review cannot reserve bytes. Recheck the drive and scratch.
+        mirror_resumes: dict[str, int] = {}
+        if free is not None and free < required:
+            retained, mirror_resumes = recovery.retained_bytes(
+                recipe,
+                selected_files,
+                origin=self._try_origin(plan),
+                mirrors=plan.get("origin_only") is not True,
+                needed=required - free,
+            )
+            if free + retained < required:
+                raise PreservationError("insufficient_space")
+        work = recovery.library / "work" / job.job_id
         with directory(work, create=True):
             pass
         sources: dict[str, Path] = {}
         supplied: dict[str, int] = {}
         deadline = time.monotonic() + 86400
         control.phase("downloading")
-        swarm = self._swarm_receiver(plan, work)
+        swarm = reviewed_sources(
+            plan,
+            selected_files,
+            work,
+            sovereign=self.sovereign_swarm_enabled,
+            pirate_face=lambda: self.pirate_face_enabled("swarm"),
+            pirate_tracker=lambda: (
+                self.pirate_face_enabled("swarm")
+                and self.pirate_face_enabled("tracker")
+            ),
+            openface=openface_receive.routes(
+                self.openface,
+                plan,
+                work,
+                lambda: self._enabled("openface-swarm.json"),
+                tracker=lambda: self._enabled("openface-tracker.json"),
+            ),
+        )
         try:
             for member in recipe.members:
                 selected = work / member.member_id
@@ -3605,8 +4283,13 @@ class LocalOwner:
                         preferred=holders,
                         swarm=swarm,
                         # Hugging Face no longer has a rescued model.
-                        origin=plan.get("origin") != "pirateface",
+                        origin=self._try_origin(plan),
+                        origin_only=plan.get("origin_only") is True,
                         job_id=job.job_id,
+                        recovery=recovery,
+                        mirror_credit=mirror_resumes.get(
+                            f"{member.member_id}/{file.path}", 0
+                        ),
                     )
                     supplied[source] = supplied.get(source, 0) + 1
                     finished = self._kept.get(job.job_id, (0, None))[0]
@@ -3614,34 +4297,30 @@ class LocalOwner:
         finally:
             if swarm is not None:
                 swarm.close()
+        # These counts describe delivery only. Keep the old aggregate for
+        # older readers and keep transport evidence out of signed provenance.
+        receipt: dict[str, JsonValue] = dict(supplied)
+        if swarm is not None and swarm.supplied:
+            receipt["swarm_providers"] = dict(swarm.supplied)
         with directory(self.home / "job-sources", create=True) as root:
-            atomic_bytes(
-                root, job.job_id + ".json", identity_json(cast(JsonValue, supplied))
-            )
+            atomic_bytes(root, job.job_id + ".json", identity_json(receipt))
         trust = self._capture_trust()
         key = load_key(self.home / "capture-key.pem", None)
-        legacy = work / "original"
-        # The downloads are this save's scratch: they move (not copy) into the
-        # signed store and then into the copy, each of which hashes every
-        # object before publishing, so a save needs no second copy on disk.
-        self._begin_stage(job, "sign")
-        identity = pack(
-            recipe, sources, legacy, (key,), control=control.fork(), consume=True
-        )
+        recipe = with_owner_card(recipe, sources, selected_files, plan, control)
         destination = self._data() / "copies" / job.job_id
         with directory(destination.parent, create=True):
             pass
-        self._begin_stage(job, "store")
-        conversion = import_preservation(
-            legacy,
-            identity,
-            trust,
+        self._begin_stage(job, "sign")
+        manifest_id = pack_download(
+            recipe,
+            sources,
+            work / "original",
             destination,
             (key,),
+            trust,
             control=control.fork(),
-            consume=True,
+            on_store=lambda: self._begin_stage(job, "store"),
         )
-        manifest_id = conversion.output_identity
         manifest = published_archive_manifest(destination, manifest_id, trust)
         self._record_copy(
             job,
@@ -3697,8 +4376,17 @@ class LocalOwner:
         computer's address to peers in a public swarm. Each is a separate,
         one-time choice.
         """
+        return self._enabled(f"pirate-face-{choice}.json")
+
+    def sovereign_swarm_enabled(self) -> bool:
+        """Whether the owner opted into Sovereign peer listings and downloads."""
+        return self._enabled("sovereign-swarm.json")
+
+    def _enabled(self, name: str) -> bool:
         try:
-            value = strict_json(read_metadata(self._root, f"pirate-face-{choice}.json"))
+            value = strict_json(read_metadata(self._root, name))
+        except FileNotFoundError:
+            return source_choice.included(self._root, name)
         except (OSError, PreservationError):
             return False
         return isinstance(value, dict) and value.get("enabled") is True
@@ -3719,30 +4407,55 @@ class LocalOwner:
             return {"pirate_face_search": body["enabled"]}
         if action == "pirate-face-search":
             query = body.get("query")
-            if set(body) != {"query"} or not isinstance(query, str) or len(query) > 200:
+            organization = body.get("listing") == "organization"
+            if (
+                set(body) != ({"query", "listing"} if organization else {"query"})
+                or not isinstance(query, str)
+                or len(query) > 200
+            ):
                 raise PreservationError("invalid_control")
             if not self.pirate_face_enabled():
                 raise PreservationError("pirate_face_search_not_enabled")
+            require_search_terms(query)
             self._open_check()
+            # Independent requests let either index return first. Names are
+            # discovery hints only, never evidence for a download.
+            if organization:
+                return {
+                    "source": "pirateface",
+                    "results": [],
+                    "organization_repositories": cast(
+                        JsonValue, pirateface_find.organization_repositories(query)
+                    ),
+                }
+            hits = pirateface_find.search(query)
             return {
                 "source": "pirateface",
-                "results": [
-                    item.view()  # pyright: ignore[reportReturnType]
-                    for item in pirateface_find.search(query)
-                ],
+                "results": [cast(JsonValue, item.view()) for item in hits],
             }
-        if action == "pirate-face-swarm":
-            if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
-                raise PreservationError("invalid_control")
-            with self._lock:
-                self._check()
-                atomic_bytes(
-                    self._root,
-                    "pirate-face-swarm.json",
-                    identity_json({"enabled": body["enabled"]}),
-                )
-            return {"pirate_face_swarm": body["enabled"]}
         if action == "pirate-face-review":
+            if body.get("discovery") is True:
+                repository = body.get("repository")
+                if set(body) != {"repository", "discovery"} or not isinstance(
+                    repository, str
+                ):
+                    raise PreservationError("invalid_control")
+                if not self.pirate_face_enabled():
+                    raise PreservationError("pirate_face_search_not_enabled")
+                self._open_check()
+                # The publisher's file index is sufficient for hints. No torrent,
+                # Hub request, peer contact or save authorization on this path.
+                entry = pirateface_find.lookup(hub.repository_id(repository))
+                if entry is None or not entry.revision:
+                    return {"repository": repository, "variants": []}
+                return {
+                    "repository": repository,
+                    "revision": entry.revision,
+                    "infohash": entry.infohash,
+                    "variants": cast(
+                        JsonValue, hub.gguf_variants(path for path, _ in entry.hashes)
+                    ),
+                }
             repository, variant = body.get("repository"), body.get("variant")
             if (
                 set(body) - {"variant"} != {"repository"}
@@ -3865,6 +4578,7 @@ class LocalOwner:
         return self._plan(
             {
                 "kind": "receive",
+                "compiler_inventory": compiler_inventory(pinned),
                 "origin": "pirateface",
                 "name": recipe.name,
                 "repository": pinned.repository,
@@ -3894,71 +4608,22 @@ class LocalOwner:
                 "members": [pinned.repository],
                 "size_bytes": size,
                 "source": "the Pirate Face swarm (public BitTorrent peers)",
-            }
+            },
+            download=(recipe, selected_files),
         )
 
-    def _swarm_receiver(
-        self, plan: dict[str, JsonValue], work: Path
-    ) -> SwarmReceiver | None:
-        """The swarms for this save, when chosen and available.
-
-        Sovereign's own per-file swarms come first; a Pirate Face torrent for
-        the same copy stays a fallback for any file they can't deliver.
-        """
-        from ..sovereign_torrents import FileSwarmReceiver, SwarmSources
-
-        sources: list[object] = []
-        file_swarms = plan.get("file_swarms")
-        if isinstance(file_swarms, dict) and self.pirate_face_enabled("swarm"):
-            # By SHA-256: two members may hold different files at one path.
-            files: dict[str, tuple[str, int]] = {}
-            for row in cast(list[list[JsonValue]], plan.get("files") or []):
-                sha256 = str(row[4]).removeprefix("sha256:")
-                infohash = file_swarms.get(sha256)
-                if isinstance(infohash, str):
-                    files[sha256] = (infohash, cast(int, row[3]))
-            if files:
-                sources.append(FileSwarmReceiver(files, work / ".files"))
-        pirate = self._pirate_face_receiver(plan, work)
-        if pirate is not None:
-            sources.append(pirate)
-        if not sources:
-            return None
-        if len(sources) == 1:
-            return cast(SwarmReceiver, sources[0])
-        return cast(SwarmReceiver, SwarmSources(sources))
-
-    def _pirate_face_receiver(
-        self, plan: dict[str, JsonValue], work: Path
-    ) -> SwarmReceiver | None:
-        """The copy's Pirate Face torrent as a source, when chosen and available."""
-        recorded = plan.get("swarm")
-        if not isinstance(recorded, dict) or not self.pirate_face_enabled("swarm"):
-            return None
-        infohash = recorded.get("infohash")
-        if not isinstance(infohash, str):
-            return None
-        repository = str(plan.get("repository") or "")
-        entry = pirateface_find.SwarmEntry(
-            repository=repository,
-            revision=None,
-            on_hub=plan.get("origin") != "pirateface",
-            seeders=0,
-            leechers=0,
-            infohash=infohash,
-            torrent_path=f"/api/torrents/{infohash}.torrent",
-            hashes=(),
-        )
-        try:
-            swarm = pirateface_find.torrent(entry)
-        except (OSError, ValueError):
-            if plan.get("origin") == "pirateface":
-                raise
-            return None  # Optional for Hub saves: Hugging Face and mirrors remain.
-        revision = plan.get("revision")
-        if swarm.revision is not None and swarm.revision != revision:
-            return None  # Another version's files; never mixed into this save.
-        return SwarmReceiver(swarm, work / ".swarm")
+    @staticmethod
+    def _dependency_summary(pinned: hub.HubSnapshot) -> dict[str, JsonValue]:
+        if pinned.draft_only and not any(
+            item.path.lower().endswith(".gguf") for item in pinned.files
+        ):
+            return {"draft_only": True}
+        if not adapter_only(item.path for item in pinned.files):
+            parent = upstream_coding(pinned.repository)
+            if parent and pinned.task == "text-generation":
+                return {"upstream_coding": parent, "purposes": ["chat", "coding"]}
+            return {}
+        return {"adapter": True, "base_model": adapter_base(pinned.base_model)}
 
     def _hub_control(
         self, action: str, body: dict[str, JsonValue]
@@ -4028,7 +4693,7 @@ class LocalOwner:
             left = self._refresh_seconds - (time.monotonic() - started)
             read = (
                 self._read_listings(min(self._listing_seconds, left))
-                if self.pirate_face_enabled("swarm") and left > 5
+                if self.sovereign_swarm_enabled() and left > 5
                 else 0
             )
             return {
@@ -4064,6 +4729,7 @@ class LocalOwner:
                 raise PreservationError("invalid_control")
             if not self.hub_search_enabled():
                 raise PreservationError("hub_search_not_enabled")
+            require_search_terms(query)
             self._open_check()
             return {
                 "source": "huggingface",
@@ -4074,6 +4740,23 @@ class LocalOwner:
             }
         if action == "hub-review":
             repository = body.get("repository")
+            if body.get("discovery") is True:
+                if set(body) != {"repository", "discovery"} or not isinstance(
+                    repository, str
+                ):
+                    raise PreservationError("invalid_control")
+                if not self.hub_search_enabled():
+                    raise PreservationError("hub_search_not_enabled")
+                self._open_check()
+                # Background discovery only reads public file metadata. Leave
+                # credentials, local deduplication and file selection to review.
+                pinned = hub.snapshot(hub.repository_id(repository))
+                return {
+                    "repository": repository,
+                    "revision": pinned.revision,
+                    "variants": cast(JsonValue, pinned.variants()),
+                    **self._dependency_summary(pinned),
+                }
             if set(body) - {"repository", "revision", "variant"} or not isinstance(
                 repository, str
             ):
@@ -4091,7 +4774,10 @@ class LocalOwner:
                 dict[str, JsonValue],
                 {
                     **pinned.view(),
-                    "default_files": pinned.default_selection(variant),
+                    **self._dependency_summary(pinned),
+                    "default_files": preferred_files(
+                        pinned, pinned.default_selection(variant), self._hub_token()
+                    ),
                     "dedup": self._dedup_preview(pinned.files),
                 },
             )
@@ -4107,6 +4793,21 @@ class LocalOwner:
                 raise PreservationError("invalid_control")
             self._open_check()
             return self._held_plan(manifest)
+        if body.get("kind") == "receive" and body.get("origin") == "openface":
+            key, source = body.get("selection_id"), body.get("expected_source")
+            if (
+                set(body) - {"prefer_indexed"}
+                != {"kind", "origin", "selection_id", "expected_source"}
+                or not isinstance(body.get("prefer_indexed", False), bool)
+                or not isinstance(key, str)
+                or not re.fullmatch(r"[a-f0-9]{64}", key)
+                or not isinstance(source, str)
+            ):
+                raise PreservationError("invalid_control")
+            self._open_check()
+            return self._openface_plan(
+                key, source, prefer_indexed=body.get("prefer_indexed") is True
+            )
         if body.get("kind") == "receive" and body.get("origin") == "pirateface":
             if set(body) != {"kind", "origin", "repository", "files"}:
                 raise PreservationError("invalid_control")
@@ -4122,7 +4823,13 @@ class LocalOwner:
             self._open_check()
             return self._pirate_plan(repository, cast(list[str], files))
         if body.get("kind") == "receive" and body.get("origin") == "hub":
-            if set(body) != {"kind", "origin", "repository", "revision", "files"}:
+            if set(body) - {"openface_ids", "openface_source"} != {
+                "kind",
+                "origin",
+                "repository",
+                "revision",
+                "files",
+            }:
                 raise PreservationError("invalid_control")
             repository, revision, files = (
                 body["repository"],
@@ -4142,7 +4849,12 @@ class LocalOwner:
             pinned = hub.snapshot(
                 hub.repository_id(repository), revision, token=self._hub_token()
             )
-            return self._hub_plan(pinned, cast(list[str], files))
+            return self._hub_plan(
+                pinned,
+                cast(list[str], files),
+                openface_ids=body.get("openface_ids"),
+                openface_source=body.get("openface_source"),
+            )
         if body.get("kind") == "receive" and set(body) == {
             "kind",
             "catalog_id",
@@ -4155,11 +4867,17 @@ class LocalOwner:
                 card, proof = self.catalog.select(
                     str(body["catalog_id"]), str(body["card_id"])
                 )
-                if card.artifact.bundle is not None or card.card.get("image"):
+                bundle = card.artifact.bundle
+                if card.card.get("image") or (
+                    bundle is not None
+                    and all(
+                        (f.object_id or "").startswith("sha256:") for f in bundle.files
+                    )
+                ):
                     return None
                 # Unsupported companion declarations are refused before any
                 # request reaches Hugging Face.
-                check_companions(card, None)
+                hub_listing_files(card)
                 metadata = captured_card_metadata(proof, card)
                 # This path retains no card, so the listing's own licence is
                 # carried explicitly; only without one do the catalog and
@@ -4173,29 +4891,9 @@ class LocalOwner:
                 card.artifact.revision,
                 token=self._hub_token(),
             )
-            gguf = card.card.get("gguf_file")
-            files = set(
-                pinned.default_selection(gguf if isinstance(gguf, str) else None)
-            )
-            named = companion_files(card)
-            if any("mmproj" in path.lower() for path in named):
-                # The listing names its projector; no other one is taken.
-                files = {path for path in files if "mmproj" not in path.lower()}
-            available = {item.path for item in pinned.files}
-            files |= {path for path in named if path in available}
-            check_companions(
-                card,
-                {
-                    (pinned.repository, pinned.revision, item.path): ArtifactFile(
-                        path=item.path, size_bytes=item.size_bytes
-                    )
-                    for item in pinned.files
-                    if item.path in files
-                },
-            )
             return self._hub_plan(
                 pinned,
-                sorted(files),
+                listing_selection(card, pinned),
                 licence=licence,
                 listing={
                     "catalog_id": str(body["catalog_id"]),
@@ -4269,7 +4967,7 @@ class LocalOwner:
         try:
             for card in due:
                 left = deadline - time.monotonic()
-                if left <= 0:
+                if left <= 0 or not self.sovereign_swarm_enabled():
                     break
                 store.note_listing_tried(card)
                 public = base64.b64decode(card.mirror_key.public_key)
@@ -4307,7 +5005,7 @@ class LocalOwner:
             # No mirror answered (or none keeps it): computers sharing it
             # over BitTorrent do, and their listing carries its signed
             # manifest; its files come from swarms.
-            if not self.pirate_face_enabled("swarm"):
+            if not self.sovereign_swarm_enabled():
                 raise PreservationError("held_copy_needs_swarm") from None
             manifest, signers = read_held_manifest(manifest_id, listed)
             holders = []
@@ -4319,9 +5017,9 @@ class LocalOwner:
             f"{repository}@{revision}" if repository and revision else "not stated"
         )
         kept_from = (
-            f"Kept from community mirrors ({', '.join(hosts[:8])}). "
+            f"Copy listed by community mirrors ({', '.join(hosts[:8])}). "
             if hosts
-            else "Kept from computers sharing it over BitTorrent. "
+            else "Copy listed by computers sharing it over BitTorrent. "
         )
         decision = (
             kept_from
@@ -4342,30 +5040,19 @@ class LocalOwner:
         )
         recipe, selected = held_recipe(manifest, decision)
         licence = described.licence
-        # A torrent the mirrors list for this copy is one more source, after
-        # Hugging Face and the mirrors, used only with swarm downloads on;
-        # every file is still checked against this copy's signed fingerprints.
-        swarm: dict[str, JsonValue] = {}
-        torrents = self.community.directory.torrents(
-            manifest_id, policy=self._held_policy
+        # Only routes permitted at review can enter the plan. Re-read grants
+        # before resolving an offer and again before any native transfer.
+        swarm = held_routes(
+            self.community.directory.torrents(manifest_id, policy=self._held_policy),
+            {
+                (file.object_id or "").removeprefix("sha256:")
+                for file in selected.values()
+            },
+            repository,
+            revision,
+            sovereign=self.sovereign_swarm_enabled(),
+            pirate_face=self.pirate_face_enabled("swarm"),
         )
-        listed = [item for item in torrents if item["source"] == "pirateface"]
-        if repository and revision and listed:
-            swarm = {
-                "repository": repository,
-                "revision": revision,
-                "swarm": {"infohash": listed[0]["infohash"]},
-            }
-        # Sovereign's own per-file swarms: one per file of this copy.
-        wanted = {
-            (file.object_id or "").removeprefix("sha256:") for file in selected.values()
-        }
-        files: dict[str, JsonValue] = {}
-        for item in torrents:
-            if item["source"] == "sovereign" and item.get("object") in wanted:
-                files.setdefault(item["object"], item["infohash"])
-        if files:
-            swarm["file_swarms"] = files
         return self._plan(
             {
                 "kind": "receive",
@@ -4412,7 +5099,8 @@ class LocalOwner:
                     else "computers sharing it over BitTorrent"
                 )
                 + ", and huggingface.co while it still has the same files",
-            }
+            },
+            download=(recipe, selected),
         )
 
     def _hub_token_user(self) -> str | None:
@@ -4447,6 +5135,152 @@ class LocalOwner:
             if self._closing:
                 raise PreservationError("sovereign_owner_closing")
 
+    def _peer_offers(
+        self, repository: str, revision: str, exact: dict[str, tuple[int, str]]
+    ) -> dict[str, JsonValue]:
+        """Find matching object torrents even for a previously unpackaged model."""
+        result: dict[str, JsonValue] = {}
+        if self.sovereign_swarm_enabled():
+            with contextlib.suppress(OSError, ValueError):
+                result.update(
+                    held_routes(
+                        self.community.directory.torrents(
+                            None, policy=self._held_policy
+                        ),
+                        {sha for _, sha in exact.values()},
+                        repository,
+                        revision,
+                        sovereign=True,
+                        pirate_face=False,
+                    )
+                )
+        if self.pirate_face_enabled("swarm"):
+            with contextlib.suppress(OSError, ValueError):
+                # A slow optional catalog must not hold up the original host.
+                entry = pirateface_find.lookup(
+                    repository, policy=TransferPolicy(timeout=3, deadline_seconds=5)
+                )
+                if (
+                    entry is not None
+                    and entry.repository == repository
+                    and entry.revision in (None, revision)
+                ):
+                    result["swarm"] = {"infohash": entry.infohash}
+        return result
+
+    def _openface_plan(
+        self, key: str, source: str, *, prefer_indexed: bool = False
+    ) -> dict[str, JsonValue]:
+        """Review one archive. A different upstream file is never substituted."""
+        candidate = self.openface.for_download(key, source, time.monotonic() + 30)
+        selected = candidate.selection
+        repository, revision = selected.repository, selected.revision
+        _, exact = checked_archive(candidate.entry, candidate.metainfo, selected)
+        try:
+            pinned = hub.snapshot(repository, revision, token=self._hub_token())
+        except PreservationError as error:
+            if str(error) not in {
+                "hub_not_found",
+                "hub_unavailable",
+                "hub_rate_limited",
+            }:
+                raise
+            pinned = None
+        if pinned is not None:
+            if pinned.gated:
+                raise PreservationError("hub_access_required")
+            if (pinned.repository, pinned.revision) != (
+                repository,
+                revision,
+            ) or hub.exact_hashes(
+                pinned, sorted(exact), OperationControl(), token=self._hub_token()
+            ) != exact:
+                raise PreservationError("openface_selection_differs")
+        licence = pinned.licence if pinned else None
+        evidence = (
+            "Files matched the selected Hugging Face revision."
+            if pinned
+            else "The owner accepted that Hugging Face could not confirm this origin."
+        )
+        # Validate the entire source first. Only an ordinary model save can
+        # select less than an exact archive, never an explicit archive request.
+        alternate: dict[str, JsonValue] = {}
+        if (
+            prefer_indexed
+            and pinned
+            and not selected.subset
+            and CONSOLIDATED in exact
+            and CONSOLIDATED
+            not in preferred_files(pinned, sorted(exact), self._hub_token())
+        ):
+            alternate["alternate_bytes"] = exact[CONSOLIDATED][0]
+            exact = {path: fact for path, fact in exact.items() if path != CONSOLIDATED}
+            evidence += " Indexed model files only. Excludes consolidated.safetensors."
+        decision = (
+            f"OpenFace selection {key}. Entry SHA-256 {digest(candidate.entry)}. "
+            f"Torrent SHA-256 {digest(candidate.metainfo)}. {evidence} "
+            "Explicit private preservation. No redistribution grant."
+        )
+        recipe, files = hub_recipe(
+            repository,
+            revision,
+            exact,
+            licence=licence,
+            task=pinned.task if pinned else None,
+            decision=decision,
+        )
+        routes = self._peer_offers(repository, revision, exact)
+        if self._enabled("openface-swarm.json"):
+            routes.update(
+                openface_receive.offers(
+                    self.openface, repository, revision, [key], source
+                )
+            )
+        return self._plan(
+            {
+                "kind": "receive",
+                "compiler_inventory": compiler_inventory(pinned),
+                "origin": "openface",
+                **alternate,
+                "selection_id": key,
+                "expected_source": source,
+                "name": recipe.name,
+                "repository": repository,
+                "revision": revision,
+                "recipe": recipe.model_dump(mode="json"),
+                "files": [
+                    [k[0], k[1], k[2], file.size_bytes, file.object_id]
+                    for k, file in sorted(files.items())
+                ],
+                **routes,
+                "entry_sha256": digest(candidate.entry),
+                "metainfo_sha256": digest(candidate.metainfo),
+                "origin_confirmed": pinned is not None,
+                "details": {
+                    "license": licence,
+                    "origin_check": "matches" if pinned else "unconfirmed",
+                    "file_list": "openface_model" if alternate else "openface",
+                    "subset": selected.subset,
+                    "part_index": selected.part_index,
+                    "part_total": selected.part_total,
+                },
+                "terms": terms_review(
+                    member_terms(
+                        recipe.members,
+                        fallback=licence or "",
+                        fallback_origin=(repository, revision),
+                    )
+                ),
+                "historical": False,
+                "file_count": len(exact),
+                "projector_included": any("mmproj" in path.lower() for path in exact),
+                "members": [repository],
+                "size_bytes": sum(size for size, _ in exact.values()),
+                "source": "OpenFace archive",
+            },
+            download=(recipe, files),
+        )
+
     def _hub_plan(
         self,
         pinned: hub.HubSnapshot,
@@ -4454,6 +5288,8 @@ class LocalOwner:
         *,
         licence: str | None = None,
         listing: dict[str, str] | None = None,
+        openface_ids: JsonValue = None,
+        openface_source: JsonValue = None,
     ) -> dict[str, JsonValue]:
         selected = sorted(set(files))
         for path in selected:
@@ -4462,7 +5298,7 @@ class LocalOwner:
             pinned, selected, OperationControl(), token=self._hub_token()
         )
         licence = licence or pinned.licence
-        recipe, _ = hub_recipe(
+        recipe, selected_files = hub_recipe(
             pinned.repository,
             pinned.revision,
             exact,
@@ -4470,19 +5306,28 @@ class LocalOwner:
             task=pinned.task,
         )
         size = sum(size for size, _ in exact.values())
-        swarm: JsonValue = None
-        if self.pirate_face_enabled("swarm"):
-            # The person chose swarm downloads: a listed torrent of this model
-            # becomes a last-resort source, checked file by file like any other.
-            with contextlib.suppress(OSError, ValueError):
-                entry = pirateface_find.lookup(pinned.repository)
-                if entry is not None:
-                    swarm = {"infohash": entry.infohash}
+        routes = (
+            {}
+            if pinned.gated
+            else self._peer_offers(pinned.repository, pinned.revision, exact)
+        )
+        if not pinned.gated and self._enabled("openface-swarm.json"):
+            routes.update(
+                openface_receive.offers(
+                    self.openface,
+                    pinned.repository,
+                    pinned.revision,
+                    openface_ids,
+                    openface_source,
+                )
+            )
         return self._plan(
             {
                 "kind": "receive",
+                "compiler_inventory": compiler_inventory(pinned),
                 "origin": "hub",
-                "swarm": swarm,
+                "origin_only": pinned.gated,
+                **routes,
                 "name": listing["name"] if listing else recipe.name,
                 "repository": pinned.repository,
                 "revision": pinned.revision,
@@ -4493,6 +5338,7 @@ class LocalOwner:
                     "license": licence,
                     "task": pinned.task,
                     "library": pinned.library,
+                    **self._dependency_summary(pinned),
                     "gated": pinned.gated,
                     "file_list": "huggingface",
                 },
@@ -4509,7 +5355,8 @@ class LocalOwner:
                 "members": [pinned.repository],
                 "size_bytes": size,
                 "source": "huggingface.co and public HTTPS CDN redirects",
-            }
+            },
+            download=(recipe, selected_files),
         )
 
     def _record_copy(self, job: Job, copy: Copy) -> None:
@@ -4525,6 +5372,59 @@ class LocalOwner:
         # The verified copy is complete: its downloads and packed original in
         # the job's working folder are a redundant second copy.
         self._discard_work([job.job_id])
+
+    def _openface_sharing(
+        self, action: str, body: dict[str, JsonValue]
+    ) -> dict[str, JsonValue]:
+        """Serialize approvals with pool moves, policy changes and controller runs.
+
+        Only approval needs the service lock. Drain the existing owner outside
+        the UI lock so a Stop can still win. Recompute the complete decision
+        after the drain and always release the worker, even on refusal.
+        """
+
+        def apply(*, preflight: bool = False) -> dict[str, JsonValue]:
+            self._open_check()
+            if self._move_thread is not None:
+                raise PreservationError("library_moving")
+            return openface_sharing_control(
+                self.community,
+                self.openface,
+                self._journal.copies,
+                action,
+                body,
+                epoch=self._openface_epoch,
+                preflight=preflight,
+            )
+
+        with self._lock:
+            if action == "stop-all":
+                # Fence even an approval for a previously unshared copy
+                # that is waiting for the controller to drain.
+                self._openface_epoch = uuid.uuid4().hex
+            if action != "approve":
+                return apply()
+            if self._openface_pause is not None:
+                raise PreservationError("sharing_busy_try_again")
+            # Refuse stale or malformed requests before disrupting service.
+            apply(preflight=True)
+            parked = self._openface_pause = threading.Event()
+            if not self._community_thread or not self._community_thread.is_alive():
+                parked.set()
+            if self._community_control is not None:
+                self._community_control.cancel()
+            self._community_wake.set()
+        try:
+            if not parked.wait(15):
+                raise PreservationError("sharing_busy_try_again")
+            with self._lock:
+                return apply()
+        finally:
+            with self._lock:
+                self._openface_pause = None
+                self._community_wake.set()
+                if not self._closing and self.community.consented():
+                    self._community_refresh()
 
     def _community_refresh(self) -> None:
         """Re-sync and restart the community mirror, starting it if needed."""
@@ -4692,7 +5592,10 @@ class LocalOwner:
             with self._lock:
                 self._community_wake.clear()
                 stop = self._closing or not self.community.consented()
-                if stop:
+                pause = self._openface_pause
+                if pause is not None:
+                    pause.set()
+                if stop or pause is not None:
                     self._community_control = None
                 else:
                     self._community_control = control
@@ -4713,6 +5616,9 @@ class LocalOwner:
                     self.community.last_error = None
                     self._community_thread = None
                 return
+            if pause is not None:
+                self._community_wake.wait(5)
+                continue
             try:
                 before = self.community.held()
                 self.community.sync(copies, control)

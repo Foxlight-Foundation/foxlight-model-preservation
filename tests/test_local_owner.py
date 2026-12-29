@@ -1,5 +1,6 @@
 """Independent custody, authenticated discovery and offline recovery journey."""
 
+import os
 import threading
 import time
 import uuid
@@ -459,16 +460,59 @@ def test_signed_catalog_refresh_and_offline_search(
         "foxlight_model_preservation.local_host.catalog.RegistryFetcher", MemoryFetcher
     )
     catalog = RegistryCatalog(tmp_path / "fresh-catalog", anchor=repo.root.to_bytes())
+    assert catalog.refresh_due()
     assert catalog.refresh()["total"] == 1
+    assert not catalog.refresh_due()
+    accepted = catalog.cache / "accepted.json"
+    old = time.time() - 86401
+    os.utime(accepted, (old, old))
+    assert catalog.refresh_due()
+    with monkeypatch.context() as clock:
+        boundary = accepted.stat().st_mtime + 86400
+        clock.setattr(time, "time", lambda: boundary)
+        assert not catalog.refresh_due()
     routes.clear()
     assert catalog.search("synthetic")["total"] == 1
     with pytest.raises(DownloadHTTPError):
         catalog.refresh()
+    assert catalog.refresh_due()
     assert catalog.search()["total"] == 1
     raw, _proof = catalog.snapshot()
     (catalog.cache / "catalogs" / (digest(raw) + ".json")).write_bytes(raw + b" ")
     with pytest.raises(PreservationError):
         catalog.search()
+
+
+def test_find_refresh_respects_first_browse_and_shares_inflight_job(
+    tmp_path, monkeypatch
+):
+    owner = LocalOwner(tmp_path / "owner")
+    release = threading.Event()
+    calls = []
+
+    def update(**kwargs):
+        calls.append(True)
+        assert release.wait(5)
+
+    monkeypatch.setattr(owner.catalog, "refresh", update)
+    automatic = {"if_stale": True}
+    try:
+        assert owner.control("refresh", automatic) == {"started": False}
+        owner.control("browse-sources", {"choice": "custom"})
+        for invalid in ({"if_stale": 1}, {"if_stale": True, "extra": 1}):
+            with pytest.raises(PreservationError, match="invalid_control"):
+                owner.control("refresh", invalid)
+        first = owner.control("refresh", automatic)
+        assert owner.control("refresh", automatic)["job_id"] == first["job_id"]
+        release.set()
+        assert finish(owner, first)["state"] == "succeeded"
+        monkeypatch.setattr(owner.catalog, "refresh_due", lambda: False)
+        assert owner.control("refresh", automatic) == {"started": False}
+        assert finish(owner, owner.control("refresh", {}))["state"] == "succeeded"
+        assert len(calls) == 2
+    finally:
+        release.set()
+        owner.close()
 
 
 def test_missing_companions_or_hashes_refuse_before_download(tmp_path):
@@ -857,3 +901,57 @@ def test_browsing_shows_saveable_chat_models_first():
     # A search or a chosen use keeps the plain smallest-first order.
     searching = sorted(rows, key=lambda item: result_order(item, browsing=False))
     assert [item["name"] for item in searching][:2] == ["tiny embeddings", "small chat"]
+
+
+def test_keep_uses_selected_library_for_review_download_and_copy(tmp_path, monkeypatch):
+    from foxlight_model_preservation import safefs
+
+    catalog, repo, data = accepted_catalog(tmp_path, companion=False)
+    home = tmp_path / "home"
+    folder = tmp_path / "external" / "Library"
+    folder.parent.mkdir()
+    owner = LocalOwner(home, catalog=catalog)
+    downloads = []
+
+    def download(repository, revision, file, destination, control, **kwargs):
+        downloads.append(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+
+    try:
+        selection = owner.control("library-review", {"path": str(folder)})
+        owner.control(
+            "library-setup", {"review_id": selection["review_id"], "confirmed": True}
+        )
+        monkeypatch.setattr(
+            "foxlight_model_preservation.local_host.owner.download_file", download
+        )
+        real_space = safefs.free_bytes
+
+        def space(path):
+            if path == folder:
+                return 2 * 1024**4
+            if path == home:
+                return 1
+            return real_space(path)
+
+        monkeypatch.setattr(safefs, "free_bytes", space)
+        request = {
+            "kind": "receive",
+            "catalog_id": digest(repo.target),
+            "card_id": repo.card.card_id,
+        }
+        plan = owner.control("plan", request)
+        assert plan["free_bytes"] == 2 * 1024**4
+        assert not downloads and not owner.read()["jobs"]
+        result = finish(owner, submit(owner, plan))
+        assert result["state"] == "succeeded", result["error_code"]
+        assert downloads and all(path.is_relative_to(folder) for path in downloads)
+        assert (folder / "copies" / result["copy_id"]).is_dir()
+        assert not (home / "copies" / result["copy_id"]).exists()
+        folder.rename(tmp_path / "disconnected")
+        with pytest.raises(PreservationError, match="library_storage_unavailable"):
+            owner.control("plan", request)
+        assert not folder.exists()
+    finally:
+        owner.close()

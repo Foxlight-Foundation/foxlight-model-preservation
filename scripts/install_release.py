@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections.abc import Callable
 from email.parser import HeaderParser
 from pathlib import Path
 
@@ -136,6 +137,27 @@ def validate_assets(root: Path, selected: str) -> dict[str, object]:
         "INSTALL.json",
         "install.py",
     }
+    # Only a versioned compiler present in the authenticated lock may be bundled.
+    compiler_locks = ["requirements-desktop.lock"] if desktop else locks
+    compiler = None
+    for index, lock in enumerate(compiler_locks):
+        pins = re.findall(
+            r"^foxlight-card-compiler==([0-9]+\.[0-9]+\.[0-9]+) "
+            r"--hash=sha256:([0-9a-f]{64})$",
+            (root / lock).read_text(),
+            re.MULTILINE,
+        )
+        if len(pins) > 1 or (index and (pins[0] if pins else None) != compiler):
+            raise ValueError("inconsistent compiler pin")
+        if pins:
+            compiler = pins[0]
+    if compiler is not None:
+        compiler_version, compiler_hash = compiler
+        filename = f"foxlight_card_compiler-{compiler_version}-py3-none-any.whl"
+        if sums.get(filename) != compiler_hash:
+            raise ValueError("missing or mismatched compiler wheel")
+        _wheel_identity(root / filename, "foxlight-card-compiler", compiler_version)
+        expected.add(filename)
     sdists = [name for name in sums if name.endswith(".tar.gz")]
     bundle_name = project + "-" + version + "-install.zip"
     if bundle_name in sums:
@@ -206,6 +228,7 @@ def install(
     selected: str = "requirements.lock",
     offline: bool = False,
     wheelhouse: Path | None = None,
+    on_created: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     """Install reviewed wheels; offline mode forbids indexes/cache fallback."""
     record = validate_assets(root, selected)
@@ -235,6 +258,8 @@ def install(
         subprocess.run([uv, *args], cwd=root, env=environment, check=True)  # noqa: S603 - authenticated explicit uv executable, no shell
 
     destination.mkdir(mode=0o700)
+    if on_created is not None:
+        on_created()
     run(
         [
             "venv",
@@ -250,6 +275,9 @@ def install(
         "install",
         "--python",
         str(destination / "bin/python"),
+        # The lock already lists the entire dependency graph. Following wheel
+        # URLs here would bypass the retained offline copy. Check it below.
+        "--no-deps",
         "--require-hashes",
         "--only-binary",
         ":all:",
@@ -307,17 +335,24 @@ def main() -> int:
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--wheelhouse", type=Path)
     args = parser.parse_args()
+    created = False
+
+    def mark_created() -> None:
+        nonlocal created
+        created = True
+
     try:
         result = install(
             Path(__file__).resolve().parent,
             args.directory.absolute(),
             selected=args.requirements,
+            on_created=mark_created,
             offline=args.offline,
             wheelhouse=args.wheelhouse.absolute() if args.wheelhouse else None,
         )
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(
-            json.dumps({"error": str(error), "partial_install_retained": True}),
+            json.dumps({"error": str(error), "partial_install_retained": created}),
             file=sys.stderr,
         )
         return 1

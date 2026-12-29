@@ -87,8 +87,9 @@ def build_impact_summary(
         c_count = row.get("computers")
         mirrors = int(m_count) if isinstance(m_count, int) else 0
         computers = int(c_count) if isinstance(c_count, int) else 0
-        prev_m, prev_c = held_counts.get(manifest, (0, 0))
-        held_counts[manifest] = (max(prev_m, mirrors), max(prev_c, computers))
+        held_counts[manifest] = max(
+            held_counts.get(manifest, (0, 0)), (mirrors, computers), key=sum
+        )
 
     sharing_by_copy: dict[str, tuple[bool, str | None]] = {}
     for row in community_copies:
@@ -111,8 +112,9 @@ def build_impact_summary(
             sharing_count += 1
         private_m, private_c = held_counts.get(copy.manifest_id, (0, 0))
         pub_m, pub_c = held_counts.get(pub_manifest, (0, 0)) if pub_manifest else (0, 0)
-        mirrors = max(private_m, pub_m)
-        computers = max(private_c, pub_c)
+        # Keep one observation intact. A private and a public manifest can
+        # describe the same files and be reported by the same mirror.
+        mirrors, computers = max((private_m, private_c), (pub_m, pub_c), key=sum)
         info = scarcity_info(mirrors, computers, sharing_locally=is_sharing)
         if info["tier"] in {"local_only", "rare"}:
             rare_saved += 1

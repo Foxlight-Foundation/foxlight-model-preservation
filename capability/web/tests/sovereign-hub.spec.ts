@@ -22,14 +22,14 @@ test('Hugging Face search waits for consent, then plans the exact reviewed files
   // Nothing goes to Hugging Face before the person turns it on beside the search.
   const hub=page.getByRole('switch',{name:'Hugging Face'});
   await expect(hub).not.toBeChecked();
-  await page.getByPlaceholder('Search by name, use, or paste a Hugging Face link').fill('tiny');
+  await page.getByRole('searchbox',{name:'Search models'}).fill('tiny');
   await page.waitForTimeout(800);
   expect(searches).toEqual([]);
   await hub.click();
   await expect(hub).toBeChecked();
   await expect(page.getByRole('article',{name:repository})).toBeVisible();
   expect(searches).toEqual(['tiny']);
-  await page.getByRole('button',{name:'Choose files'}).click();
+  await page.getByRole('button',{name:'Choose Hugging Face files'}).click();
   await expect(page.getByText('Licence: apache-2.0')).toBeVisible();
   await page.getByRole('combobox',{name:'Version'}).click();await page.getByRole('option',{name:/^tiny-Q8_0/}).click();
   await page.getByText(/Files · 2 of 3 selected/).click();

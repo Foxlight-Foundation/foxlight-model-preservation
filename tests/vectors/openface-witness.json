@@ -1,0 +1,100 @@
+{
+  "manifest_digest": "149e7d4be8f8646a24aa5928f7c8f3b9514df7f07f5befd07370a0ad71737388",
+  "public_key_hex": "c1e3bb28223a19db91c7dbd9737dacf130c85e270dc0a002babbe82acbbc769f",
+  "upstream_revision": "22b196a6db34180dac74947a3e9de7b61dcc2a1f",
+  "v1": {
+    "schema_version": "openface.manifest.v1",
+    "repo_id": "example/demo",
+    "repo_type": "model",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "subset": "weights-p001-of-002",
+    "include_prefixes": [
+      "weights/"
+    ],
+    "part_index": 1,
+    "part_total": 2,
+    "tier": 3,
+    "tags": [
+      "é\u003c\u0026\u003e\u2028\u2029"
+    ],
+    "summary": "editorial text",
+    "total_size_bytes": 1,
+    "piece_length": 262144,
+    "infohash_v1": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "infohash_v2": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "magnet_uri": "",
+    "files": [
+      {
+        "path": "weights/模型.safetensors",
+        "size_bytes": 1,
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    ],
+    "security": {
+      "status": "unknown",
+      "has_pickle_files": false,
+      "has_python_code": true,
+      "python_files": [
+        "model.py"
+      ],
+      "notes": "\u003ctest\u003e\u0026é\u2028\u2029"
+    },
+    "attestations": [
+      {
+        "witness_id": "fixture-witness",
+        "public_key_hex": "c1e3bb28223a19db91c7dbd9737dacf130c85e270dc0a002babbe82acbbc769f",
+        "signature_hex": "83d63adbcbd73acd0442fd0c246d0d10600612662667759734b28106c605e923aeeddba12bde29ed4abad642010be4c8994fa1c6270a749bbfd397a62ff7da07",
+        "signed_at": "2026-12-12T19:00:00.123-04:00"
+      }
+    ],
+    "created_at": "2026-12-12T16:34:56.987654321-06:00"
+  },
+  "v2": {
+    "schema_version": "openface.manifest.v1",
+    "repo_id": "example/demo",
+    "repo_type": "model",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "subset": "weights-p001-of-002",
+    "include_prefixes": [
+      "weights/"
+    ],
+    "part_index": 1,
+    "part_total": 2,
+    "tier": 3,
+    "tags": [
+      "é\u003c\u0026\u003e\u2028\u2029"
+    ],
+    "summary": "editorial text",
+    "total_size_bytes": 1,
+    "piece_length": 262144,
+    "infohash_v1": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "infohash_v2": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "magnet_uri": "",
+    "files": [
+      {
+        "path": "weights/模型.safetensors",
+        "size_bytes": 1,
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    ],
+    "security": {
+      "status": "unknown",
+      "has_pickle_files": false,
+      "has_python_code": true,
+      "python_files": [
+        "model.py"
+      ],
+      "notes": "\u003ctest\u003e\u0026é\u2028\u2029"
+    },
+    "attestations": [
+      {
+        "witness_id": "fixture-witness",
+        "public_key_hex": "c1e3bb28223a19db91c7dbd9737dacf130c85e270dc0a002babbe82acbbc769f",
+        "signature_hex": "83d63adbcbd73acd0442fd0c246d0d10600612662667759734b28106c605e923aeeddba12bde29ed4abad642010be4c8994fa1c6270a749bbfd397a62ff7da07",
+        "signature_v2_hex": "bed6b792e56af280d326ff640dbb5dbed34726f80022514d0325705938a72db536c58b7b8af5c2b0826d1689a5e2f01a0ab46fbb5cdb9321e9e4a675e03a6907",
+        "signed_at": "2026-12-12T19:00:00.123-04:00"
+      }
+    ],
+    "created_at": "2026-12-12T16:34:56.987654321-06:00"
+  }
+}

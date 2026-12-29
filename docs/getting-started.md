@@ -4,28 +4,28 @@ Sovereign helps you find a model, keep its complete files, and recover them if
 their original host disappears. You do not need Skulk, an account or a GPU to
 keep or recover a model. Running it later needs a compatible model application.
 
-These instructions cover core 0.41.0 / Library 0.37.0: Mac build 26, Windows build 4 and Linux revision 21.
-The first-launch choices, Getting started help, recipient instructions,
-Share → Save kit to send and **Help keep models available** on the Sharing screen
-require that matching cohort. Older native installers
-retain their original controls. The independent [Python desktop profile](installation.md#select-the-independent-desktop-profile)
+These instructions cover Sovereign 1.1.10 on Mac (build 44), Windows (build 23)
+and Linux (revision 30). Each includes Core 1.1.2 and Library 1.1.10.
+Older installers may have different controls. The independent [Python desktop profile](installation.md#select-the-independent-desktop-profile)
 is also available without a native app or Skulk.
 
 ## Install and open
 
 - **Apple silicon Mac:** download the DMG from the
-  [public Mac release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v0.1.0-build26),
+  [public Mac release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.1.10-build44),
   open it, drag **Sovereign** to **Applications**, then open Sovereign normally.
   macOS checks the app's Developer ID and notarization. See
   [Mac installation](macos-distribution.md) for supported systems and independent
-  release verification. Intel Macs are not supported.
+  release verification. Intel Macs are not supported. The app requires macOS
+  13 or later. The bundled BitTorrent component targets macOS 14 or later.
+  Use macOS 14 or later for Pirate Face swarm downloads and sharing.
 - **Windows 11, x64 (build 22000 or later):** download the MSI from the
-  [public Windows release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v0.1.0-build4),
+  [public Windows release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-windows-v1.1.10-build23),
   open it, then start **Sovereign** from the Start menu. It installs for your
   account only, with no administrator prompt, and Windows shows **FoxlightAI
   Inc** as the publisher. See [Windows installation](windows-distribution.md)
-  for independent release verification. Windows on ARM and Windows 10 are not
-  supported.
+  for independent release verification. Use the signed MSI for upgrades even
+  if an older app suggests WinGet. Windows on ARM and Windows 10 are unsupported.
 - **Ubuntu 24.04, amd64 or arm64:** follow the
   [graphical setup](linux-distribution.md#graphical-setup-recommended), then open
   **Sovereign** from your applications menu. Setup checks the app and update key,
@@ -40,8 +40,11 @@ Existing saved models reopen in **Library**.
 
 ## Find something useful and keep it
 
-1. Choose **Browse public models**. This contacts Foxlight for signed descriptions
-   and file information, rather than downloading model weights. Other publishers
+1. Choose **Use all sources** to include all the [search sites and peer
+   networks](#search-sources), including both trackers. **Choose sources**
+   starts with all the same options checked. Uncheck any you don’t want,
+   then select **Save choices**. Earlier versions show **Browse public models**.
+   Browsing requests signed descriptions and file information from Foxlight. Other publishers
    can provide independent source files or sharing files. Searching the saved
    Foxlight listings happens on your device and works offline. Find also sends
    your search words to Hugging Face unless you turn that off (see
@@ -51,8 +54,9 @@ Existing saved models reopen in **Library**.
    and **Produces**: understanding a picture differs from generating one. Check
    the supplied description and limitations. A signed listing does not test the
    model's quality or whether it runs on your computer.
-3. Choose a file version supported by your intended model application. Different
-   formats and precisions are alternatives, not parts you must all download.
+3. Check the suggested version. For a different format, size or quantization,
+   open **Versions and files**. If you already have the exact selection,
+   **Open in Library** takes you to that copy. Other versions stay available.
    Find shows only listings Sovereign can save completely. Turn on **Also show
    listings Sovereign can't save yet** to see the others; a supplier can still
    be offline.
@@ -60,7 +64,8 @@ Existing saved models reopen in **Library**.
    required companions, download size and free working space. Download size is
    storage, not runtime memory. If a licence has conditions, such as
    non-commercial use, tick its acceptance under **Terms to accept**.
-5. Choose **Keep a copy** at the bottom of the review to start. **Activity**
+5. Confirm the selection in the review. For a network download, choose
+   **Start download** when it appears. **Activity**
    shows the work and outcome. Files and signatures are checked before a
    complete copy appears in Library. A failed check cannot be bypassed. Saving
    starts no sharing or model code.
@@ -90,26 +95,46 @@ asks again.
 
 ### Search sources
 
-Find searches the saved Foxlight listings on your device. Beside the search box,
-**Also search** has two switches:
+Find searches the saved Foxlight listings on your device.
+Under **Also search**, choose which sites may receive your search.
 
-- **Hugging Face** is on by default, so any public model there can be kept, not
-  only the saved listings. Your search words go to huggingface.co. Nothing is
-  sent until you type a search.
-- **Pirate Face** is off by default. Pirate Face lists community torrents of
+- **Hugging Face** is on by default. Your search words go to huggingface.co.
+  You can find public models beyond the saved listings.
+- **Pirate Face** lists community torrents of
   Hugging Face models, including models Hugging Face has removed. With it on,
   your search words go to pirateface.co.
+- On versions with **OpenFace**, turn it on to search its catalog or check
+  an [OpenFace model link](openface.md). A link can point to
+  the current version, so check the version and files before saving. If the
+  link specifies an exact revision, Find checks that revision.
 
-The same choices are under **Settings → Search sources and privacy**, together
-with **Swarm downloads** (off by default), which lets Sovereign download from
-public BitTorrent swarms. Other people in a swarm can see your computer's
-address. Swarm downloads only download: they share nothing, and nothing keeps
-running after the save.
+Under **Settings → Search sources and privacy** you can choose which
+peer networks may supply files. You can search Pirate Face and OpenFace
+even if you turn their peer downloads off.
 
-You can also paste references straight into **Find**. Sovereign classifies the
-input offline: Hugging Face URLs or `owner/model` names, Pirate Face URLs, exact
-manifest IDs, and local folder or file paths open the matching file picker,
-community-mirror lookup, Library entry, or local adoption screen directly.
+- **Sovereign peer downloads** lets Find read peer listings and lets saves
+  download matching files from Sovereign peers.
+- **Pirate Face downloads** lets saves use Pirate Face torrents. Searching
+  Pirate Face and requesting a rescue remain separate choices.
+- **OpenFace peer downloads** lets you receive matching files from OpenFace peers.
+  You can search OpenFace with peer downloads off.
+
+**Ask OpenFace for more peers** and **Ask Pirate Face for more peers** let
+their trackers see your IP address, the model you want and transfer counts.
+You can switch each off and keep downloading from peers. Pirate Face can
+also supply files directly and see which files you request.
+
+Peers can see your computer's address. Receiving never uploads model data or
+turns on sharing. Earlier hosts show **Swarm downloads**. When upgrading, your
+existing choice stays with Pirate Face. To use Sovereign peer listings and
+downloads, turn on the new Sovereign switch separately.
+
+Paste a model link into **Find** to check it. An OpenFace link goes only to
+the selected OpenFace catalog. A filename such as `model.gguf` searches the
+sites you enabled. If you paste a local path such as `/models/model.gguf`,
+Find keeps it private unless you explicitly choose **Search online** for
+that text. To add files from your computer, use **Library**.
+
 BitTorrent magnet links, IPFS CIDs, cloud bucket URIs, and raw mirror URLs are
 shown as recognized-reference cards (displaying their parsed infohash or CID and
 pointing you to the matching verified flow, since Sovereign requires exact
@@ -154,7 +179,7 @@ Find shows its model list in a session, Sovereign reads these lists; those
 mirrors can see your computer's address. Find then shows the models, marked
 **Kept by N mirrors**. Searching the lists happens on your device.
 
-With **Swarm downloads** on, Find also reads the lists of computers that share
+With **Sovereign peer downloads** on, Find also reads the lists of computers that share
 models over BitTorrent without an address anyone can reach, marked **Kept by N
 computers over BitTorrent**. Reading those lists joins the public BitTorrent
 network (its DHT and the list's swarm), which shows your computer's address to
@@ -199,21 +224,47 @@ Original files and older backups remain under your control.
 
 ## Use a saved model in a local runner
 
-Sovereign keeps models as verified files and never installs or starts inference
-on its own. When you are ready to run a model, open **Library** and choose
-**Use this model** on a saved copy:
+Saving a copy does not run it. When you are ready, open **Library**,
+find the version you want and choose **Use this model**.
 
-1. Sovereign detects installed local runtimes and lists **Skulk** first,
-   followed by **Ollama**, **llama.cpp**, **LM Studio**, **MLX**, or **Any
-   inference platform (plain folder)**.
-2. Choose a target platform and an optional new destination folder (leave it
-   blank to create a fresh folder inside Sovereign's handoffs directory;
-   existing folders are never overwritten).
-3. Sovereign verifies every byte and materializes an isolated handoff folder
-   with `.sovereign-handoff.json`, helper files (such as a `Modelfile` for
-   Ollama), and copyable run commands. On APFS (macOS) and Btrfs/XFS (Linux) on
-   the same filesystem, files are cloned with copy-on-write so no extra disk
-   blocks are used while your Library stays completely isolated.
+### Start it in Skulk
+
+With Sovereign 1.1 and a compatible Skulk 2.6 installation, you can use an
+eligible text model directly.
+
+1. If Skulk is closed, you can open it yourself or choose **Allow and start**
+   when prompted. Sovereign remembers that choice. You can turn off
+   **Start Skulk when I use a model** in **Settings → Skulk** later.
+2. Check the cluster name before you choose **Connect to Skulk**. This lets
+   Skulk show eligible Library copies in Model Store. You still decide
+   which model to start.
+3. Check the exact copy. Choose **Use in Skulk** for a matching registry
+   model. For an eligible copy signed by your Library, **Approve and start**
+   adds it to Skulk as a custom model and starts it. Wait for **Ready in Skulk**.
+
+Keep the Library drive connected. If a start fails, check the space on the
+destination computer and the memory available to Skulk, then choose
+**Check again**. A check alone does not start a model. You can
+disconnect your Library in **Settings → Skulk** to stop new requests. Models
+already imported into Skulk stay there.
+
+### Use another app or prepare a folder
+
+Choose **Other apps** or **Other apps & folders** if prompted. Pick a
+runtime or a plain folder. Choose a new folder or leave the destination
+blank. Sovereign verifies the files and prepares a separate folder with
+instructions for that runtime. It never overwrites an existing folder.
+Allow space for a full copy if your drive cannot share the file data.
+This works without connecting to Skulk.
+
+### If you saved a model in Sovereign 1.0
+
+Before upgrading, save a recovery kit on another drive and keep a backup of
+your original Library. In 1.1, open **Library** and check the version you
+saved. Some older copies lack enough information for Skulk to run them
+directly. You can still prepare a folder without downloading the model again.
+If you return to 1.0, use the pre-upgrade backup. Keep the newer Library
+separate so that you can recover copies you added after upgrading.
 
 ## Your Library and Settings
 
@@ -234,7 +285,7 @@ Sovereign stops sharing it unless another saved copy provides the same model.
   drive unless you choose that.
 - **Storage → Backup folders:** the drives and folders **Back up** can use.
 - **Search sources and privacy:** Hugging Face search, your Hugging Face token,
-  Pirate Face search and swarm downloads.
+  Pirate Face search and separate peer download settings.
 - **Appearance → Theme:** light or dark.
 
 ## Send a copy to someone
@@ -310,11 +361,13 @@ checks every byte, so nobody has to trust your computer.
      which models this computer shares, even when it can't be reached directly.
      The relays see your computer's address when it publishes or reads.
 4. **Pirate Face:** **Also share on Pirate Face**, on by default when the
-   BitTorrent component is included. Where a shared model's Pirate Face torrent
-   holds files you share (even if you kept only one version of the model), your
-   computer shares those files in that torrent too, straight from your stored
-   bytes with no second copy. Nothing is downloaded, and people in that swarm
-   see your computer's address.
+   BitTorrent component is included. Sovereign requests metadata from
+   [Pirate Face](https://pirateface.co/) for the models you choose to share.
+   It checks the pieces against the original torrent and offers matching files
+   in that same swarm. People using the original magnet can get those pieces
+   even if you only kept one variant. Sovereign uses your stored bytes and
+   does not fetch missing model files to share. Peers see your computer's
+   address. Clear this option to leave Pirate Face sharing off.
 5. **What others can see:**
    - Anyone who connects can download the shared models and sees this
      computer's address. Direct sharing isn't anonymous or encrypted.
@@ -369,19 +422,22 @@ it there.
 | --- | --- | --- | --- |
 | Hugging Face search | huggingface.co sees your search words and your computer's address | Yes | **Also search: Hugging Face** in Find, or **Settings → Search sources and privacy** |
 | Pirate Face search | pirateface.co sees your search words and your computer's address | No | **Also search: Pirate Face** in Find, or **Settings → Search sources and privacy** |
-| Swarm downloads | Other people in a public BitTorrent swarm, and the DHT, see your computer's address | No | **Settings → Search sources and privacy → Swarm downloads** |
+| Sovereign peer downloads | Public BitTorrent peers see your address when reading listings or downloading files | No | **Settings → Search sources and privacy → Sovereign peer downloads** |
+| Pirate Face downloads | Pirate Face sees torrent requests and public BitTorrent peers see your address | No | **Settings → Search sources and privacy → Pirate Face downloads** |
 | BitTorrent sharing and its DHT listing | Anyone can look up which models your computer shares; people downloading see its address | Only after you agree to **Help keep models available** | **Turn off** under **Sharing → Help keep models available** |
 | DHT mirror announcement | Anyone can look up your computer's public address as a Sovereign mirror | Yes, inside the sharing consent | **Announce on the BitTorrent DHT** under **Change what's shared** |
 | Nostr cards and listing cards | Anyone can read your mirror's address, or which models your computer shares; relays see your address | Yes, inside the sharing consent | **Publish to Nostr relays** under **Change what's shared** |
-| Pirate Face sharing | People in that Pirate Face torrent's swarm see your computer's address | Yes, inside the sharing consent (when BitTorrent is included) | **Also share on Pirate Face** under **Change what's shared** |
+| Pirate Face sharing | pirateface.co sees lookups for shared repositories. Peers in the swarm see your address | Yes, inside the sharing consent (when BitTorrent is included) | **Also share on Pirate Face** under **Change what's shared** |
 | Router port mapping | Your router opens ports so people outside can reach this computer | Yes, inside the sharing consent, when no public address is entered | **Ask my router to open port …** under **Change what's shared** |
 | One-hour public copy | Anyone who can reach the address can download that copy and sees your computer's address | No | **Stop** in Activity; it also ends on its own after one hour |
 | Also mirror to Hugging Face | huggingface.co receives the mirrored model files, `SOVEREIGN_PROVENANCE.md`, and `sovereign-manifest.json` under your account (public or private, as you choose); a token entered in the mirror sheet stays in memory only (a reused Settings token stays in your OS keychain) | No | Opt-in per copy inside **Share**; **Stop** cancels an active upload, and you control or delete the repo on Hugging Face |
 
-Some contacts happen whatever you choose: updating listings contacts
-registry.foxlight.ai, reading community mirror lists shows your address to those
-mirrors, and every download shows your address to the site that sends the
-files. Saving, backing up and restoring never share anything.
+After you choose sources, opening **Find** refreshes Foxlight listings older
+than 24 hours from registry.foxlight.ai. **Search saved listings only** pauses
+automatic updates. Reading community mirror lists shows your address to those
+mirrors. Every download shows your address to the site that sends the files. Saving or restoring a model does not turn on public sharing. If you
+already chose to share all eligible models, a new eligible copy can join
+automatically under that choice. Review the selection in **Sharing**.
 
 ## Recover, including on a replacement computer
 

@@ -103,3 +103,18 @@ def test_local_owner_impact_read_runs_offline(tmp_path: Path) -> None:
         assert isinstance(impact["by_copy"], dict)
     finally:
         owner.close()
+
+
+def test_impact_never_combines_channel_highs_from_different_manifest_ids():
+    copy = _FakeCopy("a" * 64, "b" * 64, 100)
+    other = "c" * 64
+    summary = build_impact_summary(
+        [copy],
+        community_copies=[{"copy_id": copy.copy_id, "public_manifest_id": other}],
+        held_rows=[
+            {"manifest": copy.manifest_id, "mirror_count": 2, "computers": 0},
+            {"manifest": other, "mirror_count": 0, "computers": 1},
+        ],
+    )
+    assert summary["by_copy"][copy.copy_id]["copies_seen"] == 2
+    assert summary["rare_saved_copies"] == 1

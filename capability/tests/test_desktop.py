@@ -17,6 +17,150 @@ POSIX_PICKER = pytest.mark.skipif(
 )
 
 
+async def test_openface_controls_preserve_ticket_consent_and_large_review_boundary(
+    tmp_path, monkeypatch
+):
+    from foxlight_model_preservation import openface_find
+
+    searches = []
+    monkeypatch.setattr(
+        openface_find,
+        "search",
+        lambda *args, **kwargs: (
+            searches.append((args, kwargs))
+            or {"results": [], "total": 0, "next_offset": None}
+        ),
+    )
+    monkeypatch.setattr(openface_find, "cached_selection", lambda *_a, **_kw: "pinned")
+
+    class Candidate:
+        def view(self, **_kwargs):
+            return {
+                "file_count": 100,
+                "files": [
+                    {
+                        "path": ("p" * 180 + "/") * 5 + f"file-{i}.bin",
+                        "sha256": "a" * 64,
+                        "size_bytes": 1,
+                    }
+                    for i in range(100)
+                ],
+            }
+
+    monkeypatch.setattr(openface_find, "lookup", lambda *_a, **_kw: Candidate())
+    client = DesktopClient(tmp_path / "owner")
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            page = (await browser.get(server.url + "api/library?offset=0")).json()
+            assert (
+                page["openface_discovery"] is True and page["openface_search"] is False
+            )
+            source = server.url + "api/desktop-openface-source"
+            assert (
+                await browser.post(source, json={"enabled": True})
+            ).status_code == 400
+            headers = {"X-Preservation-Action": "operator"}
+            forbidden = await browser.post(
+                source,
+                json={"enabled": True},
+                headers={**headers, "Origin": "https://attacker.invalid"},
+            )
+            assert forbidden.status_code == 403
+            peers = server.url + "api/desktop-openface-swarm"
+            tracker = server.url + "api/desktop-openface-tracker"
+            assert page["openface_tracker"] is False
+            assert (
+                await browser.post(tracker, json={"enabled": True})
+            ).status_code == 400
+            assert (
+                await browser.post(
+                    tracker,
+                    json={"enabled": True},
+                    headers={**headers, "Origin": "https://attacker.invalid"},
+                )
+            ).status_code == 403
+            assert page["openface_swarm"] is False
+            assert (
+                await browser.post(peers, json={"enabled": True})
+            ).status_code == 400
+            assert (
+                await browser.post(peers, json={"enabled": True}, headers=headers)
+            ).json() == {"openface_swarm": True}
+            page = (await browser.get(server.url + "api/library?offset=0")).json()
+            assert page["openface_swarm"] is True
+            assert not page["openface_search"] and not page["sovereign_swarm"]
+            assert page["openface_tracker"] is False
+            assert (
+                await browser.post(source, json={"enabled": True}, headers=headers)
+            ).is_success
+            assert (
+                await browser.post(tracker, json={"enabled": True}, headers=headers)
+            ).json() == {"openface_tracker": True}
+            assert (
+                await browser.post(source, json={"enabled": False}, headers=headers)
+            ).is_success
+            assert (
+                await browser.post(peers, json={"enabled": False}, headers=headers)
+            ).json() == {"openface_swarm": False}
+            page = (await browser.get(server.url + "api/library?offset=0")).json()
+            assert page["openface_tracker"] is False
+            search = server.url + "api/desktop-openface-search"
+            refused = await browser.post(
+                search, json={"query": "demo", "request_id": "before"}, headers=headers
+            )
+            assert (
+                refused.status_code >= 400
+                and refused.json()["error"] == "openface_search_not_enabled"
+            )
+            assert not searches
+            assert (
+                await browser.post(source, json={"enabled": True}, headers=headers)
+            ).status_code == 200
+            assert (
+                await browser.post(
+                    search,
+                    json={"query": "demo", "request_id": "after"},
+                    headers=headers,
+                )
+            ).status_code == 200
+            assert len(searches) == 1
+            assert page["openface_links"] is True
+            linked = await browser.post(
+                server.url + "api/desktop-openface-link",
+                json={
+                    "repository": "example/demo",
+                    "expected_source": page["openface_source"],
+                    "request_id": "link",
+                },
+                headers=headers,
+            )
+            assert linked.status_code == 200 and len(linked.content) > 64 * 1024
+            assert len(linked.json()["files"]) == 100
+            reviewed = await browser.post(
+                server.url + "api/desktop-openface-review",
+                json={"selection_id": "b" * 64, "request_id": "review"},
+                headers=headers,
+            )
+            assert reviewed.status_code == 200 and len(reviewed.content) > 64 * 1024
+            assert len(reviewed.json()["files"]) == 100
+            assert (
+                await browser.post(
+                    server.url + "api/desktop-openface-cache-clear",
+                    json={},
+                    headers=headers,
+                )
+            ).status_code == 200
+            assert (
+                client.owner.read()["jobs"] == []
+                and client.owner.read()["copies"] == []
+            )
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()
+
+
 @pytest.mark.parametrize(
     "error,expected",
     [
@@ -132,7 +276,7 @@ async def test_interactive_folder_selection_can_take_longer_than_control_timeout
         await asyncio.sleep(13)
         return {"path": "/controlled/backup/Sovereign Backups"}
 
-    monkeypatch.setattr(client, "_choose_folder", delayed)
+    monkeypatch.setattr(client.folders, "choose", delayed)
     server = LibraryServer(None, client, asyncio.get_running_loop())
     server.start()
     try:
@@ -155,7 +299,7 @@ async def test_cancelled_folder_picker_is_owned_and_terminated(
 ):
     import sys
 
-    import foxlight_preservation_library.desktop as desktop
+    import foxlight_preservation_library.folder_picker as picker
     from foxlight_preservation_library.client import CoreRefused
 
     client = DesktopClient(tmp_path / "owner")
@@ -175,9 +319,10 @@ async def test_cancelled_folder_picker_is_owned_and_terminated(
         started.set()
         return process
 
-    monkeypatch.setattr(desktop.sys, "platform", "linux")
-    monkeypatch.setattr(desktop.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
-    monkeypatch.setattr(desktop.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setenv("DISPLAY", ":1")
+    monkeypatch.setattr(picker.sys, "platform", "linux")
+    monkeypatch.setattr(picker.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
+    monkeypatch.setattr(picker.asyncio, "create_subprocess_exec", spawn)
     task = asyncio.create_task(client.request("POST", "desktop-folder-choose", {}))
     try:
         await asyncio.wait_for(started.wait(), 5)
@@ -191,7 +336,7 @@ async def test_cancelled_folder_picker_is_owned_and_terminated(
             await client.close()
             await asyncio.gather(task, return_exceptions=True)
         assert children[0].returncode is not None
-        assert client._picker is None
+        assert client.folders._picker is None
     finally:
         if stop != "close_application":
             await client.close()
@@ -234,7 +379,7 @@ async def test_shutdown_drains_delayed_chooser_spawn_and_refuses_new_choosers(
 ):
     import sys
 
-    import foxlight_preservation_library.desktop as desktop
+    import foxlight_preservation_library.folder_picker as picker
     from foxlight_preservation_library.client import CoreRefused
 
     client = DesktopClient(tmp_path / "owner")
@@ -255,15 +400,20 @@ async def test_shutdown_drains_delayed_chooser_spawn_and_refuses_new_choosers(
         await release.wait()
         return process
 
-    monkeypatch.setattr(desktop.sys, "platform", "linux")
-    monkeypatch.setattr(desktop.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
-    monkeypatch.setattr(desktop.asyncio, "create_subprocess_exec", delayed)
+    monkeypatch.setenv("DISPLAY", ":1")
+    monkeypatch.setattr(picker.sys, "platform", "linux")
+    monkeypatch.setattr(picker.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
+    monkeypatch.setattr(picker.asyncio, "create_subprocess_exec", delayed)
     request = asyncio.create_task(client.request("POST", "desktop-folder-choose", {}))
     await asyncio.wait_for(started.wait(), 5)
     closing = asyncio.create_task(client.close())
     try:
         await asyncio.sleep(0)
-        assert client._closing and not closing.done() and client._picker is None
+        assert (
+            client.folders._closing
+            and not closing.done()
+            and client.folders._picker is None
+        )
         with pytest.raises(CoreRefused, match="sovereign_owner_closing"):
             await client.request("POST", "desktop-folder-choose", {})
         assert len(children) == 1
@@ -271,7 +421,7 @@ async def test_shutdown_drains_delayed_chooser_spawn_and_refuses_new_choosers(
         await asyncio.wait_for(closing, 5)
         with pytest.raises(CoreRefused, match="sovereign_owner_closing"):
             await request
-        assert children[0].returncode is not None and client._picker is None
+        assert children[0].returncode is not None and client.folders._picker is None
     finally:
         release.set()
         await asyncio.gather(request, closing, return_exceptions=True)
@@ -284,7 +434,7 @@ async def test_linux_folder_selection_keeps_unicode_and_trailing_spaces(
 ):
     import sys
 
-    import foxlight_preservation_library.desktop as desktop
+    import foxlight_preservation_library.folder_picker as picker
 
     original = asyncio.create_subprocess_exec
     client = DesktopClient(tmp_path / "owner")
@@ -298,9 +448,10 @@ async def test_linux_folder_selection_keeps_unicode_and_trailing_spaces(
             stderr=asyncio.subprocess.DEVNULL,
         )
 
-    monkeypatch.setattr(desktop.sys, "platform", "linux")
-    monkeypatch.setattr(desktop.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
-    monkeypatch.setattr(desktop.asyncio, "create_subprocess_exec", selected)
+    monkeypatch.setenv("DISPLAY", ":1")
+    monkeypatch.setattr(picker.sys, "platform", "linux")
+    monkeypatch.setattr(picker.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
+    monkeypatch.setattr(picker.asyncio, "create_subprocess_exec", selected)
     try:
         reply = await client.request("POST", "desktop-folder-choose", {})
         assert reply["path"] == "/controlled/備份  /Sovereign Backups"
@@ -403,7 +554,7 @@ async def test_bucket_contents_is_an_allowed_control(tmp_path):
 async def test_macos_folder_choice_comes_from_the_system_dialog(tmp_path, monkeypatch):
     import sys
 
-    import foxlight_preservation_library.desktop as desktop
+    import foxlight_preservation_library.folder_picker as picker
 
     client = DesktopClient(tmp_path / "owner")
     original = asyncio.create_subprocess_exec
@@ -421,11 +572,11 @@ async def test_macos_folder_choice_comes_from_the_system_dialog(tmp_path, monkey
             stderr=asyncio.subprocess.DEVNULL,
         )
 
-    monkeypatch.setattr(desktop.sys, "platform", "darwin")
+    monkeypatch.setattr(picker.sys, "platform", "darwin")
     osascript = tmp_path / "osascript"
     osascript.write_text("")
-    monkeypatch.setattr(desktop, "OSASCRIPT", osascript)
-    monkeypatch.setattr(desktop.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(picker, "OSASCRIPT", osascript)
+    monkeypatch.setattr(picker.asyncio, "create_subprocess_exec", spawn)
     try:
         chosen = await client.request("POST", "desktop-library-folder-choose", {})
         assert chosen == {"path": "/Volumes/Models/Sovereign Library"}
@@ -439,11 +590,23 @@ async def test_macos_folder_choice_comes_from_the_system_dialog(tmp_path, monkey
     assert "choose folder with prompt" in commands[0][-1]
 
 
-def test_without_a_system_dialog_the_path_is_typed(monkeypatch):
-    import foxlight_preservation_library.desktop as desktop
+def test_zenity_needs_an_active_display(monkeypatch):
+    import foxlight_preservation_library.folder_picker as picker
 
-    monkeypatch.setattr(desktop.sys, "platform", "win32")
-    assert desktop._folder_picker("Choose") is None
+    monkeypatch.setattr(picker.sys, "platform", "linux")
+    monkeypatch.setattr(picker.shutil, "which", lambda *a, **kw: "/usr/bin/zenity")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert picker._folder_picker("Choose") is None
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    assert picker._folder_picker("Choose") is not None
+
+
+def test_without_a_system_dialog_the_path_is_typed(monkeypatch):
+    import foxlight_preservation_library.folder_picker as picker
+
+    monkeypatch.setattr(picker.sys, "platform", "win32")
+    assert picker._folder_picker("Choose") is None
 
 
 def test_reveal_directory_uses_startfile_on_windows(tmp_path, monkeypatch):
@@ -542,6 +705,7 @@ async def test_server_allows_large_review_responses_and_surfaces_put_refusals(
     server = LibraryServer(None, client, asyncio.get_running_loop())
     server.start()
     try:
+        repositories = [f"publisher/model-version-{i:04d}" for i in range(2500)]
         big_files = [
             {"path": f"shard-{i:04d}.safetensors", "size": 1024} for i in range(4000)
         ]
@@ -551,6 +715,8 @@ async def test_server_allows_large_review_responses_and_surfaces_put_refusals(
             lambda action, _body: (
                 {"files": big_files}
                 if action == "hub-review"
+                else {"organization_repositories": repositories}
+                if action == "pirate-face-search"
                 else {"blob": "x" * 150_000}
             ),
         )
@@ -567,6 +733,15 @@ async def test_server_allows_large_review_responses_and_surfaces_put_refusals(
             )
             assert ok.status_code == 200
             assert len(ok.json()["files"]) == 4000
+
+            listing = await browser.post(
+                server.url + "api/desktop-pirate-face-search",
+                json={"query": "publisher", "listing": "organization"},
+                headers={"X-Preservation-Action": "operator"},
+            )
+            assert listing.status_code == 200
+            assert len(listing.content) > 65536
+            assert listing.json()["organization_repositories"] == repositories
 
             too_big = await browser.post(
                 server.url + "api/desktop-search",
@@ -588,4 +763,155 @@ async def test_server_allows_large_review_responses_and_surfaces_put_refusals(
             assert bad_put.json()["error"] == "invalid_upload"
     finally:
         server.close()
+        await client.close()
+
+
+async def test_peer_controls_change_only_the_selected_network(tmp_path):
+    client = DesktopClient(tmp_path / "owner")
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            for name, field, value in [
+                ("pirate-face", "pirate_face_swarm", True),
+                ("sovereign", "sovereign_swarm", True),
+                ("pirate-face", "pirate_face_swarm", False),
+            ]:
+                response = await browser.post(
+                    server.url + f"api/desktop-{name}-swarm",
+                    json={"enabled": value},
+                    headers={"X-Preservation-Action": "operator"},
+                )
+                assert response.status_code == 200
+                assert response.json() == {field: value}
+            state = client.owner.read()
+            assert state["sovereign_swarm"] is True
+            assert state["pirate_face_swarm"] is False
+            assert state["pirate_face_search"] is False
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()
+
+
+async def test_openface_sharing_is_a_separate_operator_only_control(tmp_path):
+    client = DesktopClient(tmp_path / "owner")
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            headers = {"X-Preservation-Action": "operator"}
+            base = server.url + "api/desktop-community-"
+            report = await browser.post(base + "read", json={}, headers=headers)
+            assert report.json()["openface_sharing"]["choices"] == []
+            for action in ("models", "review", "approve", "files", "stop", "stop-all"):
+                url = base + "openface-" + action
+                assert (await browser.post(url, json={})).status_code == 400
+                response = await browser.post(url, json={}, headers=headers)
+                assert response.status_code == 409
+                assert response.json()["error"] in {
+                    "community_consent_required",
+                    "openface_sharing_not_enabled",
+                }
+            assert not (client.owner.home / "sharing/community/mirror").exists()
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()
+
+
+async def test_skulk_operations_are_local_ticket_controls_only(tmp_path):
+    import json
+
+    actions = []
+
+    def transport(payload):
+        actions.append(json.loads(payload)["action"])
+        return b'{"state":"running","version":"sovereign.skulk.v1"}'
+
+    client = DesktopClient(tmp_path / "owner", skulk_transport=transport)
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            headers = {"X-Preservation-Action": "operator"}
+            url = server.url + "api/desktop-skulk"
+            body = {"action": "place", "operation_id": "1" * 64}
+            assert (await browser.post(url, json=body)).status_code == 400
+            assert (
+                await browser.post(
+                    url,
+                    json=body,
+                    headers={**headers, "Origin": "https://invalid.example"},
+                )
+            ).status_code == 403
+            assert (await browser.post(url, json=body, headers=headers)).json() == {
+                "state": "expired"
+            }
+            assert actions == []
+            status = await browser.post(
+                server.url + "api/desktop-runtimes-detect", json={}, headers=headers
+            )
+            assert status.json()["skulk"] == {"state": "running"}
+            assert actions == ["hello"]
+            for control, data in (
+                ("skulk-permission", {"enabled": True}),
+                ("skulk-start", {"copy_id": "a" * 64, "manifest_id": "b" * 64}),
+            ):
+                endpoint = server.url + "api/desktop-" + control
+                assert (await browser.post(endpoint, json=data)).status_code == 400
+                assert (
+                    await browser.post(
+                        endpoint,
+                        json=data,
+                        headers={**headers, "Origin": "https://invalid.example"},
+                    )
+                ).status_code == 403
+            assert client.owner.read()["skulk_start"] is False
+            assert actions == ["hello"]
+    finally:
+        await asyncio.to_thread(server.close)
+        await client.close()
+
+
+async def test_browse_permission_requires_operator_and_can_be_narrowed(tmp_path):
+    client = DesktopClient(tmp_path / "owner")
+    server = LibraryServer(None, client, asyncio.get_running_loop())
+    server.start()
+    try:
+        async with httpx.AsyncClient(trust_env=False) as browser:
+            url = server.url + "api/desktop-browse-sources"
+            state = server.url + "api/library?offset=0"
+            grant = {"choice": "all"}
+            headers = {"X-Preservation-Action": "operator"}
+            assert (await browser.get(state)).json()["source_choice_pending"]
+            assert (await browser.post(url, json=grant)).status_code == 400
+            assert (
+                await browser.post(
+                    url,
+                    json=grant,
+                    headers={**headers, "Origin": "https://attacker.invalid"},
+                )
+            ).status_code == 403
+            assert (await browser.post(url, json=grant, headers=headers)).is_success
+            page = (await browser.get(state)).json()
+            assert (
+                page["pirate_face_tracker"]
+                and page["openface_tracker"]
+                and page["sovereign_swarm"]
+            )
+            assert not page["source_choice_pending"]
+            assert (
+                await browser.post(
+                    server.url + "api/desktop-pirate-face-tracker",
+                    json={"enabled": False},
+                    headers=headers,
+                )
+            ).is_success
+            page = (await browser.get(state)).json()
+            assert (
+                not page["pirate_face_tracker"]
+                and page["pirate_face_swarm"]
+                and page["openface_tracker"]
+            )
+    finally:
+        await asyncio.to_thread(server.close)
         await client.close()

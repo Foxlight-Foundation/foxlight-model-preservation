@@ -1,11 +1,12 @@
 [project]
 name = "foxlight-model-preservation"
-version = "0.41.0"
+version = "1.1.2"
 description = "Portable signed model bundles and receive-only mirror downloads"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = [
+    "foxlight-card-compiler @ https://wheels.foxlight.ai/wheels/foxlight_card_compiler-1.0.5-py3-none-any.whl#sha256=e711464488e92a3cb2c3c6b43c8bd3a59195ed1f13e3e87b221ab1852d58dc0f",
     "cryptography>=50,<51",
     "jsonschema>=4.26,<5",
     "pydantic>=2.12,<3",
@@ -36,6 +37,9 @@ dev = [
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/foxlight_model_preservation"]

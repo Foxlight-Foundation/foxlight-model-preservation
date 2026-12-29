@@ -230,8 +230,14 @@ def test_a_held_copy_is_found_and_saved_from_mirrors(
             )
             assert plan["origin"] == "mirror"
             assert plan["holders"] == [address]  # asked first for every file
-            # The torrent the mirror lists is one more source for this copy,
-            # used only once swarm downloads are turned on.
+            assert "swarm" not in plan and "file_swarms" not in plan
+            owner.control("pirate-face-swarm", {"enabled": True})
+            owner.control("sovereign-swarm", {"enabled": True})
+            plan = owner.control(
+                "plan",
+                {"kind": "receive", "origin": "mirror", "manifest": capture.identity},
+            )
+            assert plan["peer_sources"] == ["sovereign", "pirateface"]
             assert plan["swarm"] == {"infohash": "c" * 40}
             # Sovereign's own per-file swarm for one of its files.
             assert plan["file_swarms"] == {first_file: "d" * 40}
@@ -541,3 +547,98 @@ def test_a_crawl_keeps_torrents_signed_by_the_card_key_and_finds_them_by_copy(
         server.shutdown()
         server.server_close()
         thread.join(5)
+
+
+def test_coverage_counts_a_signer_once_across_addresses_and_listings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = MirrorDirectory(tmp_path / "directory")
+    addresses = ["https://one.example", "https://two.example"]
+    item = _entry(17)
+
+    def reports():
+        key = Ed25519PrivateKey.generate()
+        return verify_holdings(issue_holdings(key, [item]), public_record(key))
+
+    shared, other = reports(), reports()
+    monkeypatch.setattr(
+        directory, "_live_holdings", lambda *_: [(addresses, 1, shared)]
+    )
+    monkeypatch.setattr(
+        directory,
+        "_read_listings",
+        lambda *_: [(None, shared, None), (None, other, None)],
+    )
+    (row,) = directory.held_models("model")
+    assert row["mirrors"] == addresses
+    assert (row["mirror_count"], row["computers"]) == (1, 1)
+    assert directory.held_counts([item.manifest]) == {item.manifest: 2}
+    assert directory.holders(item.manifest) == addresses
+
+
+def test_impact_reads_the_library_selection_before_limiting_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from foxlight_model_preservation.local_host.owner import LocalOwner
+
+    owner = LocalOwner(tmp_path / "home")
+    try:
+        directory = owner.community.directory
+        entries = [_entry(i, "common") for i in range(501)]
+        target = _entry(502, "zzz")
+        key = Ed25519PrivateKey.generate()
+        held = verify_holdings(
+            issue_holdings(key, [*entries, target]), public_record(key)
+        )
+        monkeypatch.setattr(
+            directory, "_live_holdings", lambda *_: [(["https://one.example"], 0, held)]
+        )
+        assert target.manifest not in {
+            item["manifest"] for item in directory.held_models(limit=500)
+        }
+        local = SimpleNamespace(copy_id="c" * 64, manifest_id="d" * 64, size_bytes=42)
+        monkeypatch.setattr(owner, "_journal", SimpleNamespace(copies=[local]))
+        monkeypatch.setattr(
+            owner.community,
+            "read",
+            lambda *_: {
+                "copies": [
+                    {"copy_id": local.copy_id, "public_manifest_id": target.manifest}
+                ]
+            },
+        )
+        summary = owner.control("impact-read", {})
+        assert summary["by_copy"][local.copy_id]["copies_seen"] == 1
+        assert summary["checked_models"] == 1
+    finally:
+        owner.close()
+
+
+def test_held_model_ranking_precedes_the_mirror_limit(tmp_path: Path) -> None:
+    from foxlight_model_preservation.mirror_directory import _objects_name  # noqa: PLC2701
+    from foxlight_model_preservation.storage import atomic_bytes, directory
+
+    client = MirrorDirectory(tmp_path / "client")
+    key = Ed25519PrivateKey.generate()
+    entries = [
+        _entry(1, "A picture (Qwen encoder)"),
+        _entry(2, "Distill-Qwen").model_copy(
+            update={"origin_repository": "demo/Distill-Qwen"}
+        ),
+        _entry(3, "Qwen3").model_copy(update={"origin_repository": "demo/Qwen3"}),
+    ]
+    client.ingest(
+        [issue_card(key, ("https://first.example",), {r.manifest for r in entries})]
+    )
+    with directory(tmp_path / "client" / "holdings", create=True) as root:
+        atomic_bytes(
+            root, _objects_name(public_record(key).key_id), issue_holdings(key, entries)
+        )
+    assert client.held_models("QWEN", limit=1)[0]["manifest"] == entries[2].manifest
+    assert [item["search_match"] for item in client.held_models("qwen")] == [
+        "prefix",
+        "contains",
+        "component",
+    ]

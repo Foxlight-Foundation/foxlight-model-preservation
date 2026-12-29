@@ -17,11 +17,24 @@ rebuilding or signing them. Developer ID signing, Apple notarization and an
 installed-app journey remain separate checks. A locally passing Gatekeeper
 check does not establish clean-host acceptance, model compatibility or anonymity.
 
-The build27 recipe pairs the authenticated public core 0.41.0 / Library 0.38.0
-cohort. Library 0.38.0 is a maintenance update for the desktop: its user-facing
-features are unchanged from the previous recipe (the new Library page names the
-model-store host when it is opened inside Skulk on another node, and the managed
-capability gained Windows support); native signing and notarization remain separate gates.
+**Sovereign 1.1.10 for Mac (build 44)** packages Library 1.1.10 and
+Core 1.1.2. This release restores support for newer OpenFace archives with
+nested folders and larger pieces. Find searches Hugging Face, Pirate Face, OpenFace and
+Foxlight listings together and loads more as you scroll. Library shows your
+saved copies, and you can keep it on another drive. Sharing gathers what you
+share in one place and stays off until you turn it on. The
+[publication record](../desktop/macos/releases/1.1.10-build44.json) binds
+the signed, stapled containers to the accepted app. Use the
+[build 44 release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.1.10-build44)
+once its downloads and verification files are public.
+
+## Earlier builds
+
+Build 28 (Sovereign 1.0.0) packages Library 0.38.1 and Core 0.41.1. Its
+[publication record](../desktop/macos/releases/1.0.0-build28.json) and
+[release](https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/tag/sovereign-macos-v1.0.0-build28)
+remain unchanged.
+
 Build 26 pairs the authenticated public core 0.41.0 / Library 0.37.0
 cohort with universal paste-anything intake, zero-copy local runtime discovery
 and adoption, explicit **Use this model** runtime handoffs (Skulk first),
@@ -86,7 +99,7 @@ still requires the separate workflow below; a reviewed record is not publication
 
 ## Public download verification
 
-Native releases use a separate `sovereign-macos-vVERSION-buildN` pre-release.
+Native releases use a separate `sovereign-macos-vVERSION-buildN` tag.
 The workflow is explicit: a reviewed recipe alone does not mean its release has
 been published. Download the DMG or ZIP and the neighboring `SHA256SUMS`,
 `native-release.json`, `verification.json` and
@@ -94,8 +107,8 @@ been published. Download the DMG or ZIP and the neighboring `SHA256SUMS`,
 download against its checksum, then authenticate it with GitHub CLI:
 
 ```sh
-PUBLISHER_TAG=sovereign-macos-publisher-v0.1.0-build26
-FILE=Sovereign-0.1.0-macos-arm64.dmg
+PUBLISHER_TAG=sovereign-macos-publisher-v1.1.10-build44
+FILE=Sovereign-1.1.10-macos-arm64.dmg
 shasum -a 256 "$FILE"  # compare the corresponding line in SHA256SUMS
 gh attestation verify "$FILE" \
   --repo Foxlight-Foundation/foxlight-model-preservation \
@@ -113,7 +126,7 @@ asserts **verification of existing files**, not native build provenance. It
 records the exact host, performed checks and qualification limits; inspect those
 claims along with the [software trust limits](releases.md#what-a-pass-establishes).
 Retain the bundle and trusted roots for [offline verification](releases.md#keep-offline-evidence).
-The release uses `sovereign-macos-v0.1.0-build26` at the exact binary recipe
+The release uses `sovereign-macos-v1.1.10-build44` at the exact binary recipe
 revision. Its separate immutable publisher tag identifies the reviewed verification
 workflow. Neither tag asserts a native rebuild in the public workflow.
 
@@ -126,11 +139,11 @@ button keeps the journey available later. Existing saved copies reopen in Librar
 A retained kit can be restored without Skulk or the original registry. A new capture
 key still requires explicit trust acceptance; software signing grants no model authority.
 
-The build26 manifest pins both final containers, Developer ID team `ZP9J3449GF`
+The build 44 manifest pins both containers, Developer ID team `ZP9J3449GF`
 and certificate fingerprint `A148825F0E5B1F0F29C7A314129AB6D090EF9FF5`.
-The exact accepted build 26 app was stapled, Gatekeeper-validated and checked on
-the operator Mac (macOS 26.7.3) through its own bundled runtime (core 0.41.0,
-Library 0.37.0, libtorrent 2.0.14). The installed-app **Help keep models
+Both containers passed Apple ticket and Gatekeeper validation. The bundled
+CLI restored six files in an offline test and rejected a tampered copy.
+The installed-app **Help keep models
 available** sharing lifecycle check was last run on build 23 on macOS 26.7.3;
 public DHT and Nostr announcement, cloud bucket mirrors, receiving through
 discovered mirrors and reachability from other networks are covered by the core
@@ -157,7 +170,7 @@ After verifying and extracting the Library archive into `software`, prepare the
 wheelhouse on the target architecture:
 
 ```sh
-python -m pip download --only-binary=:all: --require-hashes \
+python -m pip download --no-deps --only-binary=:all: --require-hashes \
   --platform macosx_14_0_arm64 --python-version 3.13 \
   --implementation cp --abi cp313 \
   --find-links software --dest wheelhouse \

@@ -6,11 +6,14 @@ catalog bytes and proof roles are retained for independent offline verification.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import sys
+import threading
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -31,6 +34,7 @@ from ..registry_proof import (
     registry_root_version,
     verify_registry_proof,
 )
+from ..search_rank import MATCH_ORDER, registry_match
 from ..signing import digest, encode_record, strict_json
 from ..storage import atomic_bytes, directory, read_metadata
 from ..transfer import MirrorHTTPError, TransferPolicy, response
@@ -144,6 +148,86 @@ def result_order(
     )
 
 
+def _include_quantizations(
+    page: list[dict[str, JsonValue]],
+    remaining: list[dict[str, JsonValue]],
+    budget: int,
+) -> None:
+    """Expose later ready choices without paging through unrelated models.
+
+    Only signed card IDs and display fields travel with the first matching
+    listing. Keep the original rows, order, offsets and response bound intact.
+    """
+
+    def group(row: dict[str, JsonValue]) -> tuple[str, ...] | None:
+        details = row.get("details")
+        repository = details.get("repository") if isinstance(details, dict) else None
+        if not repository or not row.get("quantization"):
+            return None
+        return (
+            str(repository),
+            str(row["format"]),
+            str(row.get("search_match")),
+            str(row["workloads"]),
+        )
+
+    visible: dict[tuple[str, ...], dict[str, JsonValue]] = {}
+    for row in page:
+        if (key := group(row)) is not None:
+            visible.setdefault(key, row)
+    if not visible:
+        return
+    for row in remaining:
+        if row["download_support"] != "ready":
+            continue
+        key = group(row)
+        if key is None or key not in visible:
+            continue
+        first = visible[key]
+        choice = {
+            k: row[k]
+            for k in ("card_id", "quantization", "size_bytes", "complete_file_map")
+        }
+        size = len(json.dumps(choice, separators=(",", ":"))) + 1
+        if "quantization_choices" not in first:
+            size += len(',"quantization_choices":[]')
+        if size > budget:
+            break
+        budget -= size
+        choices = cast(list[JsonValue], first.setdefault("quantization_choices", []))
+        choices.append(choice)
+
+
+@dataclass(frozen=True)
+class _Accepted:
+    """One catalog that passed every check, with the exact bytes it was read from."""
+
+    raw: bytes
+    encoded_proof: bytes
+    proof: RegistryProof
+    cards: tuple[ModelCardEnvelope, ...]
+
+
+@dataclass(frozen=True)
+class _Listing:
+    """What search needs from one card, independent of any query."""
+
+    card: ModelCardEnvelope
+    details: dict[str, JsonValue]
+    words: str
+    claims: JsonValue
+    row: dict[str, JsonValue]
+
+
+@dataclass(frozen=True)
+class _Listings:
+    """Prepared listings, with the exact inputs they were built from."""
+
+    accepted: _Accepted
+    licences: dict[str, str]
+    items: tuple[_Listing, ...]
+
+
 class RegistryCatalog:
     """One optional preset with authenticated updates and retained offline browse."""
 
@@ -164,13 +248,28 @@ class RegistryCatalog:
             self.known_roots = ()
             self.anchor = self.bootstrap = anchor
         self.endpoint = endpoint
+        # Checking a complete catalog takes seconds on a small computer, and
+        # Find searches on every change of the query. Each read still compares
+        # the retained files' bytes; only unchanged bytes reuse earlier work.
+        self._reuse = threading.RLock()
+        self._accepted: _Accepted | None = None
+        self._listings: _Listings | None = None
         with directory(cache, create=True):
             pass
+
+    def refresh_due(self) -> bool:
+        """The accepted pointer is replaced only after a verified catalog update."""
+        with directory(self.cache) as root:
+            try:
+                accepted = safefs.stat_at(root, "accepted.json").st_mtime
+            except FileNotFoundError:
+                return True
+        return time.time() - accepted > 24 * 60 * 60
 
     def refresh(
         self, *, control: OperationControl | None = None
     ) -> dict[str, JsonValue]:
-        """Explicitly update metadata; keep the last accepted snapshot on failure."""
+        """Update metadata; keep the last accepted snapshot on failure."""
         metadata = self.cache / "metadata"
         targets = self.cache / "targets"
         with directory(metadata, create=True) as root:
@@ -352,33 +451,47 @@ class RegistryCatalog:
 
     def snapshot(self, identity: str | None = None) -> tuple[bytes, RegistryProof]:
         """Load an accepted exact snapshot without contacting the registry."""
-        with directory(self.cache) as root:
-            if identity is None:
-                selected = strict_json(read_metadata(root, "accepted.json"))
-                if not isinstance(selected, dict):
-                    raise PreservationError("invalid registry cache")
-                identity = str(selected.get("catalog_id"))
-            if not re.fullmatch(r"[0-9a-f]{64}", identity):
-                raise PreservationError("invalid catalog identity")
-            raw = read_metadata(root, "catalogs/" + identity + ".json")
-            proof = RegistryProof.model_validate_json(
-                read_metadata(root, "proofs/" + identity + ".json")
+        accepted = self._load(identity)
+        return accepted.raw, accepted.proof
+
+    def _load(self, identity: str | None = None) -> _Accepted:
+        """Authenticate the retained files, or reuse that work for the same bytes."""
+        with self._reuse:
+            with directory(self.cache) as root:
+                if identity is None:
+                    selected = strict_json(read_metadata(root, "accepted.json"))
+                    if not isinstance(selected, dict):
+                        raise PreservationError("invalid registry cache")
+                    identity = str(selected.get("catalog_id"))
+                if not re.fullmatch(r"[0-9a-f]{64}", identity):
+                    raise PreservationError("invalid catalog identity")
+                raw = read_metadata(root, "catalogs/" + identity + ".json")
+                encoded = read_metadata(root, "proofs/" + identity + ".json")
+            known = self._accepted
+            if (
+                known is not None
+                and known.raw == raw
+                and known.encoded_proof == encoded
+                and digest(raw) == identity
+            ):
+                return known
+            proof = RegistryProof.model_validate_json(encoded)
+            if digest(raw) != identity:
+                raise PreservationError("registry cache changed")
+            cards = self._cards(raw)
+            if not cards:
+                raise PreservationError("registry cache contains no supported cards")
+            verified = verify_registry_proof(
+                encode_record(proof),
+                self.anchor,
+                cards[0].card_id,
+                mode="historical",
+                known_roots=self.known_roots,
             )
-        if digest(raw) != identity:
-            raise PreservationError("registry cache changed")
-        cards = self._cards(raw)
-        if not cards:
-            raise PreservationError("registry cache contains no supported cards")
-        verified = verify_registry_proof(
-            encode_record(proof),
-            self.anchor,
-            cards[0].card_id,
-            mode="historical",
-            known_roots=self.known_roots,
-        )
-        if verified.report.target_sha256 != identity:
-            raise PreservationError("registry cache proof changed")
-        return raw, proof
+            if verified.report.target_sha256 != identity:
+                raise PreservationError("registry cache proof changed")
+            self._accepted = _Accepted(raw, encoded, proof, cards)
+            return self._accepted
 
     def select(
         self, identity: str, card_id: str
@@ -428,89 +541,73 @@ class RegistryCatalog:
             known_roots=self.known_roots,
         )
 
-    def search(
-        self,
-        query: str = "",
-        offset: int = 0,
-        purpose: str = "",
-        ready_only: bool = False,
-    ) -> dict[str, JsonValue]:
-        """Search accepted local data only; queries never go to suppliers."""
-        try:
-            raw, proof = self.snapshot()
-        except FileNotFoundError:
-            return {"catalog_id": None, "results": [], "total": 0, "next_offset": None}
-        rows: list[dict[str, JsonValue]] = []
-        terms = query.casefold().split()
-        parsed = strict_json(raw)
-        captured_metadata = (
-            parsed.get("card_metadata") if isinstance(parsed, dict) else None
-        )
-        licences = self.licences(digest(raw))
-        for card in self._cards(raw):
-            from .presentation import card_summary, search_words
-            from .selection import check_companions, registry_file_map, registry_recipe
+    def _prepared(self) -> _Listings:
+        """Describe every accepted card once for each exact catalog and licence set."""
+        from .presentation import card_summary, search_words
+        from .selection import hub_listing_files, registry_file_map, registry_recipe
 
-            # Display the same selected base-origin paths as download review.
-            # Unsupported selections remain browsable with their original map.
-            try:
-                selected = registry_file_map(card)
-            except PreservationError:
-                selected = None
-
-            metadata = (
-                captured_metadata.get(card.card_id)
-                if isinstance(captured_metadata, dict)
-                else None
+        with self._reuse:
+            accepted = self._load()
+            licences = self.licences(digest(accepted.raw))
+            known = self._listings
+            if (
+                known is not None
+                and known.accepted is accepted
+                and known.licences == licences
+            ):
+                return known
+            parsed = strict_json(accepted.raw)
+            captured_metadata = (
+                parsed.get("card_metadata") if isinstance(parsed, dict) else None
             )
-            metadata = with_licence(
-                metadata if isinstance(metadata, dict) else None,
-                licences.get(card.card_id),
-            )
-            details = card_summary(
-                card,
-                metadata=metadata if isinstance(metadata, dict) else None,
-                selected_files=(
-                    path
-                    for repository, revision, path in selected
-                    if (repository, revision)
-                    == (card.artifact.repository, card.artifact.revision)
+            items: list[_Listing] = []
+            for card in accepted.cards:
+                # Display the same selected base-origin paths as download review.
+                # Unsupported selections remain browsable with their original map.
+                try:
+                    selected = registry_file_map(card)
+                except PreservationError:
+                    selected = None
+                captured = (
+                    captured_metadata.get(card.card_id)
+                    if isinstance(captured_metadata, dict)
+                    else None
                 )
-                if selected is not None
-                else None,
-            )
-            if purpose and purpose not in cast(list[str], details.get("purposes", [])):
-                continue
-            haystack = (
-                identity_json(card.model_dump(mode="json")).decode()
-                + " "
-                + identity_json(metadata).decode()
-                + " "
-                + search_words(details)
-            ).casefold()
-            if not all(term in haystack for term in terms):
-                continue
-            bundle = card.artifact.bundle
-            tasks = details.get("workloads", [])
-            file_list = "registry"
-            try:
-                registry_recipe(card, proof)
-                support = "ready"
-            except PreservationError as error:
-                support = str(error)
-                # A listing without its own file list is saved from the exact
-                # revision it pins, with Hugging Face's list for that commit.
-                if support == "complete_signed_file_map_required" and not card.card.get(
-                    "image"
-                ):
-                    try:
-                        # Declared companions must be in this one repository.
-                        check_companions(card, None)
-                        support, file_list = "ready", "huggingface"
-                    except PreservationError as companion:
-                        support = str(companion)
-            rows.append(
-                {
+                metadata = with_licence(
+                    captured if isinstance(captured, dict) else None,
+                    licences.get(card.card_id),
+                )
+                details = card_summary(
+                    card,
+                    metadata=metadata,
+                    selected_files=(
+                        path
+                        for repository, revision, path in selected
+                        if (repository, revision)
+                        == (card.artifact.repository, card.artifact.revision)
+                    )
+                    if selected is not None
+                    else None,
+                )
+                bundle = card.artifact.bundle
+                file_list = "registry"
+                try:
+                    registry_recipe(card, accepted.proof)
+                    support = "ready"
+                except PreservationError as error:
+                    support = str(error)
+                    # Missing lists and small Git blobs need a pinned Hub review.
+                    if (
+                        support == "complete_signed_file_map_required"
+                        and not card.card.get("image")
+                    ):
+                        try:
+                            # Declared companions must be in this one repository.
+                            hub_listing_files(card)
+                            support, file_list = "ready", "huggingface"
+                        except PreservationError as companion:
+                            support = str(companion)
+                row: dict[str, JsonValue] = {
                     "card_id": card.card_id,
                     "name": card.artifact.repository.rsplit("/", 1)[-1].replace(
                         "-", " "
@@ -532,7 +629,7 @@ class RegistryCatalog:
                     else bundle.download_size
                     if bundle
                     else _storage_size(card.card),
-                    "workloads": tasks,
+                    "workloads": details.get("workloads", []),
                     "complete_file_map": bool(bundle)
                     and all(
                         file.object_id is not None
@@ -542,9 +639,51 @@ class RegistryCatalog:
                     if bundle
                     else False,
                 }
-            )
+                claims = metadata.get("capability_claims") if metadata else None
+                items.append(
+                    _Listing(card, details, search_words(details), claims, row)
+                )
+            self._listings = _Listings(accepted, licences, tuple(items))
+            return self._listings
+
+    def search(
+        self,
+        query: str = "",
+        offset: int = 0,
+        purpose: str = "",
+        ready_only: bool = False,
+    ) -> dict[str, JsonValue]:
+        """Search accepted local data only; queries never go to suppliers."""
+        try:
+            prepared = self._prepared()
+        except FileNotFoundError:
+            return {"catalog_id": None, "results": [], "total": 0, "next_offset": None}
+        raw, proof = prepared.accepted.raw, prepared.accepted.proof
+        rows: list[dict[str, JsonValue]] = []
+        terms = query.casefold().split()
+        for item in prepared.items:
+            if purpose and purpose not in cast(
+                list[str], item.details.get("purposes", [])
+            ):
+                continue
+            match_fields: dict[str, JsonValue] = {}
+            if terms:
+                match = registry_match(
+                    terms, item.card, item.details, item.words, item.claims
+                )
+                if match is None:
+                    continue
+                match_fields["search_match"] = match[0]
+                if match[1]:
+                    match_fields["matched_component"] = match[1]
+            rows.append({**match_fields, **item.row})
         browsing = not terms and not purpose
-        rows.sort(key=lambda row: result_order(row, browsing=browsing))
+        rows.sort(
+            key=lambda row: (
+                MATCH_ORDER.index(str(row["search_match"])) if terms else 0,
+                result_order(row, browsing=browsing),
+            )
+        )
         matching_total = len(rows)
         ready_total = sum(row["download_support"] == "ready" for row in rows)
         if ready_only:
@@ -555,8 +694,10 @@ class RegistryCatalog:
             size = len(json.dumps(row, separators=(",", ":"))) + 1
             if page_bytes + size > 58_000:
                 break
-            page.append(row)
+            # Callers own their results; the prepared listing stays unchanged.
+            page.append(copy.deepcopy(row))
             page_bytes += size
+        _include_quantizations(page, rows[offset + len(page) :], 58_000 - page_bytes)
         if not page and rows[offset:]:
             raise PreservationError("metadata_preview_too_large")
         return {

@@ -43,9 +43,15 @@ def test_corrupt_first_mirror_falls_back(capture: Capture, tmp_path: Path) -> No
     bad = corrupt / object_path(manifest.members[0].files[0].sha256)
     bad.write_bytes(b"x" * bad.stat().st_size)
     target = tmp_path / "download"
+    outcomes = []
     result = fetch(
-        capture.identity, capture.trust, (str(corrupt), str(capture.store)), target
+        capture.identity,
+        capture.trust,
+        (str(corrupt), str(capture.store)),
+        target,
+        source_outcome=lambda source, ok: outcomes.append((source, ok)),
     )
+    assert outcomes.count((str(corrupt), False)) == 1
     assert result == manifest
     assert not (target / ".seed").exists()
     verify_store(target, capture.identity, capture.trust)

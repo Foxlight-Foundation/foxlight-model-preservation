@@ -48,6 +48,8 @@ _ALIASES = {
     "thinking": ("reasoning",),
     "reasoning": ("reasoning",),
     "textreason": ("reasoning",),
+    "coding": ("coding",),
+    "programming": ("coding",),
     "code": ("coding",),
     "codegeneration": ("coding",),
     "textcode": ("coding",),

@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tomllib
+import urllib.request
 import zipfile
 from email.parser import HeaderParser
 from pathlib import Path
@@ -55,6 +56,45 @@ def check_wheel(path: Path, name: str, version: str) -> None:
         built = HeaderParser().parsestr(archive.read(members[0]).decode())
         if built["Name"] != name or built["Version"] != version:
             raise ValueError("wheel does not match the declared project/version")
+
+
+_COMPILER = re.compile(
+    r"^foxlight-card-compiler @ (https://wheels\.foxlight\.ai/wheels/"
+    r"(foxlight_card_compiler-([0-9]+\.[0-9]+\.[0-9]+)-py3-none-any\.whl))"
+    r"[ \t]*(?:\\\n)?[ \t]+--hash=sha256:([0-9a-f]{64})$",
+    re.MULTILINE,
+)
+
+
+def _bundle_compiler(text: str, destination: Path, assets: set[str]) -> str:
+    """Resolve only the public compiler into a closed, offline version pin."""
+    matches = list(_COMPILER.finditer(text))
+    if not matches:
+        return text
+    if len(matches) != 1:
+        raise ValueError("duplicate compiler dependency")
+    match = matches[0]
+    url, filename, version, expected = match.groups()
+    wheel = destination / filename
+    if assets and filename not in assets:
+        raise ValueError("inconsistent compiler versions")
+    if filename not in assets:
+        request = urllib.request.Request(  # noqa: S310 - fixed HTTPS origin
+            url, headers={"User-Agent": "Foxlight-Sovereign-Release/1"}
+        )
+        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - fixed public HTTPS origin, exact hash
+            data = response.read(16 * 1024 * 1024 + 1)
+        if len(data) > 16 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError("compiler wheel hash mismatch")
+        with wheel.open("xb") as stream:
+            stream.write(data)
+        check_wheel(wheel, "foxlight-card-compiler", version)
+        assets.add(filename)
+    elif hashlib.sha256(wheel.read_bytes()).hexdigest() != expected:
+        raise ValueError("inconsistent compiler hashes")
+    return _COMPILER.sub(
+        f"foxlight-card-compiler=={version} --hash=sha256:{expected}", text
+    )
 
 
 def generate(
@@ -127,6 +167,7 @@ def generate(
             "--extra",
             "bittorrent",
         ]
+    compiler_assets: set[str] = set()
     for filename, extra in profiles.items():
         command = [
             os.environ.get("UV_BIN", "uv"),
@@ -145,6 +186,7 @@ def generate(
         exported = subprocess.run(  # noqa: S603 - reviewed uv executable, no shell
             command, check=True, capture_output=True, text=True
         ).stdout
+        exported = _bundle_compiler(exported, destination, compiler_assets)
         check_requirements(exported)
         content = f"{name}=={version} \\\n    --hash=sha256:{wheel_hash}\n"
         if filename == "requirements-desktop.lock":
@@ -183,6 +225,7 @@ def generate(
         wheel.name,
         sdists[0].name,
         *(component["wheel"] for component in components),
+        *sorted(compiler_assets),
         *profiles,
         "INSTALL.json",
         "install.py",

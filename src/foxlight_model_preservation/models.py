@@ -167,6 +167,26 @@ class MemberLayout(Protocol):
         ...
 
 
+def check_file_paths(paths: Sequence[str]) -> None:
+    """Reject duplicate files and directory aliases among canonical paths."""
+    folded = {path.casefold() for path in paths}
+    if len(folded) != len(paths):
+        raise PreservationError("duplicate or case-colliding file paths")
+    directories: dict[str, str] = {}
+    for path in paths:
+        for parent in PurePosixPath(path).parents:
+            value = parent.as_posix()
+            previous = directories.setdefault(value.casefold(), value)
+            if previous != value:
+                raise PreservationError("case-colliding directory paths")
+        if any(
+            parent.as_posix().casefold() in folded
+            for parent in PurePosixPath(path).parents
+            if parent.as_posix() != "."
+        ):
+            raise PreservationError("file/directory path collision")
+
+
 def check_members(members: Sequence[MemberLayout], root: str) -> None:
     """Require a complete acyclic reachable member graph and unambiguous layouts."""
     by_id = {member.member_id: member for member in members}
@@ -176,22 +196,7 @@ def check_members(members: Sequence[MemberLayout], root: str) -> None:
         raise PreservationError("too many files in preservation set")
     for member in members:
         paths = [file.path for file in member.files]
-        folded = {path.casefold() for path in paths}
-        if len(set(folded)) != len(paths):
-            raise PreservationError("duplicate or case-colliding file paths")
-        directories: dict[str, str] = {}
-        for path in paths:
-            for parent in PurePosixPath(path).parents:
-                value = parent.as_posix()
-                previous = directories.setdefault(value.casefold(), value)
-                if previous != value:
-                    raise PreservationError("case-colliding directory paths")
-            if any(
-                parent.as_posix().casefold() in folded
-                for parent in PurePosixPath(path).parents
-                if parent.as_posix() != "."
-            ):
-                raise PreservationError("file/directory path collision")
+        check_file_paths(paths)
         if any(path not in paths for path in member.intake.notice_paths):
             raise PreservationError("required notice missing from declared files")
         if member.loader_root is not None and not any(

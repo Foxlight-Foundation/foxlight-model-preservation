@@ -30,8 +30,10 @@ accounts. Internal strategy, plans and operations belong in private foxlight-doc
 - Public functions/classes require useful docstrings and precise types.
 - Validate with `uv run ruff check`, `uv run ruff format --check`,
   `uv run basedpyright`, and `uv run pytest` before committing.
-- Use branches and ready PRs. Apply the Foxlight severity rubric to findings;
-  fix severity 4–5, explain and resolve lower-severity deferrals.
+- Use branches and ready PRs. Follow the [PR review loop](CONTRIBUTING.md#pull-request-review-loop)
+  after opening or updating a PR. Watch checks and reviews through completion.
+  Fix severity 4–5 findings, explain lower-severity deferrals and resolve every
+  thread. Recheck the current head and base before merging.
 - Merge only when authorized by the user or an applicable standing policy.
 - A task that uses a linked worktree owns removal after merge and verification;
   never force-remove dirty, locked or active work.

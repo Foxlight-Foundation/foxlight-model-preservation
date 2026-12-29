@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -88,32 +88,49 @@ def check_pmf_space(
 
 
 @contextmanager
-def new_pmf_tree(destination: Path, control: OperationControl) -> Generator[int]:
-    """Publish a complete new directory, refusing existing names and symlinks."""
-    with directory(destination.parent) as parent:
-        pending = ".pmf-" + uuid.uuid4().hex
-        safefs.mkdir_at(parent, pending)
+def new_pmf_tree(
+    destination: Path, control: OperationControl, *, scratch: Path | None = None
+) -> Generator[int]:
+    """Publish a complete new directory, refusing existing names and symlinks.
+
+    A download can name a fresh scratch folder on the same volume. Leave it
+    available to the existing verified recovery path if publication stops.
+    """
+    with (
+        directory(destination.parent) as parent,
+        directory(scratch.parent) if scratch else nullcontext(parent) as source,
+    ):
+        pending = scratch.name if scratch else ".pmf-" + uuid.uuid4().hex
+        if scratch and os.fstat(source).st_dev != os.fstat(parent).st_dev:
+            raise PreservationError("download staging must share the Library volume")
+        safefs.mkdir_at(source, pending)
         try:
-            descriptor = safefs.open_dir_at(parent, pending)
+            descriptor = safefs.open_dir_at(source, pending)
             try:
+                staged = safefs.identity(os.fstat(descriptor))
                 yield descriptor
                 os.fsync(descriptor)
             finally:
                 os.close(descriptor)
             control.phase("publishing")
+            if safefs.identity(safefs.stat_at(source, pending)) != staged:
+                raise PreservationError("archive staging directory changed")
             safefs.mkdir_at(parent, destination.name)
             reservation = safefs.stat_at(parent, destination.name)
             try:
-                safefs.rename_at(parent, pending, parent, destination.name)
+                safefs.rename_at(source, pending, parent, destination.name)
             except BaseException:
                 current = safefs.stat_at(parent, destination.name)
                 if safefs.identity(current) == safefs.identity(reservation):
                     safefs.rmdir_at(parent, destination.name)
                 raise
             os.fsync(parent)
+            if scratch:
+                os.fsync(source)
             control.mark_committed()
         finally:
-            safefs.remove_tree_at(parent, pending, ignore_errors=True)
+            if scratch is None:
+                safefs.remove_tree_at(parent, pending, ignore_errors=True)
 
 
 def sign_pmf_manifest(

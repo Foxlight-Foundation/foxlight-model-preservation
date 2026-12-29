@@ -28,6 +28,8 @@ Operation = Literal[
     "kit_import",
     "pirateface_lookup",
     "pirateface_import",
+    "openface_search",
+    "openface_lookup",
     "i2p_init",
     "i2p_export",
     "i2p_receive",

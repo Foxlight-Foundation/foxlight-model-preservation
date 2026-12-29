@@ -63,7 +63,7 @@ class Hub:
             def getheader(self, name, default=None):
                 return self.headers.get(name, default)
 
-            def read(self, size=-1):
+            def read1(self, size=-1):
                 if self.limit is not None and self.tell() >= self.limit:
                     raise ConnectionResetError("dropped")
                 if self.limit is not None:

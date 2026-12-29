@@ -23,7 +23,7 @@ from pydantic import JsonValue
 if TYPE_CHECKING:
     from skulk_capability_sdk.contracts import Startup
 
-from .client import CoreClient, CoreRefused
+from .client import FIND_TIMEOUTS, CoreClient, CoreRefused
 from .compatibility import check_core
 from .contracts import (
     DefaultStorageInput,
@@ -36,6 +36,9 @@ from .contracts import (
     SharingReferenceInput,
 )
 from .discovery import discovery_control
+from .library_host import LIBRARY_CREATE_TIMEOUT, LibraryPlacement, library_control
+from .managed_openface import SCHEMA as OPENFACE_SCHEMA
+from .managed_openface import managed_openface
 from .mirrors import mirror_control, prepared_mirror_kit
 from .sharing_switch import ShareSwitch, share_control
 from .terms import accepted_terms, with_terms
@@ -58,15 +61,22 @@ STATIC_ASSETS: Final[dict[str, str | None]] = {
     "THIRD_PARTY_NOTICES.txt": None,
     "LICENSE.txt": None,
 }
-#: Read-only desktop reviews that may list hundreds of repository files or copies.
+#: Bounded file and copy lists that may exceed the ordinary response size.
 LARGE_CONTROL_ACTIONS: Final[frozenset[str]] = frozenset(
     {
+        "mirror-openface",
+        "desktop-find-page",
         "desktop-plan",
         "desktop-adopt-discover",
         "desktop-adopt-review",
         "desktop-hub-review",
+        "desktop-pirate-face-search",
         "desktop-pirate-face-review",
+        "desktop-openface-link",
+        "desktop-openface-review",
         "desktop-community-read",
+        "desktop-community-openface-files",
+        "desktop-community-openface-review",
         "desktop-held-search",
         "desktop-hf-mirror-review",
         "desktop-collection-plan",
@@ -81,6 +91,9 @@ STATIC_ASSET_LIMIT: Final = 2 * 1024 * 1024
 # requests (about 45 s) and keychain calls (30 s each), so the page waits for
 # the real outcome rather than reporting a failure while the check continues.
 CONTROL_TIMEOUTS: Final[dict[str, float]] = {
+    "folder-choose": 630,
+    "library-choose": 630,
+    "library-create": LIBRARY_CREATE_TIMEOUT + 5,
     "desktop-folder-choose": 610,
     "desktop-library-folder-choose": 610,
     "desktop-adopt-folder-choose": 610,
@@ -99,6 +112,12 @@ CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     "desktop-impact-read": 30,
     "desktop-runtimes-detect": 15,
     "desktop-runtime-handoff": 300,
+    "desktop-skulk": 300,
+    "managed-use-review": 100,
+    "managed-use-place": 100,
+    "managed-use-status": 100,
+    "desktop-skulk-permission": 15,
+    "desktop-skulk-start": 90,
     "desktop-car-export": 30,
     "desktop-hf-mirror-review": 120,
     "desktop-hf-mirror-publish": 30,
@@ -112,20 +131,24 @@ CONTROL_TIMEOUTS: Final[dict[str, float]] = {
     # Hugging Face search and review make bounded Hub requests; a Hub save plan
     # also fetches the commit's small files to hash them before any download.
     "desktop-hub-search": 30,
-    # Discovering community mirrors reads bounded documents (about 60 s).
-    "desktop-held-refresh": 90,
+    **{"desktop-" + name: seconds for name, seconds in FIND_TIMEOUTS.items()},
     "desktop-held-search": 30,
     "desktop-hub-review": 30,
     # Pirate Face search and review make bounded requests to pirateface.co;
     # a review also fetches the model's torrent file.
+    "desktop-openface-search": 35,
+    "desktop-openface-link": 35,
+    "desktop-openface-review": 35,
+    "desktop-community-openface-approve": 60,
+    "desktop-community-openface-files": 35,
+    "desktop-community-openface-review": 35,
     "desktop-pirate-face-search": 30,
-    "desktop-pirate-face-review": 60,
     "desktop-pirate-face-rescue": 30,
     # Checking a token with Hugging Face, then keychain writes (30 s each).
     "desktop-hub-token-set": 120,
     "desktop-hub-token-remove": 60,
-    "desktop-plan": 120,
     # Reviewing every public copy's signed terms can take several Core reads.
+    "mirror-openface": 60,
     "mirror-share-review": 60,
     "mirror-share-stop": 60,
 }
@@ -199,6 +222,8 @@ class LibraryServer:
         self.threads: list[threading.Thread] = []
         self.static = files("foxlight_preservation_library").joinpath("static")
         self.sharing = ShareSwitch(client)
+        self._openface_available = False
+        self._find_available = False
 
     def _bind_hosts(self) -> tuple[str, ...]:
         if self.startup is None:
@@ -257,10 +282,75 @@ class LibraryServer:
         self, action: str, body: dict[str, JsonValue]
     ) -> dict[str, JsonValue]:
         """Allow exact UI controls; only explicit folder review accepts a host path."""
+        if action in {
+            "library-drives",
+            "library-review",
+            "library-choose",
+            "library-create",
+        }:
+            if self.startup is None:
+                raise CoreRefused("direct_operator_required")
+            return await library_control(
+                self.client.http, self.client.folders, action, body
+            )
+        if action in {"managed-use-review", "managed-use-place", "managed-use-status"}:
+            if not self._find_available:
+                raise CoreRefused("placement_update_required")
+            return await self.client.placement(
+                action.removeprefix("managed-use-"), body
+            )
         if action.startswith("desktop-"):
+            if self._find_available:
+                control = action.removeprefix("desktop-")
+                if control not in {
+                    "find-page",
+                    "search",
+                    "refresh",
+                    "copy-search",
+                    "resolve-input",
+                    "hub-consent",
+                    "hub-search",
+                    "hub-review",
+                    "pirate-face-consent",
+                    "pirate-face-search",
+                    "pirate-face-review",
+                    "pirate-face-swarm",
+                    "pirate-face-rescue",
+                    "sovereign-swarm",
+                    "held-search",
+                    "held-refresh",
+                    "openface-search",
+                    "openface-review",
+                    "openface-link",
+                    "openface-source",
+                    "openface-swarm",
+                    "openface-tracker",
+                    "pirate-face-tracker",
+                    "browse-sources",
+                    "openface-cancel",
+                    "plan",
+                    "start",
+                    "cancel",
+                    "job-read",
+                }:
+                    raise CoreRefused("operator_screen_required")
+                return await self.client.request(
+                    "POST",
+                    "find",
+                    {
+                        "schema_version": "sovereign.find.v1",
+                        "owner_id": self.client.discovery_owner_id,
+                        "action": control,
+                        "input": body,
+                    },
+                )
             if self.startup is not None:
                 raise CoreRefused("operator_screen_required")
             return await self.client.request("POST", action, body)
+        if action == "mirror-openface":
+            if not self._openface_available:
+                raise CoreRefused("core_upgrade_required")
+            return await managed_openface(self.client, body)
         if action in {
             "mirror-copy-review",
             "mirror-read",
@@ -276,7 +366,13 @@ class LibraryServer:
             "mirror-recover",
             "mirror-kit-remove",
         }:
-            return await mirror_control(self.client, action, body)
+            result = await mirror_control(self.client, action, body)
+            if action == "mirror-read" and body.get("offset", 0) == 0:
+                # Interface discovery only. The owner rechecks every permission.
+                self._openface_available = (
+                    result.get("openface_sharing") == OPENFACE_SCHEMA
+                )
+            return result
         if action in {
             "mirror-share-read",
             "mirror-share-review",
@@ -300,6 +396,10 @@ class LibraryServer:
             "source-remove",
         }:
             return await discovery_control(self.client, action, body)
+        if action == "folder-choose":
+            if body:
+                raise CoreRefused("invalid_control")
+            return await self.client.choose_storage_folder()
         if action == "folder-review":
             selection = FolderReviewInput.model_validate(body)
             return await self.client.request(
@@ -572,7 +672,11 @@ class LibraryServer:
             ):
                 raise CoreRefused("invalid_page")
             offset = int(parsed.query.removeprefix("offset=") or "0")
-            return (await self.client.library(LibraryCall(offset=offset))).report
+            report = (await self.client.library(LibraryCall(offset=offset))).report
+            if self.startup is not None:
+                report["managed_storage"] = True
+            self._find_available = report.get("sovereign_find") == "sovereign.find.v1"
+            return report
         raise CoreRefused("unknown_control")
 
 
@@ -738,11 +842,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if re.fullmatch(r"api/download/[0-9a-f]{64}", relative):
             self._download(app, relative.rsplit("/", 1)[1])
             return
-        if relative.startswith("api/library"):
+        if relative == "api/library" or relative.startswith("api/library?"):
             self._control(app, relative.removeprefix("api/"), {})
             return
-        if relative == "api/model-store-host":
-            self._model_store_host(app)
+        if relative == "api/library-host":
+            self._library_host(app)
             return
         name = relative or "index.html"
         if (
@@ -792,6 +896,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     not in {
                         "api/peer-read",
                         "api/core-features",
+                        "api/desktop-find-page",
+                        "api/library-drives",
+                        "api/library-review",
+                        "api/library-choose",
+                        "api/library-create",
+                        "api/managed-use-review",
+                        "api/managed-use-place",
+                        "api/managed-use-status",
                         "api/desktop-search",
                         "api/desktop-hub-consent",
                         "api/desktop-hub-search",
@@ -800,6 +912,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-hub-review",
                         "api/desktop-pirate-face-consent",
                         "api/desktop-pirate-face-swarm",
+                        "api/desktop-sovereign-swarm",
+                        "api/desktop-openface-swarm",
+                        "api/desktop-openface-tracker",
+                        "api/desktop-pirate-face-tracker",
+                        "api/desktop-browse-sources",
+                        "api/desktop-openface-source",
+                        "api/desktop-openface-search",
+                        "api/desktop-openface-link",
+                        "api/desktop-openface-review",
+                        "api/desktop-openface-cancel",
+                        "api/desktop-openface-cache-clear",
                         "api/desktop-pirate-face-search",
                         "api/desktop-pirate-face-review",
                         "api/desktop-pirate-face-rescue",
@@ -825,6 +948,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-impact-read",
                         "api/desktop-runtimes-detect",
                         "api/desktop-runtime-handoff",
+                        "api/desktop-skulk-access",
+                        "api/desktop-skulk",
+                        "api/desktop-skulk-permission",
+                        "api/desktop-skulk-start",
                         "api/desktop-car-export",
                         "api/desktop-hf-mirror-review",
                         "api/desktop-hf-mirror-publish",
@@ -844,6 +971,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-sharing-review",
                         "api/desktop-sharing-work-remove",
                         "api/desktop-community-read",
+                        "api/desktop-community-openface-models",
+                        "api/desktop-community-openface-files",
+                        "api/desktop-community-openface-review",
+                        "api/desktop-community-openface-approve",
+                        "api/desktop-community-openface-stop",
+                        "api/desktop-community-openface-stop-all",
                         "api/desktop-community-configure",
                         "api/desktop-community-choose",
                         "api/desktop-community-asked",
@@ -865,6 +998,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/desktop-upload-remove",
                         "api/mirror-copy-review",
                         "api/mirror-read",
+                        "api/mirror-openface",
                         "api/mirror-history",
                         "api/mirror-start",
                         "api/mirror-observe",
@@ -893,6 +1027,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         "api/source-follow",
                         "api/source-remove",
                         "api/setup",
+                        "api/folder-choose",
                         "api/folder-review",
                         "api/folder-setup",
                         "api/storage-default",
@@ -949,22 +1084,136 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 app, "POST", "public-copies/" + invitation[1] + "/invitation", body
             )
             return
+        if relative.startswith(("api/library-", "api/managed-use-")):
+            # _app already checked the peer against the SDK's managed screen
+            # policy, the ticket, Host and Origin. Never relay a proxy's request
+            # to the private local Core connection as a direct operator.
+            if self._proxied_screen():
+                self._reply(403, b'{"error":"direct_operator_required"}')
+                return
+        if relative.startswith("api/library-"):
+            if app.startup is None:
+                self._reply(403, b'{"error":"direct_operator_required"}')
+                return
+            if relative == "api/library-choose" and not self._local_screen():
+                self._reply(409, b'{"error":"folder_picker_not_local"}')
+                return
+            if relative == "api/library-create":
+                current = self._storage_host(app)
+                if current is None:
+                    return
+                if current["revision"] != body.get("expected_revision"):
+                    self._reply(409, b'{"error":"library_host_changed"}')
+                    return
+                if current["state"] != "unconfigured" and (
+                    current["storage_access"] == "read"
+                    or current["install_id"] != body.get("install_id")
+                ):
+                    self._reply(403, b'{"error":"storage_host_required"}')
+                    return
+        if relative in {
+            "api/setup",
+            "api/folder-choose",
+            "api/folder-review",
+            "api/folder-setup",
+            "api/storage-default",
+        }:
+            # Recheck on every change. Never trust a screen's earlier permission
+            # or allow a picker to open on a different computer.
+            if app.startup is not None:
+                store = self._storage_host(app)
+                if store is None:
+                    return
+                access = store["storage_access"]
+                if access == "read":
+                    self._reply(403, b'{"error":"storage_host_required"}')
+                    return
+                if relative == "api/folder-choose" and access != "local":
+                    self._reply(409, b'{"error":"folder_picker_not_local"}')
+                    return
+            elif relative == "api/folder-choose" and not self._local_screen():
+                self._reply(409, b'{"error":"folder_picker_not_local"}')
+                return
         self._control(app, relative.removeprefix("api/"), body)
 
-    def _model_store_host(self, app: LibraryServer) -> None:
-        """Name the node that owns the model store, for a page opened elsewhere."""
-        future = asyncio.run_coroutine_threadsafe(
-            app.client.model_store_host(), app.loop
+    def _proxied_screen(self) -> bool:
+        return len(self.headers.get_all("Origin", [])) > 1 or any(
+            name.lower()
+            in {"forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip"}
+            or name.lower().startswith("x-forwarded-")
+            for name in self.headers
         )
-        try:
-            value = future.result(timeout=12)
+
+    def _local_screen(self) -> bool:
+        peer = ipaddress.ip_address(self.client_address[0])
+        return peer.is_loopback or peer == ipaddress.ip_address(
+            self.connection.getsockname()[0]
+        )
+
+    def _storage_access(self, placement: LibraryPlacement) -> str:
+        """Only a direct screen on the Library computer may change its settings."""
+        host = placement.host
+        if placement.state != "ready" or not host or self._proxied_screen():
+            return "read"
+        if host.this_node:
+            return "local" if self._local_screen() else "read"
+        if not self._local_screen() and host.dashboard_url:
+            try:
+                url = urlsplit(host.dashboard_url)
+                address = ipaddress.ip_address(url.hostname or "")
+                if (
+                    url.scheme in {"http", "https"}
+                    and url.username is None
+                    and not address.is_loopback
+                    and address == ipaddress.ip_address(self.client_address[0])
+                ):
+                    return "manual"
+            except ValueError:
+                pass
+        return "read"
+
+    def _library_host(self, app: LibraryServer) -> None:
+        """Expose only this Library's state and the controls allowed on this screen."""
+        value = self._storage_host(app)
+        if value is not None:
             self._reply(200, json.dumps(value).encode(), "application/json")
+
+    def _storage_host(self, app: LibraryServer) -> dict[str, JsonValue] | None:
+        future = asyncio.run_coroutine_threadsafe(app.client.library_host(), app.loop)
+        try:
+            placement = future.result(timeout=12)
+            access = self._storage_access(placement)
+            return {
+                "state": placement.state,
+                "revision": placement.revision,
+                "name": placement.host.name if placement.host else None,
+                "storage_access": access,
+                "can_choose": app.startup is not None
+                and not self._proxied_screen()
+                and placement.state == "unconfigured",
+                "install_id": placement.host.install_id if placement.host else None,
+                "computers": [
+                    {
+                        **c.model_dump(
+                            mode="json", exclude={"this_node", "dashboard_url"}
+                        ),
+                        "can_pick": c.this_node
+                        and self._local_screen()
+                        and not self._proxied_screen(),
+                    }
+                    for c in placement.computers
+                ],
+                "other_libraries": [
+                    c.model_dump(mode="json") for c in placement.other_libraries
+                ],
+            }
         except concurrent.futures.TimeoutError:
             _ = future.cancel()
             self._reply(503, b'{"error":"host_unavailable"}')
         except (CoreRefused, ValueError, OSError) as error:
             code = str(error) if isinstance(error, CoreRefused) else "host_unavailable"
             self._reply(409, json.dumps({"error": code}).encode())
+        return None
 
     def _metadata(
         self,

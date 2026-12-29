@@ -2,6 +2,111 @@
 
 ## Unreleased
 
+## Sovereign desktop 1.1.10
+
+- Mac build 44, Windows build 23 and Linux revision 30 include Library 1.1.10
+  and Core 1.1.2. Both Ubuntu installers select revision 30.
+
+## 1.1.2
+
+- Sovereign can check newer OpenFace archives with numbered padding, nested
+  folders and larger pieces. Older archives remain supported. Missing file
+  hashes still prevent saving an unverified copy.
+- Added compatibility tests with OpenFace and Pirate Face using synthetic files.
+
+## Sovereign desktop 1.1.9
+
+- Mac build 43, Windows build 22 and Linux revision 29 include Library 1.1.9
+  with Core 1.1.1.
+
+## 1.1.1
+
+- Find checks a saved model list once and reuses that work while the list is
+  unchanged, instead of checking it again on every search. A changed list,
+  proof or licence file is still checked again or refused.
+
+- Keep a copy can save one complete set of Mistral weights when the publisher
+  provides both a single file and indexed parts. Find checks the index and
+  tensor headers before choosing the parts. You can still select individual
+  files on Hugging Face or review the full OpenFace archive. Existing copies
+  stay intact.
+
+- Folders on a macOS network share can be set up as a Library. The share's
+  64-bit file numbers no longer exceed what the state files can keep.
+
+- Sharing on Windows finds a port even when the system has reserved a block of
+  neighbouring ones, as Hyper-V does.
+
+- Core can separately review and approve exact OpenFace mappings of files
+  already held by a mirror, with native piece checks and no missing-file
+  downloads. Matching Pirate Face mappings share one upload handle and
+  allowance; withdrawing either choice preserves independently allowed bytes.
+  The standalone owner now supports a separate per-copy review, live
+  status and withdrawal in Sharing. Managed controls and receiving remain
+  separate.
+
+- Persistent sharing applies its shared upload rate to local peers and retains
+  the final payload count when stopping. A pinned, optional OpenFace Go/Core
+  conformance harness exercises synthetic transfers and failure/stop behavior
+  without public discovery; OpenFace Find remains metadata-only.
+
+- Find groups Sovereign, Pirate Face and OpenFace entries by repository while
+  keeping exact versions and source reviews distinct. OpenFace search is a
+  separate opt-in and supports bounded, cancellable metadata lookup, named
+  subset/partition review and a finite offline metadata cache. Its witness
+  signatures are checked separately from independently enrolled witness policy;
+  no publisher authority, model download, sharing or reporting is granted.
+
+- OpenFace offline inspection supports explicitly selected model subsets and
+  numbered partitions, preserving their prefixes and part identities in the
+  receipt. Different selections and files outside declared prefixes refuse;
+  the inspector still starts no transfers or trust enrollment.
+
+- Sovereign peer listings and downloads have their own permission. The existing
+  Pirate Face download preference stays with Pirate Face. Enable Sovereign peer
+  downloads separately to use those listings and file swarms.
+- Saves can try alternate torrents for a reviewed file under a shared fallback
+  allowance. Activity distinguishes the peers that delivered files from the
+  evidence used to check the copy. Signed manifests and kits are unchanged.
+
+- `model-preserve openface-inspect` checks a local OpenFace full-model entry
+  against its hybrid torrent and an exact requested revision. No peers,
+  model downloads or trust decisions are involved.
+
+- Windows update checks keep the release link and MSI checksum and omit the
+  unavailable WinGet command. Existing builds should use the signed MSI.
+
+- Library saves check each swarm against the selected file before requesting
+  it. A failed source can still give way to another. Cancellation, a full
+  disk or an expired deadline stops the attempt.
+
+## Sovereign desktop 1.0.0
+
+- Mac build 28, Windows build 6 and Linux revision 23 include Library 0.38.1
+  with Core 0.41.1. Both Ubuntu setup tools check the attested revision 23
+  package for amd64 or arm64 before requesting system permission.
+- The Skulk Store distributes Sovereign 0.38.1 separately. Skulk provides
+  the preservation service for that capability.
+
+## 0.41.1
+
+- Update checks only offer assets from the selected release and for the
+  current Linux architecture. Future 1.x previews stay out of ordinary
+  update recommendations. A missing release listing now reports an
+  unavailable check instead of claiming the installation is current.
+
+- Multi-file swarm saves keep a connected source between file requests,
+  avoiding needless reconnect delays when only one peer is available.
+
+- Library impact checks saved copies even when they are outside the first
+  500 search results. Find and collection planning count each reporting key
+  once per manifest across mirror addresses and peer listings. These are
+  observations, not a measure of independent backups.
+
+- Pirate Face recovery now keeps the full file list and native file indices
+  when a torrent includes alignment padding. Oversized tables and conflicting
+  file hashes are rejected before file selection.
+
 - Security: the Foxlight model registry moved to root version 2, whose root key
   is held offline; version 1's key was kept on the registry server and has been
   destroyed. The packaged registry roots are now versions 1 and 2. The registry

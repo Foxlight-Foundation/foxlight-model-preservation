@@ -22,7 +22,7 @@ test('settings gather search sources, privacy, storage and appearance',async({pa
   await expect(hubSwitch).toBeChecked();
   await expect(hub.getByText('On',{exact:true})).toBeVisible();
   const swarm=page.getByRole('article',{name:'Swarm downloads'});
-  await expect(swarm.getByText('peers in a public swarm can see this computer’s address',{exact:false})).toBeVisible();
+  await expect(swarm.getByText('They can see the downloading computer’s IP address and which model you want',{exact:false})).toBeVisible();
   await page.getByRole('article',{name:'Search Pirate Face'}).getByRole('switch',{name:'Search Pirate Face'}).click();
   await expect.poll(()=>calls.at(-1)).toEqual({path:'desktop-pirate-face-consent',body:{enabled:false}});
   await expect(page.getByRole('article',{name:'Hugging Face access token'})).toBeVisible();
@@ -128,4 +128,34 @@ test('updates check runs only on explicit click and surfaces checksums and relea
   await expect(card).toContainText('Sovereign for Mac 0.1.0 build 25');
   await expect(card).toContainText('brew upgrade --cask Foxlight-Foundation/skulk/sovereign');
   expect(checks).toBe(1);
+});
+
+test('each peer download switch changes only its own permission',async({page})=>{
+  const state={sovereign_swarm:false,pirate_face_swarm:true};
+  const changed:string[]=[];
+  await page.route('**/api/library*',route=>route.fulfill({json:{host_kind:'sovereign',...state,copies:[],jobs:[],next_offset:null}}));
+  await page.route('**/api/desktop-search',route=>route.fulfill({json:{catalog_id:'c'.repeat(64),results:[],total:0,next_offset:null}}));
+  await page.route('**/api/desktop-source-read',route=>route.fulfill({json:{sources:[]}}));
+  await page.route('**/api/desktop-backup-read',route=>route.fulfill({json:{destinations:[],next_offset:null}}));
+  for(const [action,key] of [['desktop-sovereign-swarm','sovereign_swarm'],['desktop-pirate-face-swarm','pirate_face_swarm']] as const){
+    await page.route('**/api/'+action,route=>{
+      changed.push(action);
+      state[key]=route.request().postDataJSON().enabled;
+      return route.fulfill({json:{[key]:state[key]}});
+    });
+  }
+  await page.goto('/');
+  await page.getByRole('button',{name:'Settings',exact:true}).first().click();
+  const sovereign=page.getByRole('switch',{name:'Sovereign peer downloads'});
+  const pirate=page.getByRole('switch',{name:'Pirate Face downloads'});
+  await expect(sovereign).not.toBeChecked();
+  await expect(pirate).toBeChecked();
+  await expect(page.getByText(/Looking for listings and downloading files both show/)).toBeVisible();
+  await sovereign.click();
+  await expect(sovereign).toBeChecked();
+  await expect(pirate).toBeChecked();
+  await pirate.click();
+  await expect(pirate).not.toBeChecked();
+  await expect(sovereign).toBeChecked();
+  expect(changed).toEqual(['desktop-sovereign-swarm','desktop-pirate-face-swarm']);
 });

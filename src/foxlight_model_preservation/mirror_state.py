@@ -73,11 +73,13 @@ def encode_state(state: MirrorState) -> bytes:
     elif state.native_policy is not None:
         # Switches added later are written only when on, so a mirror that never
         # used them keeps the same state identity.
-        for name in ("pirate_face", "file_torrents", "map_ports"):
+        for name in ("pirate_face", "openface", "file_torrents", "map_ports"):
             if not getattr(state.native_policy, name):
                 value["native_policy"].pop(name)
     if not state.pirate_face:
         value.pop("pirate_face")
+    if not state.openface:
+        value.pop("openface")
     from .signing import canonical_bytes
 
     return canonical_bytes(value)
@@ -575,6 +577,19 @@ def policy_id(state: MirrorState) -> str:
                     "native_models": {},
                     # Pirate Face lookups and checks are receipts, not policy.
                     "pirate_face": {},
+                    # Exact OpenFace choices are authority. Verification is a
+                    # receipt; disabling one only narrows the existing grant.
+                    "openface": {
+                        key: record.model_copy(
+                            update={
+                                "enabled": True,
+                                "generation": 0,
+                                "verified": False,
+                                "error": None,
+                            }
+                        )
+                        for key, record in state.openface.items()
+                    },
                 }
             )
         )

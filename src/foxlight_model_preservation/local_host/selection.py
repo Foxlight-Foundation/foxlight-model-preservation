@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import cast
 from urllib.parse import quote, urljoin, urlsplit
 
 from pydantic import JsonValue
 
-from .. import safefs
+from .. import hub, safefs
 from ..assurance import retain_card
 from ..cards import ArtifactFile, ModelCardEnvelope, identity_json
 from ..models import (
@@ -28,7 +30,7 @@ from ..models import (
 from ..operations import OperationControl
 from ..pmf_models import PMFManifest
 from ..registry_proof import RegistryProof
-from ..transfer import PinnedConnection, TransferPolicy
+from ..transfer import PinnedConnection, TransferPolicy, read_response
 
 NOTICE = (
     b"Private owner capture. Registry publication and signed file hashes "
@@ -112,6 +114,85 @@ def registry_file_map(
     }
     check_companions(card, files)
     return files
+
+
+def hub_listing_files(card: ModelCardEnvelope) -> tuple[ArtifactFile, ...]:
+    """Select exactly the signed paths for a listing that needs Hub metadata.
+
+    A legacy listing has no bundle. A mixed bundle binds small Git files to
+    their original IDs and sizes. Keep every SHA-256 and reject unknown IDs,
+    external companions and oversized Git files before contacting the Hub.
+    """
+    check_companions(card, None)
+    bundle = card.artifact.bundle
+    if bundle is None:
+        return ()
+    files = bundle.files
+    if not files or card.card.get("image") or any(f.path == NOTICE_PATH for f in files):
+        raise PreservationError("complete_signed_file_map_required")
+    total = 0
+    for item in files:
+        oid = item.object_id or ""
+        if re.fullmatch(r"sha256:[a-f0-9]{64}", oid):
+            continue
+        if not re.fullmatch(r"git-sha1:[a-f0-9]{40}", oid):
+            raise PreservationError("complete_signed_file_map_required")
+        total += item.size_bytes
+        if item.size_bytes > hub.MAX_SMALL_FILE or total > hub.MAX_SMALL_TOTAL:
+            raise PreservationError("hub_small_files_too_large")
+    check_companions(
+        card,
+        {
+            (card.artifact.repository, card.artifact.revision, item.path): item
+            for item in files
+        },
+    )
+    return tuple(files)
+
+
+def listing_selection(card: ModelCardEnvelope, pinned: hub.HubSnapshot) -> list[str]:
+    """Use the exact listed bundle, falling back to defaults only without one."""
+    if (pinned.repository, pinned.revision) != (
+        card.artifact.repository,
+        card.artifact.revision,
+    ):
+        raise PreservationError("hub_file_changed")
+    signed = hub_listing_files(card)
+    if signed:
+        indexed = {f.path: f for f in pinned.files}
+        for item in signed:
+            source = indexed.get(item.path)
+            if source is None or source.size_bytes != item.size_bytes:
+                raise PreservationError("hub_file_changed")
+            # exact_hashes verifies the bytes for each Git blob before
+            # deriving its SHA-256. An LFS pointer is not that Git blob.
+            expected = (
+                "sha256:" + source.sha256
+                if source.sha256
+                else "git-sha1:" + str(source.blob_id)
+            )
+            if item.object_id != expected:
+                raise PreservationError("hub_file_changed")
+        return sorted(item.path for item in signed)
+
+    gguf = card.card.get("gguf_file")
+    files = set(pinned.default_selection(gguf if isinstance(gguf, str) else None))
+    named = companion_files(card)
+    if any("mmproj" in path.lower() for path in named):
+        files = {path for path in files if "mmproj" not in path.lower()}
+    available = {item.path for item in pinned.files}
+    files |= {path for path in named if path in available}
+    check_companions(
+        card,
+        {
+            (pinned.repository, pinned.revision, item.path): ArtifactFile(
+                path=item.path, size_bytes=item.size_bytes
+            )
+            for item in pinned.files
+            if item.path in files
+        },
+    )
+    return sorted(files)
 
 
 def companion_files(card: ModelCardEnvelope) -> list[str]:
@@ -371,59 +452,29 @@ def _place(partial: Path, destination: Path) -> None:
         os.fsync(parent)
 
 
-def download_file(
-    repository: str,
-    revision: str,
-    file: ArtifactFile,
-    destination: Path,
-    control: OperationControl,
-    *,
-    deadline: float,
-    partial: Path,
-    token: str | None = None,
-) -> None:
-    """Stream one pinned, hash-bound Hub file over public HTTPS, then fsync it.
-
-    Hub CDNs use redirects. Every hop is separately DNS-pinned, public-address
-    only, HTTPS and credential-free; headers and ambient proxies are not forwarded.
-    The original signed length/hash remain authoritative across redirects.
-
-    Bytes go to ``partial`` first, a staging path the caller keeps outside
-    every selected file's namespace (so a listed ``x.partial`` can never be
-    mistaken for ``x``'s resume buffer). A later call with the same ``partial``
-    resumes from that prefix with an HTTP range request; the prefix is hashed
-    again, so the finished file is still checked in full. Only a complete,
-    matching file is renamed into place.
-
-    ``token`` (a Hugging Face access token) is sent only on a hop whose host is
-    exactly ``huggingface.co``; CDN redirect targets never receive it.
-    """
+def _check_origin(repository: str, revision: str) -> None:
     if not re.fullmatch(
         r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository
     ) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise PreservationError("an immutable repository/revision is required")
-    url = f"https://huggingface.co/{repository}/resolve/{revision}/" + quote(
-        file.path, safe="/"
-    )
-    from ..storage import directory
 
-    with (
-        directory(destination.parent, create=True),
-        directory(partial.parent, create=True),
-    ):
-        pass
-    sha = hashlib.sha256()
-    offset = _partial_prefix(partial, file.size_bytes, sha.update, control)
-    if offset == file.size_bytes and partial.exists():
-        # An earlier attempt finished this file but stopped before moving it:
-        # keep it when its bytes match, with no network at all.
-        if file.object_id == "sha256:" + sha.hexdigest():
-            _place(partial, destination)
-            return
-        partial.unlink(missing_ok=True)
-        offset = 0
-    if not offset:
-        sha = hashlib.sha256()
+
+@contextmanager
+def hub_stream(
+    repository: str,
+    revision: str,
+    path: str,
+    control: OperationControl,
+    *,
+    deadline: float,
+    token: str | None,
+    byte_range: str | None,
+) -> Generator[http.client.HTTPResponse]:
+    """Apply one redirect policy to Hub metadata and model downloads."""
+    _check_origin(repository, revision)
+    url = f"https://huggingface.co/{repository}/resolve/{revision}/" + quote(
+        path, safe="/"
+    )
     for _hop in range(6):
         control.checkpoint()
         remaining = deadline - time.monotonic()
@@ -443,14 +494,16 @@ def download_file(
             parts.port or 443,
             TransferPolicy(timeout=min(15, remaining)),
             tls=True,
+            control=control,
         )
-        try:
+        with ExitStack() as scope:
+            scope.callback(connection.close)
             headers = {
                 "User-Agent": "Foxlight-Sovereign/0.21",
                 "Accept-Encoding": "identity",
             }
-            if offset:
-                headers["Range"] = f"bytes={offset}-"
+            if byte_range:
+                headers["Range"] = byte_range
             if token is not None and parts.hostname == "huggingface.co":
                 headers["Authorization"] = "Bearer " + token
             connection.request(
@@ -458,7 +511,7 @@ def download_file(
                 parts.path + ("?" + parts.query if parts.query else ""),
                 headers=headers,
             )
-            stream = connection.getresponse()
+            stream = scope.enter_context(read_response(connection, control))
             if stream.status in {301, 302, 303, 307, 308}:
                 location = stream.getheader("Location")
                 if not location or len(location) > 8192:
@@ -467,53 +520,116 @@ def download_file(
                 continue
             if stream.getheader("Content-Encoding", "identity") != "identity":
                 raise PreservationError("model source unavailable")
-            if stream.status == 200 and offset:
-                # The origin ignored the range: start over from the first byte.
-                offset, sha = 0, hashlib.sha256()
-                partial.unlink(missing_ok=True)
-            elif stream.status == 206 and offset:
-                expected = f"bytes {offset}-{file.size_bytes - 1}/{file.size_bytes}"
-                if stream.getheader("Content-Range") != expected:
-                    raise PreservationError("model source returned a different range")
-            elif stream.status != 200:
-                raise OriginHTTPError(stream.status)
-            if stream.getheader("Content-Length") not in {
-                None,
-                str(file.size_bytes - offset),
-            }:
-                raise PreservationError("model source length changed")
-            count = offset
-            with directory(partial.parent) as parent:
-                descriptor = safefs.open_at(
-                    parent, partial.name, os.O_WRONLY | os.O_CREAT | os.O_APPEND
-                )
-            with os.fdopen(descriptor, "ab") as output:
-                while chunk := stream.read(
-                    min(256 * 1024, file.size_bytes - count + 1)
-                ):
-                    control.checkpoint()
-                    if time.monotonic() >= deadline:
-                        raise PreservationError("download deadline exceeded")
-                    count += len(chunk)
-                    if count > file.size_bytes:
-                        raise PreservationError("model source exceeds selected length")
-                    control.advance(received=len(chunk))
-                    sha.update(chunk)
-                    output.write(chunk)
-                output.flush()
-                os.fsync(output.fileno())
-            if count < file.size_bytes:
-                # The host closed the connection early (Hugging Face's CDN
-                # does after a few minutes): the kept prefix resumes.
-                raise PreservationError("model download interrupted")
-            if file.object_id != "sha256:" + sha.hexdigest():
-                partial.unlink(missing_ok=True)
-                raise PreservationError("model bytes differ from signed file identity")
+            yield stream
+            return
+    raise PreservationError("model download redirect limit exceeded")
+
+
+def download_file(
+    repository: str,
+    revision: str,
+    file: ArtifactFile,
+    destination: Path,
+    control: OperationControl,
+    *,
+    deadline: float,
+    partial: Path,
+    token: str | None = None,
+    on_offset: Callable[[int], None] | None = None,
+) -> None:
+    """Stream one pinned, hash-bound Hub file over public HTTPS, then fsync it.
+
+    Hub CDNs use redirects. Every hop is separately DNS-pinned, public-address
+    only, HTTPS and credential-free; headers and ambient proxies are not forwarded.
+    The original signed length/hash remain authoritative across redirects.
+
+    Bytes go to ``partial`` first, a staging path the caller keeps outside
+    every selected file's namespace (so a listed ``x.partial`` can never be
+    mistaken for ``x``'s resume buffer). A later call with the same ``partial``
+    resumes from that prefix with an HTTP range request; the prefix is hashed
+    again, so the finished file is still checked in full. Only a complete,
+    matching file is renamed into place.
+
+    ``token`` (a Hugging Face access token) is sent only on a hop whose host is
+    exactly ``huggingface.co``; CDN redirect targets never receive it.
+    """
+    from ..storage import directory
+
+    _check_origin(repository, revision)
+    with (
+        directory(destination.parent, create=True),
+        directory(partial.parent, create=True),
+    ):
+        pass
+    sha = hashlib.sha256()
+    offset = _partial_prefix(partial, file.size_bytes, sha.update, control)
+    if offset == file.size_bytes and partial.exists():
+        # An earlier attempt finished this file but stopped before moving it:
+        # keep it when its bytes match, with no network at all.
+        if file.object_id == "sha256:" + sha.hexdigest():
             _place(partial, destination)
             return
-        finally:
-            connection.close()
-    raise PreservationError("model download redirect limit exceeded")
+        partial.unlink(missing_ok=True)
+        offset = 0
+    if not offset:
+        sha = hashlib.sha256()
+    with hub_stream(
+        repository,
+        revision,
+        file.path,
+        control,
+        deadline=deadline,
+        token=token,
+        byte_range=f"bytes={offset}-" if offset else None,
+    ) as stream:
+        if stream.status == 200 and offset:
+            # The origin ignored the range: start over from the first byte.
+            offset, sha = 0, hashlib.sha256()
+            partial.unlink(missing_ok=True)
+        elif stream.status == 206 and offset:
+            expected = f"bytes {offset}-{file.size_bytes - 1}/{file.size_bytes}"
+            if stream.getheader("Content-Range") != expected:
+                raise PreservationError("model source returned a different range")
+        elif stream.status != 200:
+            raise OriginHTTPError(stream.status)
+        if stream.getheader("Content-Length") not in {
+            None,
+            str(file.size_bytes - offset),
+        }:
+            raise PreservationError("model source length changed")
+        if on_offset is not None:
+            on_offset(offset)
+        count = offset
+        with directory(partial.parent) as parent:
+            descriptor = safefs.open_at(
+                parent, partial.name, os.O_WRONLY | os.O_CREAT | os.O_APPEND
+            )
+        with os.fdopen(descriptor, "ab") as output:
+            # A trickling response must reach cancellation and rate checks
+            # without waiting to fill a whole application buffer.
+            while chunk := stream.read1(min(256 * 1024, file.size_bytes - count + 1)):
+                control.checkpoint()
+                if time.monotonic() >= deadline:
+                    raise PreservationError("download deadline exceeded")
+                count += len(chunk)
+                if count > file.size_bytes:
+                    raise PreservationError("model source exceeds selected length")
+                sha.update(chunk)
+                output.write(chunk)
+                control.advance(received=len(chunk))
+            output.flush()
+            os.fsync(output.fileno())
+        # Stop can coincide with the last read or an early EOF.
+        control.checkpoint()
+        if count < file.size_bytes:
+            # The host closed the connection early (Hugging Face's CDN
+            # does after a few minutes): the kept prefix resumes.
+            raise PreservationError("model download interrupted")
+        if file.object_id != "sha256:" + sha.hexdigest():
+            partial.unlink(missing_ok=True)
+            raise PreservationError("model bytes differ from signed file identity")
+        _place(partial, destination)
+        return
 
 
 def hub_recipe(

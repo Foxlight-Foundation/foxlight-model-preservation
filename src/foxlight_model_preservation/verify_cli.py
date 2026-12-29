@@ -19,6 +19,7 @@ from .verifier import (
     DerivationParent,
     DerivationReceipt,
     PublisherRelease,
+    RuntimeAdmissionReceipt,
     TransformKind,
     build_file_entries,
     load_runtime_policy,
@@ -61,6 +62,8 @@ class VerifyArguments:
     verify_merkle: bool = False
     verify_chunk_size: int = DEFAULT_MERKLE_CHUNK_BYTES
     verify_output: Path | None = None
+    verify_parent_envelopes: list[Path] | None = None
+    verify_pmf_capture_id: str | None = None
     verify_policy: Path
     verify_envelope: Path | None = None
     verify_expected_manifest_id: str | None = None
@@ -108,7 +111,7 @@ def register_verify_commands(
     """Register open verified-weights signing and Verify-Before-Load subcommands."""
     release = add_parser(
         "release-sign",
-        help="sign a model directory as a PMF-Verify v1 publisher release",
+        help="sign a model directory as a publisher release",
     )
     release.add_argument(
         "--model-dir", dest="verify_model_dir", type=Path, required=True
@@ -122,7 +125,7 @@ def register_verify_commands(
         "--merkle",
         dest="verify_merkle",
         action="store_true",
-        help="include sha256-merkle-v1 chunk proofs for fast streaming verification",
+        help="include a sha256-merkle-v1 chunk tree root",
     )
     release.add_argument(
         "--chunk-size",
@@ -134,7 +137,7 @@ def register_verify_commands(
 
     derivation = add_parser(
         "derivation-sign",
-        help="sign a derived/quantized model directory chained to its parent release",
+        help="sign a derived/quantized model directory with a parent release claim",
     )
     derivation.add_argument(
         "--model-dir", dest="verify_model_dir", type=Path, required=True
@@ -162,7 +165,7 @@ def register_verify_commands(
         "--merkle",
         dest="verify_merkle",
         action="store_true",
-        help="include sha256-merkle-v1 chunk proofs for fast streaming verification",
+        help="include a sha256-merkle-v1 chunk tree root",
     )
     derivation.add_argument(
         "--chunk-size",
@@ -180,6 +183,18 @@ def register_verify_commands(
         "--model-dir", dest="verify_model_dir", type=Path, required=True
     )
     verify.add_argument("--policy", dest="verify_policy", type=Path, required=True)
+    verify.add_argument(
+        "--parent-envelope",
+        dest="verify_parent_envelopes",
+        type=Path,
+        action="append",
+        help="signed parent release, repeated in receipt order for a derivation",
+    )
+    verify.add_argument(
+        "--pmf-capture-id",
+        dest="verify_pmf_capture_id",
+        help="select PMF-Verify evidence from this exact restored PMF capture",
+    )
     verify.add_argument("--envelope", dest="verify_envelope", type=Path, default=None)
     verify.add_argument(
         "--expected-manifest-id",
@@ -268,11 +283,25 @@ def run_verify_command(
             "merkle_enabled": arguments.verify_merkle,
         }
 
-    policy = load_runtime_policy(_read_bounded(arguments.verify_policy))
+    try:
+        policy = load_runtime_policy(_read_bounded(arguments.verify_policy))
+    except (ValueError, OSError):
+        return serialize_receipt(
+            RuntimeAdmissionReceipt(
+                allowed=False,
+                mode="enforce",
+                decision="deny",
+                reason_code="policy_unavailable",
+                detail="cannot load or validate the runtime trust policy",
+                authority_class="none",
+            )
+        )
     receipt = verify_for_runtime(
         arguments.verify_model_dir,
         policy,
         envelope_path=arguments.verify_envelope,
+        parent_envelopes=tuple(arguments.verify_parent_envelopes or ()),
+        pmf_capture_id=arguments.verify_pmf_capture_id,
         expected_manifest_id=arguments.verify_expected_manifest_id,
         control=control,
     )

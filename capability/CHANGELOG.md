@@ -6,6 +6,90 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+## Sovereign desktop 1.1.10
+
+- Mac build 44, Windows build 23 and Linux revision 30 include Library 1.1.10
+  and Core 1.1.2. Both Ubuntu installers select revision 30.
+
+## 1.1.10
+
+- Sovereign can check newer OpenFace archives with numbered padding, nested
+  folders and larger pieces. Older archives remain supported. Missing file
+  hashes still prevent saving an unverified copy.
+- Added compatibility tests with OpenFace and Pirate Face using synthetic files.
+
+## Sovereign desktop 1.1.9
+
+- Mac build 43, Windows build 22 and Linux revision 29 include Library 1.1.9
+  with Core 1.1.1. Upgrading keeps your saved copies.
+
+## 1.1.9
+
+- Sovereign 1.1.9 opens Find reliably on slower computers. The first search
+  after a start has time to finish, and later searches are much faster.
+
+- Sovereign 1.1.8 preview keeps usable OpenFace results when another listing
+  is incomplete. In Find, More models distinguishes new models from updates
+  to existing ones and takes you to the visible card. Status messages and
+  buttons stay aligned, including when you retry a failed page.
+
+- Sovereign 1.1.7 preview checks whether a Mistral model offers the same
+  layout in one file and in numbered parts. Keep a copy can save just the
+  complete numbered set. You can still choose files or review a full archive.
+  Your existing copies stay intact.
+
+- Sovereign 1.1.6 preview keeps your place in Find when you visit Activity.
+  Stop a search without losing results, track an active save on its model,
+  and return to the exact copy in Library. Find tools explain their actions
+  on hover or keyboard focus.
+- Both interfaces show available space on the Library drive, describe model
+  uses in more detail and identify confirmed DFlash2 drafts. The Skulk
+  capability explains which copies can be shared.
+
+- Managed Sovereign 1.1.5 and the standalone Library preview explain when
+  a copy needs a base model before saving it. Adapter-only copies keep
+  their Library controls without offering to start them on their own.
+  Find checks for an exact saved selection again before downloading.
+
+- Managed Sovereign 1.1.4 shows only saved copies in the Library on Skulk 2.6.
+  Scroll to load more in Library, Activity and Sharing. Previously preserved
+  copies remain available. Mirror recovery lives under Sharing.
+
+- Managed Sovereign 1.1.3 can choose a computer and drive for the Library
+  independently of Skulk’s Model Store on compatible Skulk 2.6 builds.
+  Storage shows that destination across the cluster. The standalone app
+  continues to manage its Library independently.
+
+- In Sovereign, **Sharing → OpenFace** shows the models you choose to share
+  there. Check for an exact match, review the files and stop one or all
+  OpenFace shares without deleting your backups. Requires a matching standalone
+  owner. Managed Library and older owners keep their existing controls.
+
+- On hosts with separate peer permissions, Settings and Find distinguish
+  Sovereign peer downloads from Pirate Face downloads. The save review names
+  possible peer sources. Activity reports which networks actually supplied files
+  when that information is available. Older hosts retain their existing control.
+
+## Sovereign desktop 1.0.0
+
+- Mac build 28, Windows build 6 and Linux revision 23 include Library 0.38.1
+  with Core 0.41.1. Both Ubuntu setup tools check the attested revision 23
+  package for amd64 or arm64 before requesting system permission.
+- The Skulk Store distributes Sovereign 0.38.1 separately. Skulk provides
+  the preservation service for that capability.
+
+## 0.38.1
+
+- The Pirate Face sharing review now describes the metadata lookup, reuse
+  of the original swarm, and what other peers can see. The permissions and
+  sharing defaults are unchanged.
+
+- The independent desktop profile bundles preservation core 0.41.1. It
+  keeps large Pirate Face file lists complete, retains a peer between
+  consecutive file requests, and counts distinct reports of available
+  copies. It also includes registry trust and release-check corrections.
+  Existing managed installations continue using their host's engine.
+
 - Pin the Sovereign Mac build27, Linux revision 22 and Windows build5 recipes to
   the authenticated Library 0.38.0 installation archive (sha256 `a23b3471…`,
   source `57e8146b`; its desktop lock carries core 0.41.0 and libtorrent

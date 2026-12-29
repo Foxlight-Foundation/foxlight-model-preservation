@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {api,bytes,errorText,type Copy} from './client';
+import {api,bytes,budgetBytes,errorText,type Copy} from './client';
 import {Announce,LicenceFamilies,LicenceList,SUGGESTED_LIMITS,ShareChoice,UploadLimits,describeLicences,licenceMatches,limitsValid,listed,type LicenceDefinition} from './community-parts';
+import {OpenFaceSharing,type OpenFaceState} from './openface-sharing';
 import {PeerAccess,type PeerGrant} from './peer';
 import {Callout,Consent,Details,Icon,Pill,Progress,Row,Sheet,Step,type Tone} from './ui';
 
@@ -17,7 +18,7 @@ interface MirrorPage {
  configured:boolean;available:boolean;policy_id:string|null;configuration:MirrorConfiguration|null;paused:boolean;
  restart_expires:number|null;restart_allowed:boolean;controller_job_id:string|null;
  activity:{running:boolean;http_port:number|null;native_workers:number}|null;models:HeldModel[];model_count:number;
- intake?:Intake|null;
+ intake?:Intake|null;openface_sharing?:string;
 }
 type Step_='stopping'|'configuring'|'keeping'|'permitting'|'starting';
 interface Progress_ {state:'idle'|'working'|'done'|'failed'|'stopped';step:Step_|null;kept:number;total:number;skipped:{copy_id:string;reason:string}[];error_code:string|null;expires:number|null}
@@ -70,14 +71,41 @@ function useLicenceReview(licenses:string[]|null,identities:Identity[],held:stri
  return [review,key];
 }
 
+interface ManagedOffers extends OpenFaceState {can_add:boolean}
+
+/** A slow status read must never restore an offer after a confirmed Stop. */
+function ManagedOpenFace({adding,onDialogChange}:{adding:boolean;onDialogChange:(open:boolean)=>void}){
+ const [offers,setOffers]=useState<ManagedOffers|null>(null),[failed,setFailed]=useState(false);
+ const epoch=useRef(0),reading=useRef(false);
+ const refresh=useCallback(async()=>{
+  const mine=++epoch.current;
+  reading.current=true;
+  try{
+   const current=await api<ManagedOffers>('mirror-openface',{action:'read'});
+   if(mine===epoch.current){setOffers(current);setFailed(false);}
+  }catch{if(mine===epoch.current)setFailed(true);}
+  finally{if(mine===epoch.current)reading.current=false;}
+ },[]);
+ useEffect(()=>{
+  void refresh();
+  const timer=setInterval(()=>{if(!reading.current)void refresh();},4000);
+  return()=>{clearInterval(timer);epoch.current++;};
+ },[refresh]);
+ return <>
+  {failed&&<Callout tone="bad" role="alert">Couldn’t check OpenFace. {offers?.choices.length?'The last known list is shown. You can still choose Stop. ':''}<button className="sk-btn sk-outline" onClick={()=>void refresh()}>Try again</button></Callout>}
+  {offers&&<OpenFaceSharing managed state={offers} canAdd={adding&&!failed&&offers.available&&offers.can_add} refresh={refresh} onDialogChange={onDialogChange}/>}
+ </>;
+}
+
 /** Sovereign's one-switch community mirror, over this host's persistent mirror. */
 export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDialogChange}:{copies:Copy[];features:Record<string,boolean>|null;bittorrentAvailable:boolean;onDialogChange?:(open:boolean)=>void}) {
  const [page,setPage]=useState<MirrorPage|null>(null),[state,setState]=useState<Switch|null>(null),[readError,setReadError]=useState('');
  const [setup,setSetup]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [openFaceDialog,setOpenFaceDialog]=useState(false);
  const live=useRef(true);
  const supported=features?.['Persistent mirrors']===true&&features?.['Public copy review']===true;
  useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
- useEffect(()=>{onDialogChange?.(setup);return()=>onDialogChange?.(false);},[setup,onDialogChange]);
+ useEffect(()=>{onDialogChange?.(setup||openFaceDialog);return()=>onDialogChange?.(false);},[setup,openFaceDialog,onDialogChange]);
  const working=state?.progress.state==='working';
  const refresh=useCallback(async()=>{
   try{const [snapshot,current]=await Promise.all([api<MirrorPage>('mirror-read',{offset:0}),api<Switch>('mirror-share-read',{})]);if(live.current){setPage(snapshot);setState(current);setReadError('');}}
@@ -93,8 +121,7 @@ export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDial
  const reviewed=summary?.rows??[];
  async function stop(){setBusy(true);setError('');try{await api('mirror-share-stop',{});}catch(reason){if(live.current)setError(reason instanceof Error?reason.message:'host_unavailable');}finally{if(live.current){setBusy(false);void refresh();}}}
  async function keepBack(model:HeldModel,back:boolean){if(!page?.policy_id)return;setBusy(true);setError('');try{await api('mirror-start',{kind:'model',policy_id:page.policy_id,manifest_id:model.manifest_id,action:back?'block':'unblock',operation_id:crypto.randomUUID()});}catch(reason){if(live.current)setError(reason instanceof Error?reason.message:'host_unavailable');}finally{if(live.current){setBusy(false);void refresh();}}}
- if(features===null)return null;
- if(!supported)return <section className="sk-card sk-community" aria-label="Help keep models available"><h2>Help keep models available</h2><p className="sk-hint">Update the preservation host to share public copies with one switch. Existing sharing sessions below remain available.</p></section>;
+ if(!supported)return null;
  const on=Boolean(page?.controller_job_id);
  const held=page?.models.filter(model=>model.state!=='removed')??[];
  const serving=held.filter(model=>!model.blocked).length;
@@ -107,9 +134,10 @@ export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDial
  const alert=(error||readError)&&<Callout tone="bad" role="alert">{shareError(error||readError)}</Callout>;
  const reach=configuration&&[configuration.http?(configuration.exposure==='network'?`other devices over HTTP, port ${configuration.port||'chosen when sharing starts'}`:'this device only, over HTTP'):null,configuration.torrent?'public BitTorrent':null,configuration.ipfs?'public IPFS':null].filter((item):item is string=>!!item);
  return <section className="sk-card sk-community" aria-label="Help keep models available">
-  <div className="sk-page-head"><div><h2>Help keep models available</h2><p>Let this host serve verified public copies to anyone who needs them. Every copy is checked byte for byte by whoever downloads it, so nobody has to trust this host.</p></div>
+  <div className="sk-page-head"><div><h2>Help keep models available</h2><p>Let others download verified public copies from this computer.</p></div>
    {working?<Pill tone="info">Setting up…</Pill>:on?<Pill tone="live">{`Sharing ${serving} ${serving===1?'model':'models'}`}</Pill>:<Pill tone="muted">Off</Pill>}</div>
   {!setup&&alert}
+  {page?.openface_sharing==='sovereign.openface-sharing.v1'&&<ManagedOpenFace adding={on&&!working&&!busy&&!readError&&!page.paused&&configuration?.torrent===true} onDialogChange={setOpenFaceDialog}/>}
   {!page&&!readError&&<p className="sk-hint" role="status">Reading this host’s mirror…</p>}
   {working&&progress&&<>
    <Progress label="Setting up sharing"/>
@@ -123,8 +151,8 @@ export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDial
    {page.activity?.http_port&&<p className="sk-hint">This host is listening on port {page.activity.http_port}. That doesn’t prove people outside your network can reach it; your router and firewall decide that, and Skulk never changes them.</p>}
    {page.intake&&<Row k="Shares">{page.intake.share==='eligible'?'Every public copy whose licence is on your list':'Only the copies you chose'}</Row>}
    {page.intake&&<Row k="Licences">{describeLicences(page.intake.licenses,state?.licence_families)}</Row>}
-   {configuration&&<Row k="Upload limit">{configuration.egress_daily===null&&configuration.egress_monthly===null?'No limit · uploads are counted, never stopped':`${configuration.egress_daily===null?'no daily limit':`${bytes(configuration.egress_daily)} a day`}, ${configuration.egress_monthly===null?'no monthly limit':`${bytes(configuration.egress_monthly)} a month`}`}</Row>}
-   {configuration&&<Row k="Storage allowance">{bytes(configuration.disk_bytes)}</Row>}
+   {configuration&&<Row k="Upload limit">{configuration.egress_daily===null&&configuration.egress_monthly===null?'No limit · uploads are counted, never stopped':`${configuration.egress_daily===null?'no daily limit':`${budgetBytes(configuration.egress_daily)} a day`}, ${configuration.egress_monthly===null?'no monthly limit':`${budgetBytes(configuration.egress_monthly)} a month`}`}</Row>}
+   {configuration&&<Row k="Storage allowance">{budgetBytes(configuration.disk_bytes)}</Row>}
    <Row k="Keeps sharing until">{page.restart_allowed&&page.restart_expires?`${new Date(page.restart_expires*1000).toLocaleDateString()}, including after restarts, then asks again`:'You stop it, or this host restarts'}</Row>
    {soon&&<Callout>Sharing stops on {new Date(page.restart_expires!*1000).toLocaleDateString()}. Choose Change what’s shared to keep it on for a year.</Callout>}
    <Details summary={`Your public copies · ${serving} shared`}>
@@ -134,9 +162,11 @@ export function LibraryKeepAvailable({copies,features,bittorrentAvailable,onDial
    </Details>
    <div className="sk-actions"><button className="sk-btn sk-outline" disabled={busy} onClick={()=>{setError('');setSetup(true);}}>Change what’s shared</button><button className="sk-btn sk-outline" disabled={busy} onClick={()=>void stop()}><Icon name="stop"/>Stop sharing</button></div>
   </>:<>
-   <p>{copies.length===0?'Publish, receive or import a public copy first. Private copies stay private.':eligible>0?`${eligible} public ${eligible===1?'copy':'copies'} can be shared under your licence list.`:'Public copies join when every part has a licence on your list.'} Nothing is shared until you turn this on.</p>
+   {copies.length===0?<p role="status">You can share published models and imported public copies here. Models saved from Find can’t be shared here yet.</p>:<p>{eligible>0?`${eligible} public ${eligible===1?'copy':'copies'} can be shared under your licence list.`:'Public copies join when every part has a licence on your list.'} Nothing is shared until you turn this on.</p>}
    {held.length>0&&<p className="sk-hint">{held.length} {held.length===1?'copy is':'copies are'} already kept for sharing on this host. Turning on keeps {held.length===1?'it':'them'} as {held.length===1?'it is':'they are'}.</p>}
-   <div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy||copies.length===0||!state||!page.available&&page.configured} onClick={()=>{setError('');setSetup(true);}}>Turn on</button></div>
+   {copies.length>0&&!readError&&state&&(page.configured&&!page.available
+    ?<Callout role="status">{shareError('mirror_unavailable')}</Callout>
+    :<div className="sk-actions"><button className="sk-btn sk-solid" disabled={busy} onClick={()=>{setError('');setSetup(true);}}>Turn on</button></div>)}
   </>)}
   {setup&&page&&state&&<ShareSetup page={page} state={state} copies={copies} identities={identities} heldKey={heldKey} summary={summary&&summary.key===summaryKey?summary:undefined} on={on} uncapped={features?.['Uncapped uploads']===true} bittorrentAvailable={bittorrentAvailable} onClose={()=>setSetup(false)} onStarted={value=>{setState(value);setSetup(false);void refresh();}}/>}
  </section>;
@@ -202,7 +232,7 @@ function ShareSetup({page,state,copies,identities,heldKey,summary,on,uncapped,bi
   <Step n={4} title="What others can see">
    <p>Anyone who connects can download the shared copies and will see this host’s network address. Sharing isn’t anonymous.</p>
    <UploadLimits daily={draft.egress_daily} monthly={draft.egress_monthly} disabled={busy} required={uncapped?undefined:'This host’s Skulk version needs an upload limit. Update Skulk to share without one.'} onChange={(egress_daily,egress_monthly)=>setDraft(current=>({...current,egress_daily,egress_monthly}))}/>
-   <Row k="Storage allowance">{bytes(configuration.disk_bytes)}</Row>
+   <Row k="Storage allowance">{budgetBytes(configuration.disk_bytes)}</Row>
    <Row k="Shares">{selected.length} public {selected.length===1?'copy':'copies'}</Row>
    <p>Sharing keeps running after this host restarts, for one year, then asks again. Stop it at any time with one click.</p>
   </Step>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from foxlight_model_preservation.sovereign_torrents import (
     torrent_name,
 )
 from foxlight_model_preservation.torrent_binding import torrent_engine
+from foxlight_model_preservation.transfer import SourcesExhausted
 
 pytest.importorskip("libtorrent", reason="optional native BitTorrent extra")
 
@@ -280,6 +282,118 @@ def _limited(tmp_path: Path, capture, daily: int | None, monthly: int | None):
     return ledger, FileSharing(ledger)
 
 
+@pytest.mark.parametrize(
+    "committed", [False, True], ids=["before-charge", "after-charge"]
+)
+def test_revocation_while_reserving_never_opens_the_session(
+    tmp_path: Path, capture, monkeypatch, committed: bool
+) -> None:
+    from foxlight_model_preservation.mirror_native import NativeMirrors, configure
+    from foxlight_model_preservation.mirror_state import grant_restart, restart_allowed
+
+    ledger, _ = _limited(tmp_path, capture, 1024**2, 1024**2)
+    configure(ledger, file_torrents=True)
+    state = grant_restart(ledger, int(time.time()) + 3600)
+    reserve = ledger.reserve
+    reserving = threading.Event()
+    proceed = threading.Event()
+    resumed = threading.Event()
+
+    def delayed(*args, **kwargs):
+        if committed:
+            assert reserve(*args, **kwargs)
+        reserving.set()
+        assert proceed.wait(10)
+        return committed or reserve(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "reserve", delayed)
+    owner = NativeMirrors(ledger, restart_allowed, file_settings=LAB)
+    try:
+        owner.tick()
+        assert reserving.wait(5)
+        assert owner.files and owner.files.sharer
+        assert owner.files.sharer.session.is_paused()
+        monkeypatch.setattr(owner.files.sharer, "resume", resumed.set)
+        ledger.update(lambda current: current.model_copy(update={"restart": None}))
+    finally:
+        proceed.set()
+        # Closing joins the watchdog, including the delayed reservation.
+        owner.close()
+    assert not resumed.is_set()
+    # A completed reservation stays charged, but conveys no authority.
+    expected = 1024**2 if committed else state.egress_day_used
+    assert ledger.read().egress_day_used == expected
+
+
+def test_unreadable_ledger_pauses_uploads_until_authority_can_be_checked(
+    tmp_path: Path, capture, monkeypatch
+) -> None:
+    from test_mirror_native import await_condition
+
+    from foxlight_model_preservation.mirror_native import NativeMirrors, configure
+
+    ledger, _ = _limited(tmp_path, capture, None, None)
+    configure(ledger, file_torrents=True)
+    owner = NativeMirrors(ledger, lambda _state: True, file_settings=LAB)
+
+    def unreadable():
+        raise OSError("ledger unavailable")
+
+    try:
+        owner.tick()
+        assert owner.files and owner.files.sharer
+        session = owner.files.sharer.session
+        await_condition(lambda: not session.is_paused(), timeout=5)
+        with monkeypatch.context() as patch:
+            patch.setattr(ledger, "read", unreadable)
+            await_condition(session.is_paused, timeout=5)
+        await_condition(lambda: not session.is_paused(), timeout=5)
+    finally:
+        owner.close()
+
+
+def test_busy_repository_reconciliation_pauses_without_blocking_the_watchdog(
+    tmp_path, capture
+):
+    ledger, sharing = _limited(tmp_path, capture, None, None)
+    session = _Session()
+    permit = threading.Event()
+    permit.set()
+    sharing._authorized = lambda _state: permit.is_set()
+    sharing.spend(session)
+    assert not session.paused
+    busy, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def reconcile():
+        with sharing.repositories._lock:
+            busy.set()
+            assert release.wait(10)
+
+    def spend():
+        sharing.spend(session)
+        done.set()
+
+    controller = threading.Thread(target=reconcile)
+    watchdog = threading.Thread(target=spend)
+    controller.start()
+    try:
+        assert busy.wait(5)
+        watchdog.start()
+        assert done.wait(5), "watchdog waited behind reconciliation"
+        assert session.paused and sharing.paused
+        permit.clear()
+    finally:
+        release.set()
+        controller.join(5)
+        if watchdog.ident is not None:
+            watchdog.join(5)
+    sharing.spend(session)
+    assert session.paused
+    permit.set()
+    sharing.spend(session)
+    assert not session.paused
+
+
 def test_without_upload_totals_sharing_is_never_slowed_and_is_counted(
     tmp_path: Path, capture
 ) -> None:
@@ -313,10 +427,13 @@ def test_stopping_counts_every_byte_already_sent_even_once_serving_is_off(
     assert ledger.read().egress_month_used >= 1_000_100
 
 
-def test_a_small_upload_total_still_shares_and_stops_exactly_at_it(
+def test_a_small_upload_total_still_shares_and_stops_with_native_headroom(
     tmp_path: Path, capture
 ) -> None:
-    from foxlight_model_preservation.sovereign_torrents import RESERVE_BYTES
+    from foxlight_model_preservation.sovereign_torrents import (
+        RESERVE_BYTES,
+        UPLOAD_HEADROOM,
+    )
 
     # A total far smaller than one reservation step still lets sharing start.
     total = 3 * 1024 * 1024
@@ -326,9 +443,10 @@ def test_a_small_upload_total_still_shares_and_stops_exactly_at_it(
     sharing.spend(session)  # type: ignore[arg-type]
     assert not session.paused
     assert ledger.read().egress_day_used == used + min(total - used, RESERVE_BYTES)
-    # The rate is held to what is left per second: it can't overrun between checks.
+    # Native quotas and blocks need a conservative tail; do not round the
+    # remaining few bytes up to a fresh 1 KiB/s grant on every check.
     assert session.rate is not None and 0 < session.rate <= total
-    session.sent = total - used  # everything allowed has gone out
+    session.sent = total - used - UPLOAD_HEADROOM
     sharing.spend(session)  # type: ignore[arg-type]
     assert session.paused
     assert ledger.read().egress_day_used <= total
@@ -554,12 +672,19 @@ def test_a_file_falls_back_to_the_next_swarm_and_cancelling_stops_at_once(
         def close(self) -> None:
             self.closed = True
 
-    own = Swarm("sovereign", PreservationError("swarm_unavailable"))
+    own = Swarm("sovereign", SourcesExhausted("swarm_unavailable"))
     fallback = Swarm("pirateface", None)
     sources = SwarmSources([own, fallback])
     assert sources.has("model.bin", 2, "a" * 64)
     target = tmp_path / "model.bin"
-    sources.fetch("model.bin", "a" * 64, target, OperationControl(), deadline=0)
+    sources.fetch(
+        "model.bin",
+        "a" * 64,
+        target,
+        OperationControl(),
+        size=2,
+        deadline=time.monotonic() + 30,
+    )
     assert calls == ["sovereign", "pirateface"] and target.read_bytes() == b"ok"
     sources.close()
     assert own.closed and fallback.closed
@@ -567,5 +692,12 @@ def test_a_file_falls_back_to_the_next_swarm_and_cancelling_stops_at_once(
     calls.clear()
     stopped = SwarmSources([Swarm("sovereign", OperationCancelled()), fallback])
     with pytest.raises(OperationCancelled):
-        stopped.fetch("model.bin", "a" * 64, target, OperationControl(), deadline=0)
+        stopped.fetch(
+            "model.bin",
+            "a" * 64,
+            target,
+            OperationControl(),
+            size=2,
+            deadline=time.monotonic() + 30,
+        )
     assert calls == ["sovereign"]
