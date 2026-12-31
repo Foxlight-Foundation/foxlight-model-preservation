@@ -90,6 +90,26 @@ executing the helper. The 1.1.10 desktop profile offers first-launch choices for
 **Share** separates a kit to send from public-mirror review; **Recovery instructions**
 provides the saved copy’s public verification identifiers for separate comparison. No Skulk or managed SDK is required.
 
+## Post-quantum signatures
+
+Sovereign is adding ML-DSA-65 post-quantum signatures beside Ed25519. Our
+target is to finish by mid-February 2027; each release ships when its testing
+passes.
+
+- **Users:** update Sovereign and your offline recovery tools as new versions
+  become available. Older versions can still read existing copies, but may
+  reject copies with the new signatures. We plan to let Sovereign add a
+  post-quantum signature to eligible copies you saved locally after you unlock
+  your local signing key. Model files and original publisher signatures stay
+  as they are; only a publisher can update its own signature.
+- **Implementers:** [RFC-002 Draft 0.2 section 4](https://docs.foxlight.ai/rfcs/portable-model-format/)
+  proposes hybrid signatures and trust profiles. Deploy a compatible reader
+  before you enable dual signing, and test it against the 17 cases linked from
+  section 11.
+
+Read [what changes and when](https://foxlight.ai/security/post-quantum/) and the
+[developer guide](https://developers.foxlight.ai/post-quantum/).
+
 ## Sovereign releases
 
 - **Sovereign 1.1.10** for Mac (build 44), Windows (build 23) and Linux
