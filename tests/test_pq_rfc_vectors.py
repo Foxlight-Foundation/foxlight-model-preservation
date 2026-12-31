@@ -103,3 +103,27 @@ def test_test_keys_derive_from_their_published_seeds() -> None:
         public = key.public_key().public_bytes_raw()
         assert base64.b64encode(public).decode("ascii") == entry["public_key"]
         assert verifier.key_id("ml-dsa-65", public) == entry["key_id"]
+
+
+def test_proposed_verified_weights_schema_accepts_hybrid_policy_roots() -> None:
+    """RFC-003 Draft 0.2 policies hold trust.v2 roots; the v1 schema refuses them."""
+    proposed = json.loads((SCHEMA_DIR / "VerifiedWeightsV2.json").read_bytes())
+    released = json.loads((ROOT / "docs/schemas/VerifiedWeightsV1.json").read_bytes())
+    jsonschema.Draft202012Validator.check_schema(proposed)
+    vector = json.loads(
+        (ROOT / "examples/conformance/verified-weights-v1.json").read_bytes()
+    )
+    policy = cast(dict[str, Any], vector["policy"])
+    hybrid = _vectors()["profiles"]["hybrid_v2"]
+    hybrid_policy = {
+        **policy,
+        "publisher_roots": dict.fromkeys(policy["publisher_roots"], hybrid),
+    }
+
+    def policy_schema(document: dict[str, Any]) -> dict[str, Any]:
+        return {"$defs": document["$defs"], "$ref": "#/$defs/RuntimeTrustPolicy"}
+
+    jsonschema.validate(policy, policy_schema(proposed))
+    jsonschema.validate(hybrid_policy, policy_schema(proposed))
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(hybrid_policy, policy_schema(released))
