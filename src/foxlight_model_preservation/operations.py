@@ -17,6 +17,7 @@ from .signing import digest, encode_record
 Operation = Literal[
     "bucket_publish",
     "pack",
+    "reattest",
     "verify",
     "restore",
     "fetch",

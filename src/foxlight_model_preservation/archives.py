@@ -5,12 +5,30 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from .models import FileIdentity, Manifest, PreservationError, TrustProfile
+from .models import (
+    MAX_METADATA_BYTES,
+    FileIdentity,
+    Manifest,
+    PreservationError,
+    TrustProfile,
+)
 from .operations import OperationControl
 from .pmf import verify_pmf_manifest
 from .pmf_models import PMF_TYPE, PMFManifest, pmf_objects
-from .signing import Envelope, canonical_bytes, strict_json, verify_manifest
+from .signing import (
+    Envelope,
+    SigningKey,
+    canonical_bytes,
+    decode_base64,
+    encode_record,
+    public_record,
+    sign_payload,
+    strict_json,
+    verified_signers,
+    verify_manifest,
+)
 from .storage import (
+    atomic_bytes,
     directory,
     manifest_path,
     object_path,
@@ -18,6 +36,7 @@ from .storage import (
     read_metadata,
     unique_objects,
     verify_object,
+    writer_lock,
 )
 
 ArchiveManifest = Manifest | PMFManifest
@@ -95,3 +114,66 @@ def verify_archive(
     """Authenticate a selected legacy or PMF archive and hash every actual object."""
     with (control or OperationControl()).operation("verify") as active:
         return verify_archive_contents(store, manifest_id, trust, active)
+
+
+def reattest_archive(
+    store: Path,
+    manifest_id: str,
+    trust: TrustProfile,
+    keys: tuple[SigningKey, ...],
+    *,
+    target_trust: TrustProfile,
+    control: OperationControl | None = None,
+) -> ArchiveManifest:
+    """Add enrolled signatures to a verified archive without changing its identity.
+
+    Authenticate the old and proposed outer envelopes under independent policies.
+    Retain embedded source documents and signatures from other signers. Never
+    persist private keys or alter the operator's enrolled trust.
+    """
+    ids = {public_record(key).key_id for key in keys}
+    eligible = {key.key_id for key in target_trust.keys} - set(
+        target_trust.revoked_keys
+    )
+    if not ids or len(ids) != len(keys) or not ids <= eligible:
+        raise PreservationError("supply distinct active target signing keys")
+    path = manifest_path(manifest_id)
+    with (
+        (control or OperationControl()).operation("reattest") as active,
+        directory(store) as root,
+        writer_lock(root),
+    ):
+        active.phase("checking")
+        original = read_metadata(root, path)
+        manifest = verify_archive_manifest(original, trust, manifest_id)
+        for file in archive_objects(manifest):
+            verify_object(root, file, control=active)
+        envelope = Envelope.model_validate_json(original)
+        payload = decode_base64(envelope.payload)
+        signed, _ = verified_signers(envelope, payload, target_trust)
+        pending = ids - signed
+        if not pending:
+            verify_archive_manifest(original, target_trust, manifest_id)
+            return manifest
+        retained = tuple(s for s in envelope.signatures if s.keyid not in pending)
+        if len(retained) + len(pending) > 32:
+            raise PreservationError("re-attestation exceeds signature limit")
+        active.checkpoint()
+        added = sign_payload(
+            payload,
+            tuple(key for key in keys if public_record(key).key_id in pending),
+            envelope.payloadType,
+        )
+        updated = encode_record(
+            envelope.model_copy(update={"signatures": retained + added.signatures})
+        )
+        if len(updated) > MAX_METADATA_BYTES:
+            raise PreservationError("re-attestation exceeds metadata limit")
+        verify_archive_manifest(updated, trust, manifest_id)
+        verify_archive_manifest(updated, target_trust, manifest_id)
+        active.phase("publishing")
+        if read_metadata(root, path) != original:
+            raise PreservationError("archive changed during re-attestation")
+        atomic_bytes(root, path, updated)
+        active.mark_committed()
+        return manifest

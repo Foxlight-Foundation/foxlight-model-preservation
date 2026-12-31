@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path, PurePosixPath
 from typing import cast, final
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import Field, JsonValue
 
 from . import safefs
@@ -24,7 +23,14 @@ from .models import (
     TrustProfile,
 )
 from .operations import OperationControl, RequestChanged
-from .signing import Envelope, digest, encode_record, public_record, sign_manifest
+from .signing import (
+    Envelope,
+    SigningKey,
+    digest,
+    encode_record,
+    public_record,
+    sign_manifest,
+)
 from .storage import (
     atomic_bytes,
     copy_verified_object,
@@ -254,7 +260,7 @@ def publish_public(
     trust: TrustProfile,
     request: PublicationRequest,
     destination: Path,
-    keys: tuple[Ed25519PrivateKey, ...],
+    keys: tuple[SigningKey, ...],
     *,
     expected_manifest_id: Digest,
     control: OperationControl | None = None,
@@ -287,7 +293,7 @@ def _publish_public(
     trust: TrustProfile,
     request: PublicationRequest,
     destination: Path,
-    keys: tuple[Ed25519PrivateKey, ...],
+    keys: tuple[SigningKey, ...],
     *,
     expected_manifest_id: Digest,
     control: OperationControl,

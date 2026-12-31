@@ -1,9 +1,11 @@
 """Peer references cannot weaken offline trust or refill a retained allowance."""
 
 import json
+import runpy
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from jsonschema import Draft202012Validator
 
 from foxlight_model_preservation.invitations import read_invitation
 from foxlight_model_preservation.ledger import read_transfer_receipt
@@ -66,15 +68,16 @@ def test_peer_handoff_is_separate_offline_and_keeps_all_metadata(capture):
 
     from foxlight_model_preservation.peer_invitations import PeerInvitation
 
-    assert (
-        json.loads(
-            files("foxlight_model_preservation")
-            .joinpath("resources/peer_invitation_v1.json")
-            .read_bytes()
-        )
-        == PeerInvitation.model_json_schema()
+    schema = json.loads(
+        files("foxlight_model_preservation")
+        .joinpath("resources/peer_invitation_v1.json")
+        .read_bytes()
     )
+    assert schema == runpy.run_path("scripts/verified_weights_schema.py")[
+        "legacy_dsse_schema"
+    ](PeerInvitation.model_json_schema())
     invitation = reference(capture)
+    Draft202012Validator(schema).validate(json.loads(encode_record(invitation)))
     assert read_peer_invitation(encode_record(invitation)) == invitation
     assert (
         authenticate_peer_invitation(invitation, capture.trust) == invitation.manifest

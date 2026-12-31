@@ -1,11 +1,13 @@
 """Portable routing cannot enroll trust, start serving or change signed bytes."""
 
 import json
+import runpy
 import socket
 from importlib.resources import files
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from jsonschema import Draft202012Validator
 from permissions import owner_only
 from test_discovery import Publisher
 from test_invitations import invitation, mirror
@@ -49,14 +51,14 @@ def peer_reference(capture):
 def test_schema_and_offline_review_keep_original_model_evidence(
     tmp_path, capture, monkeypatch
 ):
-    assert (
-        json.loads(
-            files("foxlight_model_preservation")
-            .joinpath("resources/handoff_v1.json")
-            .read_bytes()
-        )
-        == Handoff.model_json_schema()
+    schema = json.loads(
+        files("foxlight_model_preservation")
+        .joinpath("resources/handoff_v1.json")
+        .read_bytes()
     )
+    assert schema == runpy.run_path("scripts/verified_weights_schema.py")[
+        "legacy_dsse_schema"
+    ](Handoff.model_json_schema())
     reference = invitation(capture)
     original = encode_record(reference)
     reference_file = tmp_path / "original.foxmodel"
@@ -74,6 +76,7 @@ def test_schema_and_offline_review_keep_original_model_evidence(
     assert receipt["network_requests"] == 0
     assert receipt["trusted"] is False and receipt["serving"] is False
     assert encode_record(read_reference(output.read_bytes())) == original
+    Draft202012Validator(schema).validate(json.loads(output.read_bytes()))
     assert reference_contacts(original) == ()
     assert read_handoff(output.read_bytes()).reference.envelope == reference.envelope
     assert owner_only(output)
