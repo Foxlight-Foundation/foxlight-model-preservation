@@ -12,13 +12,12 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
 from . import safefs
 from .models import MAX_METADATA_BYTES, FileIdentity, PreservationError, TrustProfile
 from .operations import OperationControl
 from .pmf_models import PMF_TYPE, PMFManifest, pmf_objects, require_pmf_features
 from .signing import (
+    SigningKey,
     canonical_bytes,
     digest,
     encode_record,
@@ -134,7 +133,7 @@ def new_pmf_tree(
 
 
 def sign_pmf_manifest(
-    manifest: PMFManifest, keys: tuple[Ed25519PrivateKey, ...]
+    manifest: PMFManifest, keys: tuple[SigningKey, ...]
 ) -> tuple[str, bytes]:
     """Validate and sign draft PMF; return payload identity and bounded envelope."""
     # Revalidate mutable nested values and the final base64 envelope's size.
@@ -162,7 +161,7 @@ def pack_pmf(
     sources: Mapping[str, Path],
     documents: Mapping[str, Path],
     destination: Path,
-    keys: tuple[Ed25519PrivateKey, ...],
+    keys: tuple[SigningKey, ...],
     *,
     control: OperationControl | None = None,
 ) -> str:

@@ -41,7 +41,7 @@ DSSEv1 <UTF-8 type byte length> <type> <payload byte length> <payload>
 
 Bundle type: `application/vnd.foxlight.model-preservation.v1+json`.
 Catalog type: `application/vnd.foxlight.model-preservation.catalog.v1+json`.
-Each signature's `keyid` is `ed25519:` plus SHA-256 of the raw 32-byte public key.
+Each legacy signature's `keyid` is `ed25519:` plus SHA-256 of the raw 32-byte public key.
 The key ID is a lookup hint, never a trust grant. A verifier checks the fingerprint
 against independently enrolled public keys and counts distinct valid non-revoked
 keys toward the explicit threshold. It checks the expected payload digest,
@@ -53,6 +53,40 @@ or writing an origin revision does not prove upstream authorship, turn legacy
 bytes into a registry-verified artifact, or qualify inference. A newly computed
 hash is an exact local identity, not new upstream evidence. Intake is an
 operator's recorded audience/terms decision, not a license grant.
+
+### Experimental hybrid verification
+
+The Python API can also read and sign with ML-DSA-65. Upgrade readers first.
+Sovereign 1.1.10 rejects a dual-signed envelope even when it has a valid
+Ed25519 signature. The default key generator and CLI signing path still use
+Ed25519. The published v1 schemas describe the original wire format.
+
+A `foxlight.model-preservation.trust.v2` profile keeps the existing flat key
+list, revocations and total threshold. To require a valid signature from each
+algorithm, add this field to the independently enrolled profile.
+
+```json
+{"minimum_signatures": {"ed25519": 1, "ml-dsa-65": 1}}
+```
+
+Both minimums and the total threshold must hold. For example, two valid
+Ed25519 signatures cannot satisfy the ML-DSA-65 requirement. Each active key
+counts once. Without minimums, the total threshold alone applies. Adding a
+signature to an envelope cannot change the recipient's policy.
+
+An ML-DSA-65 entry carries `"alg": "ml-dsa-65"`. Its key ID is `ml-dsa-65:`
+followed by the lowercase SHA-256 hex digest of its 1,952 raw public key
+bytes. Pure ML-DSA-65 signs the same DSSE pre-authentication encoding with
+the ASCII context `dsse-v1`. The 3,309 signature bytes use base64. Ed25519
+entries must omit `alg`. The algorithm must match the key ID prefix.
+Unknown algorithms and unenrolled keys never count.
+
+`archives.reattest_archive` takes a store, exact manifest ID, current trust,
+signing keys and a separate `target_trust`. It checks all objects before
+signing the existing payload and verifies both policies before replacing the
+outer envelope. The manifest ID and any embedded source evidence stay intact.
+The envelope bytes change, so keep any copies or recovery kits that pin the
+original wrapper. Enrolling the new public keys is a separate decision.
 
 ## Storage and publication
 
@@ -96,7 +130,9 @@ all required objects pass read verification. Partial objects alone are not a
 complete generation. When the store already holds an envelope for the identical
 payload, pack and fetch keep its signatures after the new ones (within the
 32-signature and metadata limits), so re-signing a capture or fetching under a
-lower threshold cannot strip another signer. An unparseable or different
+lower threshold cannot strip another signer. A local signer may replace its
+own signature. If the combined signatures exceed either limit, publication
+fails and keeps the previous envelope. An unparseable or different
 envelope is replaced. Verify always rehashes actual stored bytes. A previously
 verified store can later be corrupted and must be checked again.
 

@@ -13,8 +13,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
 from . import safefs
 from .models import (
     MAX_METADATA_BYTES,
@@ -30,10 +28,12 @@ from .models import (
 from .operations import OperationControl, OperationError, OperationPlan, RequestChanged
 from .signing import (
     Envelope,
+    SigningKey,
     canonical_bytes,
     decode_base64,
     digest,
     encode_record,
+    public_record,
     sign_manifest,
     strict_json,
     verify_manifest,
@@ -133,13 +133,21 @@ def writer_lock(root: int) -> Generator[None]:
             safefs.unlock(stream.fileno())
 
 
-def publish_envelope(root: int, manifest_id: str, envelope: bytes) -> None:
+def publish_envelope(
+    root: int,
+    manifest_id: str,
+    envelope: bytes,
+    *,
+    local_signers: frozenset[str] = frozenset(),
+) -> None:
     """Publish an authenticated envelope without discarding other signers.
 
     When the store already holds a parseable envelope for the identical payload,
     its signatures are retained after the new ones, so a re-signed capture or a
     fetch under a different trust profile cannot strip another holder's
     signatures. Unverifiable extra signatures are ignored by every verifier.
+    Only the local signing operation can replace its own randomized signatures.
+    Never let an unverified key ID in a fetch displace an existing signature.
     Anything unparseable, oversized or for a different payload is replaced.
     """
     path = manifest_path(manifest_id)
@@ -161,14 +169,21 @@ def publish_envelope(root: int, manifest_id: str, envelope: bytes) -> None:
         if same:
             signatures = list(incoming.signatures)
             signatures.extend(
-                item for item in retained.signatures if item not in signatures
+                item
+                for item in retained.signatures
+                if item not in signatures and item.keyid not in local_signers
             )
-            if len(signatures) <= 32:
-                merged = encode_record(
-                    incoming.model_copy(update={"signatures": tuple(signatures)})
+            if len(signatures) > 32:
+                raise PreservationError(
+                    "retaining archive signatures exceeds signature limit"
                 )
-                if len(merged) <= MAX_METADATA_BYTES:
-                    envelope = merged
+            envelope = encode_record(
+                incoming.model_copy(update={"signatures": tuple(signatures)})
+            )
+            if len(envelope) > MAX_METADATA_BYTES:
+                raise PreservationError(
+                    "retaining archive signatures exceeds metadata limit"
+                )
     atomic_bytes(root, path, envelope)
 
 
@@ -621,7 +636,7 @@ def pack(
     recipe: Recipe,
     sources: dict[str, Path],
     destination: Path,
-    keys: tuple[Ed25519PrivateKey, ...],
+    keys: tuple[SigningKey, ...],
     *,
     control: OperationControl | None = None,
     expected_manifest_id: str | None = None,
@@ -658,7 +673,12 @@ def pack(
                 manifest, sources, target, active, consume=consume, clone=clone
             )
             active.phase("publishing")
-            publish_envelope(target, manifest_id, envelope)
+            publish_envelope(
+                target,
+                manifest_id,
+                envelope,
+                local_signers=frozenset(public_record(key).key_id for key in keys),
+            )
             active.mark_committed()
         return manifest_id
 

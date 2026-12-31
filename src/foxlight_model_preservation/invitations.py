@@ -207,12 +207,14 @@ def accept_model_keys(
             "accept only independently authenticated invitation fingerprints"
         )
     try:
-        trust = TrustProfile(
-            schema_version="foxlight.model-preservation.trust.v1",
-            keys=tuple(key for key in candidates.keys if key.key_id in chosen),
-            threshold=candidates.threshold,
-            revoked_keys=candidates.revoked_keys,
-            as_of="explicit-invitation:" + manifest_id,
+        # Revalidate the narrowed selection with every limit intact. A copy
+        # without validation could silently leave an unsatisfiable profile.
+        trust = TrustProfile.model_validate(
+            {
+                **candidates.model_dump(),
+                "keys": tuple(key for key in candidates.keys if key.key_id in chosen),
+                "as_of": "explicit-invitation:" + manifest_id,
+            }
         )
     except ValueError as error:
         raise PreservationError(

@@ -21,11 +21,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO, Literal, Self, cast, final
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import (
-    Ed25519PrivateKey,
-    Ed25519PublicKey,
-)
 from pydantic import Field, JsonValue, field_validator, model_validator
 
 from . import safefs
@@ -45,14 +40,15 @@ from .operations import OperationControl, OperationError
 from .pmf_models import PMF_TYPE, PMFManifest
 from .signing import (
     Envelope,
-    authenticated_encoding,
+    SigningKey,
     canonical_bytes,
     decode_base64,
     digest,
     encode_record,
-    key_identity,
+    enrolled_public_key,
     sign_record,
     strict_json,
+    verified_signers,
 )
 from .storage import CHUNK_SIZE, directory, open_file, read_metadata
 
@@ -452,7 +448,7 @@ def build_file_entries(
 
 
 def sign_publisher_release(
-    release: PublisherRelease, keys: tuple[Ed25519PrivateKey, ...]
+    release: PublisherRelease, keys: tuple[SigningKey, ...]
 ) -> tuple[str, bytes]:
     """Validate and sign an upstream PublisherRelease in its DSSE domain."""
     if not keys:
@@ -468,7 +464,7 @@ def sign_publisher_release(
 
 
 def sign_derivation_receipt(
-    receipt: DerivationReceipt, keys: tuple[Ed25519PrivateKey, ...]
+    receipt: DerivationReceipt, keys: tuple[SigningKey, ...]
 ) -> tuple[str, bytes]:
     """Validate and sign a converter/quantizer DerivationReceipt in its DSSE domain."""
     if not keys:
@@ -496,40 +492,8 @@ def load_runtime_policy(data: bytes) -> RuntimeTrustPolicy:
     )
     for profile in all_profiles:
         for key in profile.keys:
-            raw = decode_base64(key.public_key)
-            if len(raw) != 32 or key_identity(raw) != key.key_id:
-                raise PreservationError("policy trust key fingerprint mismatch")
+            enrolled_public_key(key)
     return policy
-
-
-def _verify_envelope_against_profile(
-    envelope: Envelope,
-    payload: bytes,
-    profile: TrustProfile,
-    revoked_keys: frozenset[str],
-) -> tuple[tuple[str, ...], bool]:
-    """Return verified non-revoked signer key IDs and whether a revoked key signed."""
-    message = authenticated_encoding(envelope.payloadType, payload)
-    accepted: set[str] = set()
-    saw_revoked = False
-    for key in profile.keys:
-        raw = decode_base64(key.public_key)
-        if len(raw) != 32 or key_identity(raw) != key.key_id:
-            raise PreservationError("trust key fingerprint mismatch")
-        public = Ed25519PublicKey.from_public_bytes(raw)
-        for signature in envelope.signatures:
-            if signature.keyid != key.key_id:
-                continue
-            try:
-                public.verify(decode_base64(signature.sig), message)
-            except (InvalidSignature, PreservationError):
-                continue
-            if key.key_id in revoked_keys or key.key_id in profile.revoked_keys:
-                saw_revoked = True
-            else:
-                accepted.add(key.key_id)
-            break
-    return tuple(sorted(accepted)), saw_revoked
 
 
 def _read_bounded_envelope(
@@ -760,11 +724,11 @@ def _authenticate(
     revoked = frozenset(policy.revoked_key_ids)
     saw_revoked = False
     for profile in profiles:
-        keys, invalidated = _verify_envelope_against_profile(
+        keys, invalidated = verified_signers(
             evidence.envelope, evidence.payload, profile, revoked
         )
-        if len(keys) >= profile.threshold:
-            return keys
+        if profile.satisfied_by(keys):
+            return tuple(sorted(keys))
         saw_revoked |= invalidated
     if saw_revoked:
         raise _Refusal(

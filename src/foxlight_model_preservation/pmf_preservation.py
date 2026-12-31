@@ -11,11 +11,12 @@ from importlib.metadata import version
 from importlib.resources import files
 from pathlib import Path
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import Field
 
 from .models import (
     MAX_METADATA_BYTES,
+    TRUST_V1,
+    TRUST_V2,
     Digest,
     Manifest,
     PreservationError,
@@ -35,10 +36,12 @@ from .pmf_models import (
 )
 from .signing import (
     Envelope,
+    SigningKey,
     canonical_bytes,
     decode_base64,
     digest,
     encode_record,
+    load_trust,
     sign_manifest,
     strict_json,
     verify_manifest,
@@ -208,7 +211,7 @@ def pack_download(
     sources: dict[str, Path],
     scratch: Path,
     destination: Path,
-    keys: tuple[Ed25519PrivateKey, ...],
+    keys: tuple[SigningKey, ...],
     trust: TrustProfile,
     *,
     control: OperationControl,
@@ -243,7 +246,7 @@ def import_preservation(
     manifest_id: str,
     trust: TrustProfile,
     destination: Path,
-    keys: tuple[Ed25519PrivateKey, ...],
+    keys: tuple[SigningKey, ...],
     *,
     source_key_candidates: TrustProfile | None = None,
     control: OperationControl | None = None,
@@ -330,13 +333,13 @@ def import_preservation(
     )
 
 
-def _without_source_keys(manifest: PMFManifest) -> PMFManifest:
+def _source_key_document(manifest: PMFManifest) -> PMFDocument | None:
     profile = next(
         (item for item in manifest.profiles if item.profile_id == SOURCE_KEYS_PROFILE),
         None,
     )
     if profile is None:
-        return manifest
+        return None
     document = next(
         (
             item
@@ -353,9 +356,30 @@ def _without_source_keys(manifest: PMFManifest) -> PMFManifest:
         or document.member_id is not None
         or document.role != "verification-key-candidates"
         or document.media_type != "application/json"
-        or document.schema_version != "foxlight.model-preservation.trust.v1"
+        or document.schema_version not in (TRUST_V1, TRUST_V2)
     ):
         raise PreservationError("unsupported source key candidate profile")
+    return document
+
+
+def read_source_key_candidates(manifest: PMFManifest, data: bytes) -> TrustProfile:
+    """Validate the bound candidate document without enrolling any source keys."""
+    document = _source_key_document(manifest)
+    if (
+        document is None
+        or len(data) != document.size
+        or digest(data) != document.sha256
+    ):
+        raise PreservationError("source key candidates differ from PMF document")
+    candidates = load_trust(data)
+    if candidates.schema_version != document.schema_version:
+        raise PreservationError("source key candidate schema version mismatch")
+    return candidates
+
+
+def _without_source_keys(manifest: PMFManifest) -> PMFManifest:
+    if _source_key_document(manifest) is None:
+        return manifest
     return manifest.model_copy(
         update={
             "documents": tuple(
@@ -363,7 +387,11 @@ def _without_source_keys(manifest: PMFManifest) -> PMFManifest:
                 for item in manifest.documents
                 if item.document_id != SOURCE_KEYS_DOCUMENT
             ),
-            "profiles": tuple(item for item in manifest.profiles if item != profile),
+            "profiles": tuple(
+                item
+                for item in manifest.profiles
+                if item.profile_id != SOURCE_KEYS_PROFILE or item.member_id is not None
+            ),
         }
     )
 
@@ -425,21 +453,12 @@ def export_preservation(
                         "PMF source document differs from its original"
                     )
             candidate_bytes: bytes | None = None
-            candidate_document = next(
-                (
-                    item
-                    for item in manifest.documents
-                    if item.document_id == SOURCE_KEYS_DOCUMENT
-                ),
-                None,
-            )
+            candidate_document = _source_key_document(manifest)
             if candidate_document is not None:
                 candidate_bytes = read_metadata(
                     source, object_path(candidate_document.sha256)
                 )
-                candidates = TrustProfile.model_validate_json(
-                    canonical_bytes(strict_json(candidate_bytes))
-                )
+                candidates = read_source_key_candidates(manifest, candidate_bytes)
                 verify_manifest(envelope, candidates, expected_source_manifest_id)
             with new_pmf_tree(destination, active) as target:
                 check_pmf_space(
@@ -471,7 +490,7 @@ def export_preservation(
 
 
 def build_preservation_pmf(
-    original: Manifest, keys: tuple[Ed25519PrivateKey, ...]
+    original: Manifest, keys: tuple[SigningKey, ...]
 ) -> tuple[PMFManifest, dict[str, bytes]]:
     """Build a lossless owner-signed capture's PMF descriptor and exact records.
 
@@ -533,7 +552,7 @@ def publish_network_pmf(
     manifest_id: str,
     trust: TrustProfile,
     destination: Path,
-    keys: tuple[Ed25519PrivateKey, ...],
+    keys: tuple[SigningKey, ...],
     *,
     control: OperationControl | None = None,
     link_objects: bool = False,

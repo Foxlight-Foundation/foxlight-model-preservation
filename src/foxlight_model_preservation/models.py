@@ -19,7 +19,10 @@ from pydantic import (
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
-KeyId = Annotated[str, Field(pattern=r"^ed25519:[0-9a-f]{64}$")]
+KeyId = Annotated[str, Field(pattern=r"^(ed25519|ml-dsa-65):[0-9a-f]{64}$")]
+TaggedKeyId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,31}:[0-9a-f]{64}$")]
+TRUST_V1 = "foxlight.model-preservation.trust.v1"
+TRUST_V2 = "foxlight.model-preservation.trust.v2"
 MAX_METADATA_BYTES = 8 * 1024 * 1024
 MAX_FILES = 100_000
 MAX_TOTAL_BYTES = 2**53 - 1
@@ -272,20 +275,55 @@ class Manifest(BundleBase):
 
 @final
 class TrustedKey(Record):
-    """One independently enrolled Ed25519 public key."""
+    """One independently enrolled signing key, identified by algorithm and digest."""
 
     key_id: KeyId
-    public_key: str = Field(min_length=40, max_length=100)
+    public_key: str = Field(min_length=40, max_length=2604)
+
+
+@final
+class SignatureMinimums(Record):
+    """Additional distinct-key requirements for each supported algorithm."""
+
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    ed25519: int | None = Field(
+        default=None, ge=1, le=32, exclude_if=lambda v: v is None
+    )
+    ml_dsa_65: int | None = Field(
+        default=None, ge=1, le=32, alias="ml-dsa-65", exclude_if=lambda v: v is None
+    )
+
+    @field_validator("ed25519", "ml_dsa_65")
+    @classmethod
+    def positive_minimum(cls, value: int | None) -> int:
+        """A missing entry imposes no minimum. An explicit entry must be positive."""
+        if value is None:
+            raise PreservationError("omit an unused signature minimum")
+        return value
+
+    def satisfied_by(self, identities: set[str]) -> bool:
+        """Check each floor independently of the profile's total threshold."""
+        return sum(i.startswith("ed25519:") for i in identities) >= (
+            self.ed25519 or 0
+        ) and sum(i.startswith("ml-dsa-65:") for i in identities) >= (
+            self.ml_dsa_65 or 0
+        )
 
 
 @final
 class TrustProfile(Record):
     """Explicit historical trust snapshot, never automatically imported from a peer."""
 
-    schema_version: Literal["foxlight.model-preservation.trust.v1"]
+    schema_version: Literal[
+        "foxlight.model-preservation.trust.v1", "foxlight.model-preservation.trust.v2"
+    ]
     keys: tuple[TrustedKey, ...] = Field(min_length=1, max_length=32)
     threshold: int = Field(ge=1, le=32)
-    revoked_keys: tuple[KeyId, ...] = ()
+    revoked_keys: tuple[TaggedKeyId, ...] = ()
+    minimum_signatures: SignatureMinimums | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     as_of: str = Field(min_length=1, max_length=100)
 
     @model_validator(mode="after")
@@ -296,9 +334,28 @@ class TrustProfile(Record):
             self.revoked_keys
         ):
             raise PreservationError("duplicate trust key")
-        if self.threshold > len(set(ids) - set(self.revoked_keys)):
+        if (
+            "minimum_signatures" in self.model_fields_set
+            and self.minimum_signatures is None
+        ):
+            raise PreservationError("signature minimums must be an object")
+        if self.schema_version == TRUST_V1 and (
+            self.minimum_signatures is not None
+            or any(not i.startswith("ed25519:") for i in (*ids, *self.revoked_keys))
+        ):
+            raise PreservationError(
+                "algorithm policies and ML-DSA keys require trust.v2"
+            )
+        if not self.satisfied_by(set(ids) - set(self.revoked_keys)):
             raise PreservationError("trust threshold cannot be satisfied")
         return self
+
+    def satisfied_by(self, identities: set[str]) -> bool:
+        """Apply both overall and per-algorithm floors to eligible signer IDs."""
+        return len(identities) >= self.threshold and (
+            self.minimum_signatures is None
+            or self.minimum_signatures.satisfied_by(identities)
+        )
 
 
 @final

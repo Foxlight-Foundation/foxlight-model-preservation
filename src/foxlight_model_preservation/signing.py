@@ -1,4 +1,4 @@
-"""RFC 8785 payload identities and Ed25519 DSSE signatures with explicit trust."""
+"""RFC 8785 identities and algorithm-tagged DSSE signatures with explicit trust."""
 
 from __future__ import annotations
 
@@ -12,22 +12,26 @@ from pathlib import Path
 from typing import cast
 
 import rfc8785
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
 )
-from pydantic import Field, JsonValue
+from cryptography.hazmat.primitives.asymmetric.mldsa import (
+    MLDSA65PrivateKey,
+    MLDSA65PublicKey,
+)
+from pydantic import Field, JsonValue, model_validator
 
 from . import safefs
 from .models import (
     MAX_METADATA_BYTES,
     Catalog,
-    KeyId,
     Manifest,
     PreservationError,
     Record,
+    TaggedKeyId,
     TrustedKey,
     TrustProfile,
 )
@@ -36,11 +40,32 @@ CATALOG_TYPE = "application/vnd.foxlight.model-preservation.catalog.v1+json"
 BUNDLE_TYPE = "application/vnd.foxlight.model-preservation.v1+json"
 
 
-class Signature(Record):
-    """One Ed25519 signature in the standard DSSE envelope."""
+SigningKey = Ed25519PrivateKey | MLDSA65PrivateKey
+ML_DSA_CONTEXT = b"dsse-v1"
 
-    keyid: KeyId
-    sig: str = Field(min_length=80, max_length=100)
+
+class Signature(Record):
+    """One bounded DSSE signature. An absent algorithm means legacy Ed25519."""
+
+    keyid: TaggedKeyId
+    sig: str = Field(min_length=4, max_length=16_384)
+    alg: str = Field(
+        default="ed25519",
+        pattern=r"^[a-z0-9][a-z0-9-]{0,31}$",
+        exclude_if=lambda value: value == "ed25519",
+    )
+
+    @model_validator(mode="after")
+    def check_algorithm(self) -> Signature:
+        """Reject inconsistent labels before considering an entry for trust."""
+        if self.keyid.split(":", 1)[0] != self.alg:
+            raise PreservationError("signature key ID does not match algorithm")
+        if self.alg == "ed25519" and "alg" in self.model_fields_set:
+            raise PreservationError("Ed25519 entries must omit the algorithm")
+        if len(self.sig) % 4:
+            raise PreservationError("signature must use padded base64")
+        decode_base64(self.sig)
+        return self
 
 
 class Envelope(Record):
@@ -102,8 +127,25 @@ def decode_base64(value: str) -> bytes:
 
 
 def key_identity(public: bytes) -> str:
-    """Identify Ed25519 keys by their complete raw-public-key SHA-256."""
-    return "ed25519:" + digest(public)
+    """Fingerprint raw public keys using their algorithm-specific wire size."""
+    if len(public) == 32:
+        return "ed25519:" + digest(public)
+    if len(public) == 1952:
+        return "ml-dsa-65:" + digest(public)
+    raise PreservationError("unsupported public key length")
+
+
+def enrolled_public_key(key: TrustedKey) -> Ed25519PublicKey | MLDSA65PublicKey:
+    """Validate an independently supplied key before signature dispatch."""
+    raw = decode_base64(key.public_key)
+    if key_identity(raw) != key.key_id:
+        raise PreservationError("trust key fingerprint mismatch")
+    try:
+        if key.key_id.startswith("ed25519:"):
+            return Ed25519PublicKey.from_public_bytes(raw)
+        return MLDSA65PublicKey.from_public_bytes(raw)
+    except (UnsupportedAlgorithm, ValueError) as error:
+        raise PreservationError("invalid or unsupported trust key") from error
 
 
 def authenticated_encoding(payload_type: str, payload: bytes) -> bytes:
@@ -112,7 +154,7 @@ def authenticated_encoding(payload_type: str, payload: bytes) -> bytes:
     return b"DSSEv1 %d " % len(kind) + kind + b" %d " % len(payload) + payload
 
 
-def public_record(key: Ed25519PrivateKey) -> TrustedKey:
+def public_record(key: SigningKey) -> TrustedKey:
     """Export only the public part of an owner key for independent enrollment."""
     raw = key.public_key().public_bytes_raw()
     return TrustedKey(
@@ -154,28 +196,45 @@ def load_key(path: Path, password: bytes | None) -> Ed25519PrivateKey:
     return key
 
 
-def sign_manifest(manifest: Manifest, keys: tuple[Ed25519PrivateKey, ...]) -> Envelope:
-    """Sign canonical manifest bytes with domain-bound Ed25519 DSSE signatures."""
+def sign_manifest(manifest: Manifest, keys: tuple[SigningKey, ...]) -> Envelope:
+    """Sign canonical manifest bytes with domain-bound DSSE signatures."""
     return sign_record(manifest, keys, BUNDLE_TYPE)
 
 
 def sign_record(
-    record: Record, keys: tuple[Ed25519PrivateKey, ...], payload_type: str
+    record: Record, keys: tuple[SigningKey, ...], payload_type: str
 ) -> Envelope:
     """Sign canonical records in an explicit DSSE payload domain."""
-    payload = encode_record(record)
+    return sign_payload(encode_record(record), keys, payload_type)
+
+
+def sign_payload(
+    payload: bytes, keys: tuple[SigningKey, ...], payload_type: str
+) -> Envelope:
+    """Sign exact canonical bytes, including previously authenticated archives."""
     message = authenticated_encoding(payload_type, payload)
-    signatures = tuple(
-        Signature(
-            keyid=public_record(key).key_id,
-            sig=base64.b64encode(key.sign(message)).decode("ascii"),
-        )
-        for key in keys
-    )
+    signatures: list[Signature] = []
+    for key in keys:
+        keyid = public_record(key).key_id
+        if isinstance(key, MLDSA65PrivateKey):
+            raw = key.sign(message, ML_DSA_CONTEXT)
+            signatures.append(
+                Signature(
+                    keyid=keyid,
+                    sig=base64.b64encode(raw).decode("ascii"),
+                    alg="ml-dsa-65",
+                )
+            )
+        else:
+            signatures.append(
+                Signature(
+                    keyid=keyid, sig=base64.b64encode(key.sign(message)).decode("ascii")
+                )
+            )
     return Envelope(
         payloadType=payload_type,
         payload=base64.b64encode(payload).decode("ascii"),
-        signatures=signatures,
+        signatures=tuple(signatures),
     )
 
 
@@ -183,9 +242,7 @@ def load_trust(data: bytes) -> TrustProfile:
     """Validate independent trust input, including key IDs matching raw public keys."""
     trust = TrustProfile.model_validate_json(canonical_bytes(strict_json(data)))
     for key in trust.keys:
-        raw = decode_base64(key.public_key)
-        if len(raw) != 32 or key_identity(raw) != key.key_id:
-            raise PreservationError("trust key fingerprint mismatch")
+        enrolled_public_key(key)
     return trust
 
 
@@ -213,27 +270,52 @@ def verify_payload(
     payload = decode_base64(envelope.payload)
     if digest(payload) != expected_digest:
         raise PreservationError("manifest does not match the selected identity")
-    message = authenticated_encoding(payload_type, payload)
-    accepted: set[str] = set()
-    for key in trust.keys:
-        raw = decode_base64(key.public_key)
-        if len(raw) != 32 or key_identity(raw) != key.key_id:
-            raise PreservationError("trust key fingerprint mismatch")
-        if key.key_id in trust.revoked_keys:
-            continue
-        for signature in envelope.signatures:
-            if signature.keyid != key.key_id:
-                continue
-            try:
-                Ed25519PublicKey.from_public_bytes(raw).verify(
-                    decode_base64(signature.sig), message
-                )
-            except InvalidSignature:
-                continue
-            accepted.add(key.key_id)
-    if len(accepted) < trust.threshold:
+    accepted, _ = verified_signers(envelope, payload, trust)
+    if not trust.satisfied_by(accepted):
         raise PreservationError("trusted signature threshold not met")
     value = strict_json(payload)
     if canonical_bytes(value) != payload:
         raise PreservationError("signed manifest is not RFC 8785 canonical JSON")
     return payload
+
+
+def verified_signers(
+    envelope: Envelope,
+    payload: bytes,
+    trust: TrustProfile,
+    revoked_keys: frozenset[str] = frozenset(),
+) -> tuple[set[str], bool]:
+    """Return distinct valid enrolled IDs and whether any revoked key signed.
+
+    The trust key determines verification. An unknown algorithm, even one
+    carrying a familiar key ID, cannot count toward either threshold.
+    """
+    message = authenticated_encoding(envelope.payloadType, payload)
+    accepted: set[str] = set()
+    saw_revoked = False
+    for key in trust.keys:
+        public = enrolled_public_key(key)
+        algorithm = key.key_id.split(":", 1)[0]
+        for signature in envelope.signatures:
+            if signature.keyid != key.key_id or signature.alg != algorithm:
+                continue
+            try:
+                raw = decode_base64(signature.sig)
+                if isinstance(public, MLDSA65PublicKey):
+                    if len(raw) != 3309:
+                        continue
+                    public.verify(raw, message, ML_DSA_CONTEXT)
+                else:
+                    if len(raw) != 64:
+                        continue
+                    public.verify(raw, message)
+            except (InvalidSignature, ValueError):
+                continue
+            except UnsupportedAlgorithm as error:
+                raise PreservationError("unsupported signing algorithm") from error
+            if key.key_id in revoked_keys or key.key_id in trust.revoked_keys:
+                saw_revoked = True
+            else:
+                accepted.add(key.key_id)
+            break
+    return accepted, saw_revoked

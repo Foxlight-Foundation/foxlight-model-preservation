@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, JsonValue, field_validator, model_validator
 
 from .models import Digest, Identifier, PreservationError, Record, TrustProfile
-from .signing import decode_base64, key_identity
+from .signing import enrolled_public_key
 
 SOURCE_VERSION = "foxlight.discovery-source.v1"
 TARGET_VERSION = "foxlight.discovery-catalog.v1"
@@ -115,9 +115,7 @@ class DiscoveryDescription(Record):
             raise PreservationError("discovery terms must be bounded nonempty text")
         if self.candidate_bundle_trust is not None:
             for key in self.candidate_bundle_trust.keys:
-                raw = decode_base64(key.public_key)
-                if len(raw) != 32 or key_identity(raw) != key.key_id:
-                    raise PreservationError("candidate bundle key fingerprint mismatch")
+                enrolled_public_key(key)
         return self
 
 

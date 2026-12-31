@@ -48,6 +48,7 @@ from ..pmf_preservation import (
     is_network_pmf,
     public_network_pmf,
     publish_network_pmf,
+    read_source_key_candidates,
 )
 from ..publication import (
     PUBLISHER_NOTICE_PATH,
@@ -192,8 +193,8 @@ class Sharing:
             if any(
                 item.document_id == SOURCE_KEYS_DOCUMENT for item in manifest.documents
             ):
-                original_trust = TrustProfile.model_validate_json(
-                    document(SOURCE_KEYS_DOCUMENT)
+                original_trust = read_source_key_candidates(
+                    manifest, document(SOURCE_KEYS_DOCUMENT)
                 )
             original_id, original = inspect_preservation_pmf(
                 manifest, envelope, source_trust=original_trust
