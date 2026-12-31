@@ -70,13 +70,16 @@ def test_envelopes_and_profiles_match_the_proposed_schemas() -> None:
     envelope_schema = json.loads((SCHEMA_DIR / "EnvelopeV2.json").read_bytes())
     trust_schema = json.loads((SCHEMA_DIR / "TrustProfileV2.json").read_bytes())
     for name, envelope in data["envelopes"].items():
-        if name == "hybrid_missing_alg":
+        if name in ("hybrid_missing_alg", "hybrid_explicit_ed25519_alg"):
             with pytest.raises(jsonschema.ValidationError):
                 jsonschema.validate(envelope, envelope_schema)
         else:
             jsonschema.validate(envelope, envelope_schema)
-    for profile in data["profiles"].values():
-        if profile["schema_version"].endswith(".v2"):
+    for name, profile in data["profiles"].items():
+        if name == "hybrid_zero_minimum_v2":
+            with pytest.raises(jsonschema.ValidationError):
+                jsonschema.validate(profile, trust_schema)
+        elif profile["schema_version"].endswith(".v2"):
             jsonschema.validate(profile, trust_schema)
 
 

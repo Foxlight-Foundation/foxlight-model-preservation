@@ -389,13 +389,13 @@ This digest identifies this exact kit encoding. Other valid encodings of the tru
 
 ### Post-quantum signature test
 
-The [post-quantum vector](vectors/pq/pmf-pq-v0.2.json) reuses this example’s payload and its original Ed25519 signature, adds an ML-DSA-65 signature from a published test seed, and lists 15 envelope and profile pairs with the expected result. Check your verifier against each pair, or run the [reference verifier](vectors/pq/verify_pq_vectors.py):
+The [post-quantum vector](vectors/pq/pmf-pq-v0.2.json) reuses this example’s payload and its original Ed25519 signature, adds an ML-DSA-65 signature from a published test seed, and lists 17 envelope and profile pairs with the expected result. Check your verifier against each pair, or run the [reference verifier](vectors/pq/verify_pq_vectors.py):
 
 ```bash
 uv run python docs/rfcs/vectors/pq/verify_pq_vectors.py
 ```
 
-It must accept the hybrid envelope under the hybrid profile and the Draft 0.1 envelope under the Draft 0.1 profile. It must reject a missing ML-DSA-65 signature under a profile with an ML-DSA-65 minimum, the wrong ML-DSA context, a signature over another payload type, a repeated key counted twice, a revoked key and an ML-DSA entry without `alg`. It must ignore an entry with an unknown algorithm. Never enroll the test keys.
+It must accept the hybrid envelope under the hybrid profile and the Draft 0.1 envelope under the Draft 0.1 profile. It must reject a missing ML-DSA-65 signature under a profile with an ML-DSA-65 minimum, the wrong ML-DSA context, a signature over another payload type, a repeated key counted twice, a revoked key, an ML-DSA entry without `alg`, an Ed25519 entry with `alg` and a zero minimum. It must ignore an entry with an unknown algorithm. Never enroll the test keys.
 
 ### Failure cases
 

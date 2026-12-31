@@ -119,6 +119,7 @@ def build() -> dict[str, Any]:
         ),
         "hybrid_duplicate_ml_dsa": envelope([ed_entry, ml_a, ml_a]),
         "hybrid_missing_alg": envelope([ed_entry, no_alg]),
+        "hybrid_explicit_ed25519_alg": envelope([{**ed_entry, "alg": "ed25519"}, ml_a]),
         "hybrid_tampered_payload": envelope([ed_entry, ml_a], tampered),
     }
     profiles = {
@@ -128,6 +129,9 @@ def build() -> dict[str, Any]:
         "hybrid_v2": trust_v2([ed_key, ml_key_a], 2, hybrid_minimums),
         "hybrid_minimums_threshold_1_v2": trust_v2(
             [ed_key, ml_key_a], 1, hybrid_minimums
+        ),
+        "hybrid_zero_minimum_v2": trust_v2(
+            [ed_key, ml_key_a], 1, {"ed25519": 1, "ml-dsa-65": 0}
         ),
         "hybrid_two_ml_dsa_v2": trust_v2(
             [ed_key, ml_key_a, ml_key_b], 3, {"ed25519": 1, "ml-dsa-65": 2}
@@ -172,6 +176,13 @@ def build() -> dict[str, Any]:
         ("revoked_ml_dsa_key", "hybrid", "hybrid_revoked_ml_dsa_v2", "reject"),
         ("ml_dsa_entry_without_alg", "hybrid_missing_alg", "hybrid_v2", "reject"),
         ("tampered_payload", "hybrid_tampered_payload", "hybrid_v2", "reject"),
+        (
+            "explicit_ed25519_alg",
+            "hybrid_explicit_ed25519_alg",
+            "hybrid_v2",
+            "reject",
+        ),
+        ("zero_minimum", "hybrid", "hybrid_zero_minimum_v2", "reject"),
     ]
     return {
         "description": (

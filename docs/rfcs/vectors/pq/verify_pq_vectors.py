@@ -171,11 +171,23 @@ class Profile:
             len(set(identifiers)) == len(identifiers), "duplicate key ID in profile"
         )
 
+        as_of = document.get("as_of")
+        _require(
+            isinstance(as_of, str) and 1 <= len(as_of) <= 100,
+            "as_of is required",
+        )
         revoked = document.get("revoked_keys", [])
         _require(isinstance(revoked, list), "revoked_keys must be a list")
-        revoked_list = cast(list[str], revoked)
+        revoked_list = cast(list[object], revoked)
+        _require(
+            all(
+                isinstance(item, str) and KEY_ID_PATTERN.match(item) is not None
+                for item in revoked_list
+            ),
+            "revoked key ID is malformed",
+        )
         _require(len(set(revoked_list)) == len(revoked_list), "duplicate revocation")
-        self.revoked: frozenset[str] = frozenset(revoked_list)
+        self.revoked: frozenset[str] = frozenset(cast(list[str], revoked_list))
 
         threshold = document.get("threshold")
         _require(
@@ -224,6 +236,11 @@ def verify_envelope(
     per-algorithm minimum fails.
     """
     _require(
+        len(json.dumps(envelope, separators=(",", ":")).encode("utf-8"))
+        <= MAX_ENVELOPE_BYTES,
+        "envelope is larger than 8 MiB",
+    )
+    _require(
         set(envelope) == {"payloadType", "payload", "signatures"},
         "envelope fields are wrong",
     )
@@ -259,6 +276,10 @@ def verify_envelope(
             _require("alg" not in raw, "legacy ed25519 entries omit alg")
         else:
             _require(raw.get("alg") == prefix, "alg must name the key ID algorithm")
+        _require(
+            isinstance(raw["sig"], str) and len(raw["sig"]) >= 4,
+            "signature is too short",
+        )
         signature = _decode_base64(
             raw["sig"], limit=MAX_SIGNATURE_CHARS, what="signature"
         )
