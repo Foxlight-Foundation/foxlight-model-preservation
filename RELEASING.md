@@ -181,6 +181,27 @@ against `SHA256SUMS` and the digest the build job recorded.
    `capability/README.md` and `capability/preview.md` at the new wheel.
 4. Merge, then tag and push as for the core, with `library-vX.Y.Z`.
 
+## Verify readers before changing signing defaults
+
+Run the installed reader check with the hash-locked Core installation and
+the Library desktop profile from the same revision. Run it again after
+installing from the offline wheelhouse. Use a fresh installation directory
+for each profile. The interpreter must come from the installation being
+tested.
+
+```sh
+"$INSTALL/bin/python" -I scripts/qualify_installed_reader.py --revision "$(git rev-parse HEAD)"
+```
+
+The check matches the installed Core code to its retained wheel, runs the
+published RFC-002 signature cases, restores both legacy and hybrid kits,
+and checks that runtime admission refuses a missing required signature.
+It also verifies that ordinary signing still produces a legacy envelope.
+Keep the reported revision, Core wheel digest and profile with the test
+results. A fixture pass does not show that deployed readers have upgraded.
+Qualify each native application separately and keep automatic migration
+disabled until readers and recovery tooling have been deployed.
+
 ## Rehearse
 
 Once `release.yml` is on `main`, rehearse any branch before tagging:

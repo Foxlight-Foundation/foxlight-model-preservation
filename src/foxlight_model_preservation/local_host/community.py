@@ -126,7 +126,7 @@ from ..storage import atomic_bytes, directory, manifest_path, read_metadata
 from ..transfer import MirrorHTTPError, TransferPolicy, response
 from .library import Library
 from .openface_sharing import status as openface_status
-from .presentation import captured_card_metadata, card_summary
+from .presentation import captured_card_metadata, card_summary, signature_requirements
 from .sharing import MemberDecision, Sharing
 
 # The licence families live in one canonical, versioned definition
@@ -1320,7 +1320,7 @@ class CommunityMirror:
             "keys": [
                 key.key_id for key in trust.keys if key.key_id not in trust.revoked_keys
             ],
-            "threshold": trust.threshold,
+            **signature_requirements(trust),
         }
 
     def bucket_handoff(self, manifest_id: str) -> bytes:

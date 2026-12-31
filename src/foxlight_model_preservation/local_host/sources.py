@@ -41,6 +41,7 @@ from ..pmf_models import PMFManifest
 from ..signing import Envelope, digest, encode_record, strict_json
 from ..storage import atomic_bytes, directory, open_file, read_metadata
 from ..transfer import TransferPolicy, inspect_envelope
+from .presentation import signature_requirements
 
 
 def _direct_http_hint(value: str) -> bool:
@@ -199,7 +200,7 @@ class SourceLibrary:
             "member_count": len(manifest.members),
             "members": member_names(manifest),
             "keys": [key.key_id for key in candidates.keys],
-            "threshold": candidates.threshold,
+            **signature_requirements(candidates),
             "revoked_keys": list(candidates.revoked_keys),
             "mirrors": list(self.http_mirrors(record.mirrors)),
             "from_handoff": isinstance(record, HandoffReference),
@@ -552,6 +553,7 @@ class SourceLibrary:
             candidates,
             cast(tuple[str, ...], tuple(keys)),
         )
+        requirements = signature_requirements(trust)
         if maximum < manifest.total_bytes:
             raise PreservationError("receiving_allowance_too_small")
         return {
@@ -565,6 +567,7 @@ class SourceLibrary:
             "member_count": len(manifest.members),
             "terms": terms_review(member_terms(manifest.members)),
             "trust": trust.model_dump(mode="json"),
+            **(requirements if "minimum_signatures" in requirements else {}),
             "mirrors": list(self.http_mirrors(record.mirrors)),
         }
 

@@ -785,3 +785,23 @@ test('OpenFace uses the existing Sharing buttons in Noon and Night',async({page}
     if(process.env.OPENFACE_SHOTS)await page.screenshot({animations:'disabled',scale:'css',path:process.env.OPENFACE_SHOTS+'/'+info.project.name+'-'+theme+'.png'});
   }
 });
+
+for(const hybrid of [true,false])test(`${hybrid?'hybrid':'total-only'} bucket instructions keep requirements with the correct manifest`,async({page})=>{
+ const key='ed25519:'+'1'.repeat(64),pq='ml-dsa-65:'+'2'.repeat(64);
+ const models=[{...copy},{...copy,manifest_id:other,name:'Second model'}];
+ await page.route('**/api/desktop-community-read',r=>r.fulfill({json:view(true,{bucket:{...connected,model_count:2}})}));
+ await page.route('**/api/desktop-community-bucket-contents',r=>r.fulfill({json:{models,total:2,offset:0,next_offset:null,public_url:connected.public_url}}));
+ await page.route('**/api/desktop-community-bucket-keys',r=>{
+  const {manifest_id}=r.request().postDataJSON();
+  const required=hybrid?{minimum_signatures:{ed25519:1,'ml-dsa-65':1}}:{threshold:2};
+  const policy=manifest_id===id?{keys:[key,pq],...required}:{keys:[key]};
+  return r.fulfill({json:{manifest_id,threshold:1,...policy}});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'Sharing',exact:true}).click();
+ await page.getByRole('button',{name:'Export verification info',exact:true}).click();
+ const sheet=page.getByRole('dialog');
+ await expect(sheet.getByText(hybrid?'At least 2 distinct keys must sign, including 1 Ed25519 key and 1 ML-DSA-65 key.':'At least 2 distinct keys must sign.',{exact:true})).toBeVisible();
+ await expect(sheet.getByText('At least 1 distinct key must sign.')).toBeVisible();
+ await expect(sheet.getByText(key,{exact:true})).toHaveCount(2);
+ await expect(sheet.getByText(pq,{exact:true})).toHaveCount(1);
+});

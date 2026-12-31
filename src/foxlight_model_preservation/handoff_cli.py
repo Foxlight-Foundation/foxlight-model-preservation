@@ -31,7 +31,7 @@ from .mirror_directory_cli import (
     add_receive_options,
     receive_discovery,
 )
-from .models import MAX_METADATA_BYTES, PreservationError, TrustProfile
+from .models import MAX_METADATA_BYTES, TRUST_V2, PreservationError, TrustProfile
 from .operations import DeadlineExceeded, OperationControl
 from .peer import (
     PeerSource,
@@ -203,6 +203,22 @@ def _trust(
     return accept_invitation_keys(reference, tuple(args.handoff_keys))
 
 
+def candidate_requirements(
+    trust: TrustProfile, *, kit: bool = False
+) -> dict[str, JsonValue]:
+    """Describe proposed signing rules offline, preserving v1 receipt fields."""
+    if trust.schema_version != TRUST_V2:
+        return {} if kit else {"candidate_threshold": trust.threshold}
+    fields: dict[str, JsonValue] = {"candidate_threshold": trust.threshold}
+    if trust.minimum_signatures is not None:
+        fields["candidate_minimum_signatures"] = trust.minimum_signatures.model_dump(
+            mode="json"
+        )
+    if trust.revoked_keys:
+        fields["candidate_revoked_keys"] = list(trust.revoked_keys)
+    return fields
+
+
 def _inspect(data: bytes) -> dict[str, JsonValue]:
     reference = read_reference(data)
     value = strict_json(data)
@@ -235,7 +251,7 @@ def _inspect(data: bytes) -> dict[str, JsonValue]:
         "manifest": reference.manifest_id,
         "name": reference.manifest.name,
         "candidate_key_ids": [key.key_id for key in reference.candidate_trust.keys],
-        "candidate_threshold": reference.candidate_trust.threshold,
+        **candidate_requirements(reference.candidate_trust),
         "mirrors": list(reference.mirrors),
         "authority": "candidate exact-copy keys; no registry or code grant",
     }

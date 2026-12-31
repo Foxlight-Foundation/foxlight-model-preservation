@@ -89,9 +89,9 @@ export function Help({label,title,children}:{label:string;title?:ReactNode;child
 }
 
 /** Fingerprints stay exact and copyable, with their meaning beside the value. */
-export function Mono({value,label,copy=true}:{value:string;label:string;copy?:boolean}) {
-  const key=value.startsWith('ed25519:'),fingerprint=/^[0-9a-f]{64}$/.test(value)||/^(card_|bundle_)/.test(value);
-  return <span className="sk-identity">{(key||fingerprint)&&<span className="sk-identity-caption">{key?'Verification key':'Digital fingerprint'}<Help label={key?'About verification keys':'About digital fingerprints'}>{key?'This key checks whether a signature matches this copy. Compare the full key with information from a person or publisher you already trust before accepting it. A matching signature alone does not prove who the signer is.':'This long code is calculated from the saved contents and helps detect changes. You usually do not need to read it. Compare the complete code when someone you trust asks you to verify an exact copy. It does not rate quality or safety.'}</Help></span>}<span className="sk-value"><code>{value}</code>{copy&&<CopyButton value={value} label={label}/>}</span></span>;
+export function Mono({value,label,copy=true,revoked=false}:{value:string;label:string;copy?:boolean;revoked?:boolean}) {
+  const key=value.startsWith('ed25519:')||value.startsWith('ml-dsa-65:'),fingerprint=/^[0-9a-f]{64}$/.test(value)||/^(card_|bundle_)/.test(value);
+  return <span className="sk-identity">{(key||fingerprint)&&<span className="sk-identity-caption">{revoked?'Revoked key · do not accept':key?'Verification key':'Digital fingerprint'}<Help label={key?'About verification keys':'About digital fingerprints'}>{revoked?'A revoked key cannot count toward the signature requirements.':key?'This key checks whether a signature matches this copy. Compare the full key with information from a person or publisher you already trust before accepting it. A matching signature alone does not prove who the signer is.':'This long code is calculated from the saved contents and helps detect changes. You usually do not need to read it. Compare the complete code when someone you trust asks you to verify an exact copy. It does not rate quality or safety.'}</Help></span>}<span className="sk-value"><code>{value}</code>{copy&&<CopyButton value={value} label={label}/>}</span></span>;
 }
 
 /** Key/value row inside a summary card. */

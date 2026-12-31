@@ -23,6 +23,7 @@ from .discovery_cli import DiscoveryArguments, register_commands, run_command
 from .handoff_cli import COMMANDS as HANDOFF_COMMANDS
 from .handoff_cli import (
     HandoffArguments,
+    candidate_requirements,
     register_handoff_commands,
     run_handoff_command,
 )
@@ -820,6 +821,7 @@ def run(
             "member_count": len(info.manifest.members),
             "logical_bytes": info.manifest.total_bytes,
             "kit_bytes": info.kit_bytes,
+            **candidate_requirements(info.trust, kit=True),
             "verification": "metadata_only"
             if arguments.command == "kit-inspect"
             else "complete",
@@ -1128,7 +1130,7 @@ def _invitation_commands(
                 for member in metadata.members
             ],
             "fingerprints": [key.key_id for key in invitation.candidate_trust.keys],
-            "candidate_threshold": invitation.candidate_trust.threshold,
+            **candidate_requirements(invitation.candidate_trust),
             "mirrors": list(invitation.mirrors),
             "candidate_signatures_verified": True,
             "publisher_authenticated": False,

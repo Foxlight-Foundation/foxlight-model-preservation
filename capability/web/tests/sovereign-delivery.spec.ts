@@ -185,3 +185,64 @@ test('an interrupted Find download resumes through a fresh review only on reques
  await expect.poll(()=>starts.length).toBe(1);
  expect(starts[0]).toMatchObject({confirmed:true,plan_id:'c'.repeat(64)});
 });
+
+const pq='ml-dsa-65:'+'b'.repeat(64),other='ed25519:'+'c'.repeat(64),revoked='ml-dsa-65:'+'d'.repeat(64);
+const hybrid={keys:[key,other,pq,revoked],threshold:1,minimum_signatures:{ed25519:1,'ml-dsa-65':1},revoked_keys:[revoked]};
+const requirement='At least 2 distinct keys must sign, including 1 Ed25519 key and 1 ML-DSA-65 key.';
+
+for(const threshold of [1,3])test(`hybrid sharing files enforce both minima and the total threshold of ${threshold}`,async({page})=>{
+ const policy={...hybrid,threshold};
+ const summary=requirement.replace('2 distinct',`${Math.max(2,threshold)} distinct`);
+ let accepted:string[]=[];
+ await page.route('**/api/desktop-upload-create',r=>r.fulfill({json:{upload_id:'b'.repeat(32),offset:0}}));
+ await page.route('**/api/upload/*',r=>r.fulfill({json:{upload_id:'b'.repeat(32),offset:16}}));
+ await page.route('**/api/desktop-upload-remove',r=>r.fulfill({json:{removed:true}}));
+ await page.route('**/api/desktop-handoff-review',r=>r.fulfill({json:{...copy,...policy,reference_job_id:id,members:['model','projector'],mirrors:['https://mirror.example'],from_handoff:true}}));
+ await page.route('**/api/desktop-plan',r=>{
+   accepted=r.request().postDataJSON().keys;
+   return r.fulfill({json:{...copy,...policy,keys:accepted,plan_id:id,kind:'source_receive',max_bytes:2048,expires_at:9999999999}});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'Find',exact:true}).click();
+ await page.getByLabel('Open sharing file',{exact:true}).setInputFiles({name:'model.foxhandoff',mimeType:'application/json',buffer:Buffer.alloc(16)});
+ const review=page.getByRole('button',{name:'Review download & preserve',exact:true});
+ const select=(keyId:string)=>page.getByRole('checkbox',{name:keyId});
+ await expect(page.getByText(summary,{exact:true})).toBeVisible();
+ await expect(page.getByText('Accept capture keys · 1 required')).toHaveCount(0);
+ await expect(select(revoked)).toBeDisabled();
+ await select(key).check();
+ await expect(review).toBeDisabled();
+ await select(other).check();
+ await expect(review).toBeDisabled();
+ await select(other).uncheck();
+ await select(pq).check();
+ if(threshold===3){await expect(review).toBeDisabled();await select(other).check();}
+ await expect(review).toBeEnabled();
+ await review.click();
+ await expect(page.getByRole('button',{name:'Download & preserve',exact:true})).toBeDisabled();
+ await expect(page.getByText(summary,{exact:true})).toBeVisible();
+ expect(accepted).toEqual(threshold===3?[key,pq,other]:[key,pq]);
+});
+
+test('hybrid recovery instructions and import review explain the same requirements',async({page})=>{
+ await page.route('**/api/desktop-copy-recovery-info',r=>r.fulfill({json:{...copy,...hybrid}}));
+ await page.route('**/api/desktop-upload-create',r=>r.fulfill({json:{upload_id:'b'.repeat(32),offset:0,size_bytes:16}}));
+ await page.route('**/api/upload/*',r=>r.fulfill({json:{upload_id:'b'.repeat(32),offset:16,size_bytes:16,complete:true}}));
+ await page.route('**/api/desktop-plan',r=>r.fulfill({json:{...copy,...hybrid,plan_id:id,kind:'kit_import',expires_at:9999999999}}));
+ await page.goto('/');await page.getByRole('button',{name:'Recovery instructions',exact:true}).click();
+ await page.getByText('Instructions to save or send',{exact:true}).click();
+ const text=await page.getByLabel('Recovery instructions to save or send').inputValue();
+ expect(text).toContain(requirement);
+ expect(text).toContain('Revoked key (do not accept): '+revoked);
+ expect(text).not.toContain('Required capture signatures: 1');
+ await page.getByText('Full verification information',{exact:true}).click();
+ await expect(page.getByText(requirement,{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Close recovery instructions',exact:true}).first().click();
+ await page.getByLabel('Open recovery kit',{exact:true}).setInputFiles({name:'saved.foxkit',mimeType:'application/octet-stream',buffer:Buffer.alloc(16)});
+ await expect(page.getByText(requirement,{exact:true})).toBeVisible();
+ await expect(page.getByText('Revoked key · do not accept',{exact:true})).toBeVisible();
+ await expect(page.getByRole('dialog').getByText('Verification key',{exact:true})).toHaveCount(3);
+ const submit=page.getByRole('button',{name:'Import verified copy'});
+ await expect(submit).toBeDisabled();
+ await page.getByLabel('I checked and accept the active keys and signature requirements for this exact capture.').check();
+ await expect(submit).toBeEnabled();
+});

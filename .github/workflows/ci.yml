@@ -64,6 +64,7 @@ jobs:
           python dist/install.py --directory /tmp/preservation-locked
           /tmp/preservation-locked/bin/python -c "import importlib.util; assert importlib.util.find_spec('skulk') is None; assert importlib.util.find_spec('skulk_capability_sdk') is None"
           /tmp/preservation-locked/bin/model-preserve mirror --help
+          /tmp/preservation-locked/bin/python -I scripts/qualify_installed_reader.py --revision "$SOURCE_REVISION"
       - name: Install the built wheel outside the checkout
         run: |
           python -m venv /tmp/preservation-wheel

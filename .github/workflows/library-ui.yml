@@ -1,9 +1,9 @@
 name: Library interface
 on:
   push:
-    paths: ['capability/**', 'src/foxlight_model_preservation/local_host/**', 'desktop/**', 'scripts/*macos.py', 'scripts/package_desktop.py', 'scripts/release_install.py', 'scripts/install_release.py', 'scripts/qualify_installed_desktop.py', 'scripts/qualify_macos_cli.py', 'scripts/*windows.py', '.github/workflows/library-ui.yml']
+    paths: ['capability/**', 'src/foxlight_model_preservation/local_host/**', 'desktop/**', 'scripts/*macos.py', 'scripts/package_desktop.py', 'scripts/release_install.py', 'scripts/install_release.py', 'scripts/qualify_installed_desktop.py', 'scripts/qualify_installed_reader.py', 'scripts/qualify_macos_cli.py', 'scripts/*windows.py', '.github/workflows/library-ui.yml']
   pull_request:
-    paths: ['capability/**', 'src/foxlight_model_preservation/local_host/**', 'desktop/**', 'scripts/*macos.py', 'scripts/package_desktop.py', 'scripts/release_install.py', 'scripts/install_release.py', 'scripts/qualify_installed_desktop.py', 'scripts/qualify_macos_cli.py', 'scripts/*windows.py', '.github/workflows/library-ui.yml']
+    paths: ['capability/**', 'src/foxlight_model_preservation/local_host/**', 'desktop/**', 'scripts/*macos.py', 'scripts/package_desktop.py', 'scripts/release_install.py', 'scripts/install_release.py', 'scripts/qualify_installed_desktop.py', 'scripts/qualify_installed_reader.py', 'scripts/qualify_macos_cli.py', 'scripts/*windows.py', '.github/workflows/library-ui.yml']
 permissions:
   contents: read
 jobs:
@@ -52,9 +52,11 @@ jobs:
         run: |
           python dist-library/install.py --directory /tmp/sovereign-public --requirements requirements-desktop.lock
           /tmp/sovereign-public/bin/python -I scripts/qualify_installed_desktop.py
+          /tmp/sovereign-public/bin/python -I scripts/qualify_installed_reader.py --revision "$GITHUB_SHA"
           python -m pip download --no-deps --require-hashes --only-binary=:all: --find-links dist-library --dest /tmp/desktop-wheelhouse -r dist-library/requirements-desktop.lock
           python dist-library/install.py --directory /tmp/sovereign-offline --requirements requirements-desktop.lock --offline --wheelhouse /tmp/desktop-wheelhouse
           /tmp/sovereign-offline/bin/python -I scripts/qualify_installed_desktop.py
+          /tmp/sovereign-offline/bin/python -I scripts/qualify_installed_reader.py --revision "$GITHUB_SHA"
           uv pip install --python /tmp/sovereign-public/bin/python pytest pytest-asyncio
           cd /tmp
           /tmp/sovereign-public/bin/foxlight-sovereign --help
