@@ -1,6 +1,6 @@
 # RFC-001 · Open Model Discovery
 
-**Standards proposal · Draft 0.3** · 27 December 2026 · Apache-2.0
+**Standards proposal · Draft 0.4** · 31 December 2026 · Apache-2.0
 
 **Every model hub, search site, tracker and service run by the original developers has gone offline. A user opens a newly installed client and types a model name. Can they still find the right revision and download it?**
 
@@ -87,7 +87,9 @@ OMD should reuse what exists and say plainly where it differs.
 
 The peer path MUST work from a generic DHT contact. Test it independently of HTTPS, DNS, imported catalogs and any defaults. A deployment claiming decentralized sharing MUST pass §7 across separately administered participants. Independent mirrors that can only replay one operator's old index fail the new-publication test.
 
-This draft uses [Portable Model Preservation v1](../protocol.md) for signed manifests and stored files. Its rules for signatures, object identity and recovery kits remain unchanged. Clients that [follow a source for updates](../discovery.md) must continue to perform all required checks under The Update Framework (TUF). An OMD head cannot replace those checks.
+This draft uses [Portable Model Preservation v1](../protocol.md) for signed manifests and stored files. Its rules for object identity and recovery kits remain unchanged. Draft 0.4 proposes the [signature algorithms of RFC-002 §4](https://docs.foxlight.ai/rfcs/portable-model-format/#signature-algorithms) for every DSSE envelope, adding ML-DSA-65 beside Ed25519. Released readers accept Ed25519 only. Clients that [follow a source for updates](../discovery.md) must continue to perform all required checks under The Update Framework (TUF). An OMD head cannot replace those checks.
+
+**Changes in Draft 0.4.** Proposes post-quantum signatures: every DSSE envelope follows the [signature algorithms of RFC-002 §4](https://docs.foxlight.ai/rfcs/portable-model-format/#signature-algorithms), a head can carry the publisher's ML-DSA-65 signature beside its Ed25519 one (§3.2), evidence bundles can carry ML-DSA-65 signer keys (§5.1), and §8 explains what the Ed25519-only BEP 44 pointers and key hints still expose. The BitTorrent conventions are otherwise unchanged from Draft 0.3.
 
 **Changes for reviewers.** Draft 0.3 restores BitTorrent to the core and requires recovery without trackers. Compared with Draft 0.2 it:
 
@@ -120,11 +122,11 @@ Two people can sign the same manifest payload. They produce the same `manifest_i
 ### Verifying signed objects
 
 1. Apply size limits before parsing. Readers MUST reject duplicate keys, invalid UTF-8, unsupported versions and unknown fields in objects defined by OMD. A new field requires a new schema version. Use [RFC 8785 canonical JSON (JCS)](https://www.rfc-editor.org/rfc/rfc8785). Signed payload bytes MUST already be canonical. Preserve the received signed envelope.
-2. Check the expected [DSSE](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md) `payloadType` **and** its matching payload schema. Verify Ed25519 over DSSE v1 pre-authentication encoding using byte lengths. Verify the exact decoded bytes before acting on the claim.
-3. Derive `ed25519:` followed by lowercase hexadecimal SHA-256 of the raw 32-byte public key. Match the derived fingerprint, role and signature. A valid signature establishes which key signed the claim. Only independent enrollment can grant authority for a role.
+2. Check the expected [DSSE](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md) `payloadType` **and** its matching payload schema. Verify each signature over the DSSE v1 pre-authentication encoding using byte lengths, with the algorithm its key ID names ([signature algorithms of RFC-002 §4](https://docs.foxlight.ai/rfcs/portable-model-format/#signature-algorithms)). Ignore entries with an algorithm you do not implement. Verify the exact decoded bytes before acting on the claim.
+3. Derive the key ID: the algorithm (`ed25519` or `ml-dsa-65`), a colon and the lowercase hexadecimal SHA-256 of the raw public key. Match the derived fingerprint, role and signature. A valid signature establishes which key signed the claim. Only independent enrollment can grant authority for a role.
 4. Verify the referenced digest and the selected manifest ID wherever applicable. Enforce role, time, sequence and local revocation rules before changing state.
 
-OMD uses 64 lowercase hexadecimal characters for SHA-256 in JSON, standard padded base64 for new Ed25519 keys and DSSE binary fields, and integer Unix seconds in UTC for time. Counts, sizes, sequences and times MUST be integers from 0 through 9,007,199,254,740,991. Pointer fields have the same range even when stored in eight bytes. Existing preservation objects retain their own decoding rules.
+OMD uses 64 lowercase hexadecimal characters for SHA-256 in JSON, standard padded base64 for new public keys and DSSE binary fields, and integer Unix seconds in UTC for time. Counts, sizes, sequences and times MUST be integers from 0 through 9,007,199,254,740,991. Pointer fields have the same range even when stored in eight bytes. Existing preservation objects retain their own decoding rules.
 
 **Text from strangers.** Names, repositories and formats come from people the reader may not know. Before display, a client MUST escape control characters and bidirectional formatting characters, which can make one name look like another.
 
@@ -215,7 +217,7 @@ Sign a canonical `omd.catalog-head.v1` payload with these required fields only.
 | `record_count`, `chunks` | Sum of the counts and the complete array of nonempty descriptors |
 | `bucket_urls`, `deltas` | Both empty arrays. No redirects or deltas are required. |
 
-Use one publisher key for this head. Include exactly `payloadType`, `payload` and a one-element `signatures` array containing `keyid` and `sig` in the DSSE envelope. A publisher can issue fresh heads over unchanged immutable data. Every renewal, including an expiry-only change, MUST advance the sequence. A replica can issue its own head even when the original publisher disappears.
+Use one publisher for this head. Include exactly `payloadType`, `payload` and a `signatures` array in the DSSE envelope. Its first entry is the Ed25519 signature of the key named by the §6.1 pointer. A publisher SHOULD add a second entry, the ML-DSA-65 signature of its own post-quantum key. No other entries are allowed. The head carries only the Ed25519 key, so a reader verifies the second entry only with an ML-DSA-65 key it already enrolled for this publisher, for example in a `trust.v2` profile for a source it follows. A first-contact reader has no such key and ignores the entry, as §2 requires. Carrying or resolving the publisher’s ML-DSA-65 key in the head is **Open**. A publisher can issue fresh heads over unchanged immutable data. Every renewal, including an expiry-only change, MUST advance the sequence. A replica can issue its own head even when the original publisher disappears.
 
 Each nonempty chunk has a unique two-hex-digit `id`, positive `record_count`, `size_bytes` and `sha256`. Peer heads MUST include `torrent_v2`, the full lowercase hex v2 infohash of the §6.2 chunk torrent. A directory-only head can omit it. Order descriptors by ID. Hash and count the **uncompressed** bytes. HTTP gzip is a transport choice.
 
@@ -277,16 +279,16 @@ After the user authorizes evidence retrieval, fetch `bundle_v2` using §6.2. Che
 | --- | --- |
 | `schema_version` | `omd.evidence-bundle.v1` |
 | `manifest_envelope` | Complete signed preservation envelope as a JSON object, at most 8 MiB canonical |
-| `signer_keys` | Array of 1–32 distinct Ed25519 public keys in ascending ASCII order of their base64 form |
+| `signer_keys` | Array of 1–32 distinct public keys in ascending ASCII order. An Ed25519 key is its padded base64. Any other key is its algorithm, a colon and its padded base64, such as `ml-dsa-65:<base64>` |
 | `torrents` | Nonempty array of public torrent mappings sorted by unique `metainfo_sha256` |
 
-**Signer keys.** A signature names its key only by fingerprint, so a reader needs the key itself to check an unfamiliar signer. Each entry MUST match the `keyid` of a signature in the envelope, and that signature MUST verify. Leave out keys for signatures the publisher could not check. These keys show that the signature is real. They are not a reason to trust the signer.
+**Signer keys.** A signature names its key only by fingerprint, so a reader needs the key itself to check an unfamiliar signer. Each entry MUST match the `keyid` of a signature in the envelope. For each key whose algorithm the reader implements, that signature MUST verify. A reader ignores keys of other algorithms, and their signatures, as §2 requires; the supported signatures must still satisfy the reader’s §5.2 basis. Leave out keys for signatures the publisher could not check. These keys show that the signature is real. They are not a reason to trust the signer.
 
 Each mapping has exactly `metainfo_sha256`, `metainfo` (padded base64 of the complete bencoded metainfo, at most 8 MiB decoded) and `files` (a nonempty array). Hash the raw decoded metainfo and compare. Compute the applicable infohashes over the original encoded `info` dictionary. The signed snapshot binds the mappings through the bundle digest. Standalone signed mapping claims in §2 remain an optional extension.
 
 Each file entry has exactly `member_id`, `path` and `index`. The first two select a signed manifest file and therefore its length and SHA-256. The index is a zero-based integer in the original torrent file order, including explicit padding entries. Use 0 for a single file, the v1 file list for v1 or hybrid torrents and depth-first bytewise key order in the file tree for v2-only torrents. Sort entries by UTF-8 member ID then UTF-8 path, both in ascending byte order.
 
-1. Check the envelope's canonical digest against `manifest_evidence_id`, the canonical payload digest against `manifest_id`, every signer key, and every descriptive row field against the manifest. On mismatch reject that source. Apply §5.2 before contacting any model swarm.
+1. Check the envelope's canonical digest against `manifest_evidence_id`, the canonical payload digest against `manifest_id`, every signer key of an algorithm the reader implements, and every descriptive row field against the manifest. On mismatch reject that source. Apply §5.2 before contacting any model swarm.
 2. Validate the mappings against §6.3. Every nonempty file in the manifest MUST be covered by at least one public torrent, which can be v1, v2 or hybrid. One mapping can cover any part of the capture. A target appears at most once within a mapping and can appear in several, giving that file more than one route. Reject the bundle for uncovered files, unknown targets, repeated targets within a mapping, bad indexes, padding targets or lengths that disagree. Several targets can use one torrent file only when their signed size and digest agree. Never write to a torrent-supplied path.
 3. Preserve the verified bundle for offline inspection and possible republication. Alternate bundles require full verification against the selection. A bundle carrying a different signed envelope also requires a fresh decision under §5.2. Leave out redundant routes before exceeding the size limit, and fail explicitly if the bundle is still too large. With file torrents, these limits allow a single file just under 256 GiB and a capture of roughly 1.5 TiB. **Open:** split bundles for anything larger.
 
@@ -501,6 +503,7 @@ Record the build, fixture ID, trust inputs and any unknown signer accepted, init
 | **Hidden or omitted listings** | Several introducers and mergers, and direct contacts | No reader can prove it saw everything. |
 | **A stolen publisher key** | It cannot sign captures or change file bytes | The thief can publish misleading listings. Key rotation is **open**. |
 | **A stolen signer key** | Local revocation, separate origin evidence | Readers who have not heard of the theft still trust it. |
+| **A broken Ed25519** | Heads and captures signed with ML-DSA-65 too, and enrolled profiles that require an ML-DSA-65 signature | BEP 44 pointers and key hints are Ed25519 by protocol. A forger can hide or redirect listings but cannot pass a profile that requires ML-DSA-65. An accepted unknown signer whose capture has no ML-DSA-65 signature has no protection, so clients SHOULD show whether one is present. |
 | **A malicious peer** | Piece checks, file digests, size limits and address checks | Wasted time and bandwidth |
 | **An observer** | Local search and receive-only defaults | Peers and DHT nodes can see addresses and requested swarms. |
 
