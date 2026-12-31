@@ -66,3 +66,51 @@ trust or change files after verification. All-copy loss and total network isolat
 without retained media are outside that boundary. Local output directories and
 the OS are trusted; this is not a sandbox against a hostile process with the same
 user's privileges.
+
+## Experimental hybrid key custody and capture migration
+
+The optional Python APIs use a dedicated private directory for two independent
+roles. A capture signer attests to what the owner saved. A publisher signer
+attests to what the publisher distributes. The default Library and CLI writers
+continue to use Ed25519.
+
+1. Use `key_custody.create_identity` with role `capture` or `publisher` and
+   a nonempty password from protected storage. Each generation contains
+   encrypted PKCS#8 keys for Ed25519 and ML-DSA-65 and a public snapshot
+   requiring both signatures. To preserve a local capture identity, supply
+   the existing Ed25519 key with its independently authenticated single-key
+   v1 trust profile. This leaves the original PEM and profile in place.
+2. Keep the public generation ID and trust snapshot independently. Back up
+   the encrypted store and recover its passwords separately. Restoring the
+   entire directory from an old backup can also rewind its local history.
+   Compare the generation with the independent record before signing.
+3. Use `key_custody.signing_session` with the expected generation to prevent
+   rotation during signing. `rotate_identity` checks the current password
+   and generation, creates a new pair, verifies both encrypted keys and
+   switches the active generation atomically. Retired keys remain encrypted
+   under their original passwords. Recipients must enroll a new public
+   snapshot separately. Rotation alone changes no archive or revocation.
+
+### Upgrade readers before changing any saved copy
+
+Sovereign 1.1.10 rejects dual signatures. Check each reader, including offline
+recovery tools, with the [published test vectors](rfcs/vectors/pq/pmf-pq-v0.2.json)
+before enabling migration. Preserve any kit or reference pinned to the exact
+original envelope. Adding a signature changes that envelope's bytes.
+
+The `local_host.capture_migration.plan_capture` API checks the exact PMF
+wrapper under the saved owner trust without unlocking a private key. It accepts
+only a local preservation capture whose original Ed25519 key is retained in the
+target pair. Migrate these captures before rotating that key. Received public
+network copies and unrelated publisher keys are ineligible.
+
+`migrate_capture` defaults to refusing writes. The caller must confirm reader
+readiness and supply the reviewed plan and current capture generation. The
+operation checks every stored object, preserves the original source documents,
+and verifies the unchanged manifest ID under both policies. It returns public
+trust for the outer envelope. Keep the original trust for embedded evidence.
+A second plan reports `already_signed` after a successful migration.
+
+No automatic background migration or enrollment is enabled. An interrupted
+rotation can leave an unindexed directory. Do not select a generation based
+on directory order or recreate missing history automatically.
