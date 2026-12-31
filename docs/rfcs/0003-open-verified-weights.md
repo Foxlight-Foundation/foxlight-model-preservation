@@ -1,6 +1,6 @@
 # RFC-003 · Open Verified Weights Standard
 
-**Standards proposal · Draft 0.1** · 28 December 2026 · Apache-2.0
+**Standards proposal · Draft 0.2** · 31 December 2026 · Apache-2.0
 
 Foxlight proposes an open standard for checking model files before an inference engine loads them. A publisher signs a release. A converter can sign a separate account of how it produced another version. The operator chooses which identities to trust and what the runtime should do when evidence is missing.
 
@@ -29,7 +29,7 @@ If someone replaces the chat template while leaving the weights intact, an enfor
 
 Implementations declare the roles they support. A publisher signs original releases. A converter signs derivations. A verifier checks evidence and bytes. A runtime controls what its loader can consume. An archive adapter can preserve the evidence for later use.
 
-Uppercase requirements follow [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174). Draft 0.1 identifies this proposal. The v1 identifiers below distinguish the proposed record encodings.
+Uppercase requirements follow [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174). Draft 0.2 identifies this proposal. The v1 identifiers below distinguish the proposed record encodings.
 
 | Authority | Signed schema | DSSE payload type |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ Uppercase requirements follow [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119)
 | Converter | `pmf.derivation-receipt.v1` | `application/vnd.pmf.derivation-receipt.v1+json` |
 | Archive owner | `pmf.manifest.v0.1` | `application/vnd.pmf.manifest.v0.1+json` |
 
-Use the [DSSE and identity rules of RFC-002 §4](https://docs.foxlight.ai/rfcs/portable-model-format/#4-verify-identity-and-signatures) for each record, substituting the exact payload type from the table. Sign the [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) canonical JSON bytes using DSSE v1 and Ed25519. The manifest ID is the lowercase hexadecimal SHA-256 of those payload bytes. Reject a mismatched expected ID, wrong domain, noncanonical payload, duplicate JSON keys, unknown structural fields or unsupported version. Each envelope including base64 overhead is limited to 8 MiB.
+Use the [DSSE and identity rules of RFC-002 §4](https://docs.foxlight.ai/rfcs/portable-model-format/#4-verify-identity-and-signatures) for each record, substituting the exact payload type from the table. Sign the [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) canonical JSON bytes using DSSE v1 and the [signature algorithms of RFC-002 §4](https://docs.foxlight.ai/rfcs/portable-model-format/#signature-algorithms). Publishers and converters SHOULD sign new records with both Ed25519 and ML-DSA-65. Released verifiers accept Ed25519 only, so ML-DSA-65 entries are a Draft 0.2 proposal until readers ship ([release status](https://docs.foxlight.ai/rfcs/portable-model-format/#release-status-of-these-rules)). The manifest ID is the lowercase hexadecimal SHA-256 of those payload bytes. Reject a mismatched expected ID, wrong domain, noncanonical payload, duplicate JSON keys, unknown structural fields or unsupported version. Each envelope including base64 overhead is limited to 8 MiB.
 
 The operator supplies the trusted keys. A key in a downloaded file, a publisher name, a catalog entry or an archive signature alone cannot authorize a publisher release.
 
@@ -165,7 +165,7 @@ Use an operator-controlled `pmf.runtime-policy.v1` record with an explicit `mode
 | `observe` | Report the reason and permit the load with `observe_only`. |
 | `disabled` | Skip verification. Report no authenticated authority. |
 
-For each named publisher or converter consult only its matching entry in `publisher_roots` or `converter_roots`. Validate key fingerprints and count distinct valid keys toward that profile’s threshold. Exclude keys revoked by **either** the profile’s `revoked_keys` or the operator’s `revoked_key_ids`. Apply the same rule to each owner profile separately. Never pool signatures across profiles. Reject identities on `revoked_manifest_ids`.
+For each named publisher or converter consult only its matching entry in `publisher_roots` or `converter_roots`. Each entry is a trust profile of RFC-002 §4. Validate key fingerprints and count distinct valid keys toward that profile’s threshold and any per-algorithm minimums of a proposed `trust.v2` profile. Exclude keys revoked by **either** the profile’s `revoked_keys` or the operator’s `revoked_key_ids`. Apply the same rule to each owner profile separately. Never pool signatures across profiles. Reject identities on `revoked_manifest_ids`.
 
 A policy can disable derivations with `allow_derivations: false`. An owner capture by itself requires `allow_owner_captures: true` and a matching `owner_capture_roots` profile. That choice grants only owner authority. Always check all declared member files and documents, even when the policy allows unlisted files.
 
@@ -213,6 +213,8 @@ Enrolling an owner to authenticate a container does not grant that owner authori
 ## 10. Security considerations and limits
 
 A signature authenticates a claim under an operator’s trust policy. It cannot certify model safety, identify which safeguards are present, establish licensing rights or prove that a conversion tool actually ran. Treat remote code and embedded executable content as separate authorization decisions.
+
+A signature is only as durable as its algorithm. Ed25519 alone gives no protection against a future break, so an operator who wants weights to stay verifiable SHOULD enroll both an Ed25519 and an ML-DSA-65 key for each publisher and converter and set a minimum for each. Record release and receipt identities with an independent timestamp service so a later forgery cannot claim an earlier date.
 
 Offline verification reflects the operator’s available trust snapshot. Obtain revocations through a trusted channel. A stale policy can miss a later revocation. Pin a specific expected identity when rollback to an earlier signed release would be unacceptable.
 
@@ -348,6 +350,12 @@ Exit status 0 includes observation and disabled verification. Check the receipt�
 Can your loader restrict itself to the verified files? Can your verifier distinguish a converter’s claim from the parent publisher’s signature? Which evidence would you require for conversions with multiple generations?
 
 Please include the draft, implementation role and expected versus observed decision in your [feedback](https://github.com/Foxlight-Foundation/foxlight-model-preservation/issues). Use [private reporting](../../SECURITY.md) for suspected vulnerabilities.
+
+### Revision history
+
+**Draft 0.2 · 31 December 2026.** Adopts the algorithm-agile signatures proposed in RFC-002 Draft 0.2: ML-DSA-65 beside Ed25519, per-algorithm minimums in trust profiles, and dual signing for new releases and receipts. Record formats and payload types are unchanged.
+
+**Draft 0.1 · 28 December 2026.** Initial proposal.
 
 ## Appendix A. Normative JSON Schema
 
