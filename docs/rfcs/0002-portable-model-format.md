@@ -1,10 +1,10 @@
 # RFC-002 · Portable Model Format
 
-**Standards proposal · Draft 0.1** · 28 December 2026 · Apache-2.0
+**Standards proposal · Draft 0.2** · 31 December 2026 · Apache-2.0
 
 Foxlight proposes **Portable Model Format (PMF)** as an open meta-format for preserving AI models across ecosystems. A signed manifest describes the files, their dependencies and the original source documents. Each file keeps its native format. Optional profiles tell readers how to interpret the documents.
 
-**Sovereign is the reference implementation of PMF Draft 0.1.** Anyone can implement a writer, verifier or restorer independently. The common format requires no Foxlight software, account, model hub or model runtime. This experimental draft is open for review.
+**Sovereign is the reference implementation of PMF Draft 0.1.** Draft 0.2 proposes post-quantum signatures (§4) that released Sovereign does not yet read. Anyone can implement a writer, verifier or restorer independently. The common format requires no Foxlight software, account, model hub or model runtime. This experimental draft is open for review.
 
 **Can a reader recover a model whose card schema it has never seen?** Try the [public PMF vector](../../examples/conformance/pmf-v0.1.json) and compare your output with [§11](#11-test-an-implementation). The reader should be able to authenticate the capture and restore the card exactly, even if it cannot interpret a single field in it.
 
@@ -172,7 +172,7 @@ A `documents` entry binds a unique `document_id` to exact bytes by `size` and `s
 
 Each entry in `profiles` names a `profile_id` and a nonempty list of distinct document IDs. The pair of profile ID and member binding MUST be unique. Each document MUST exist and have the same member binding as the profile, including the case where neither names a member.
 
-Draft 0.1 defines no additional required features or required profiles. Implementations of this draft MUST refuse to pack, verify or restore a manifest with a nonempty `required_features` array or any profile marked `required: true`. See [§7](#7-interpret-source-documents) for optional profiles.
+Drafts 0.1 and 0.2 define no additional required features or required profiles. Implementations of this draft MUST refuse to pack, verify or restore a manifest with a nonempty `required_features` array or any profile marked `required: true`. See [§7](#7-interpret-source-documents) for optional profiles.
 
 ### Limits
 
@@ -194,23 +194,70 @@ The [envelope](../schemas/Envelope.json) contains `payloadType`, the base64 payl
 application/vnd.pmf.manifest.v0.1+json
 ```
 
-A writer signs the [DSSE v1](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md) pre-authentication encoding with Ed25519. Concatenate the following fields with one ASCII space between them, using decimal byte lengths and no trailing separator.
+A writer signs the [DSSE v1](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md) pre-authentication encoding. Concatenate the following fields with one ASCII space between them, using decimal byte lengths and no trailing separator.
 
 ```text
 DSSEv1 <type length> <UTF-8 type> <payload length> <raw payload bytes>
 ```
 
-Use standard or URL-safe base64 with the required padding. Encode the public key, the payload and each signature separately. Each entry in `signatures` contains the base64 Ed25519 signature in `sig`. Its `keyid` is `ed25519:` followed by the lowercase SHA-256 of the raw 32-byte public key. Use `keyid` to look up a key in the receiver’s trust profile. A matching ID alone grants no authority.
+Use standard or URL-safe base64 with the required padding. Encode the public key, the payload and each signature separately. A key ID is the algorithm name, a colon and the lowercase SHA-256 of the raw public key. Use `keyid` to look up a key in the receiver’s trust profile. A matching ID alone grants no authority.
+
+### Signature algorithms
+
+Draft 0.2 defines two algorithms. Both sign the unchanged pre-authentication encoding above.
+
+| Algorithm | Key ID prefix | Public key | Signature | Signing rule |
+| --- | --- | --- | --- | --- |
+| Ed25519 | `ed25519:` | 32 bytes | 64 bytes | [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032) |
+| ML-DSA-65 | `ml-dsa-65:` | 1,952 bytes | 3,309 bytes | Pure [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) signature with the context string `dsse-v1` (seven ASCII bytes) |
+
+An Ed25519 entry contains `keyid` and `sig` and omits `alg`, exactly as in Draft 0.1. Every other entry MUST also contain `alg`, equal to its key ID prefix:
+
+```json
+{"keyid": "ml-dsa-65:<64 hex>", "alg": "ml-dsa-65", "sig": "<4,412 base64 characters>"}
+```
+
+A key ID prefix has 1–32 characters from `a`–`z`, `0`–`9` and `-`. A signature has at most 16,384 base64 characters. A reader MUST ignore an entry whose algorithm it does not implement, whose key is not enrolled or whose key is revoked. Such an entry never counts and never invalidates the envelope. A malformed entry, or an entry whose `alg` does not match its key ID, makes the envelope invalid.
+
+**New captures SHOULD carry both an Ed25519 and an ML-DSA-65 signature.** On 30 December 2026 the US government’s [joint statement on post-quantum cryptography](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4687735/usg-follow-up-joint-statement-on-post-quantum-cryptography/) named Ed25519 among the algorithms to retire early. An archive is meant to outlive its keys, and a hybrid signature stays valid while either algorithm holds. Adding a signature leaves the payload, and so the manifest ID, unchanged, so an existing capture can be re-attested without rewriting it.
+
+### Trust profiles
+
+A [`trust.v1` profile](../schemas/TrustProfile.json) enrolls Ed25519 keys only and is unchanged. The proposed [`trust.v2` profile](../schemas/proposed/TrustProfileV2.json) enrolls keys of either algorithm and may require a minimum number of signatures per algorithm. This profile requires one signature of each kind:
+
+```json
+{
+  "schema_version": "foxlight.model-preservation.trust.v2",
+  "keys": [
+    {"key_id": "ed25519:<64 hex>", "public_key": "<base64>"},
+    {"key_id": "ml-dsa-65:<64 hex>", "public_key": "<base64>"}
+  ],
+  "threshold": 2,
+  "minimum_signatures": {"ed25519": 1, "ml-dsa-65": 1},
+  "revoked_keys": [],
+  "as_of": "2026-12-31T00:00:00Z"
+}
+```
+
+`threshold` counts distinct valid keys of every algorithm. Each entry in `minimum_signatures` must also be met. A receiver that wants protection if Ed25519 is broken requires an ML-DSA-65 minimum. One that wants protection if ML-DSA-65 is broken also keeps an Ed25519 minimum.
 
 ### Verification procedure
 
 1. Bound each metadata document to 8 MiB (8,388,608 bytes), including base64 overhead. Reject duplicate JSON keys, invalid encodings, unknown envelope fields and the wrong payload type.
 2. Decode the payload. Require its digest to match the selected manifest ID. Preserve the bytes exactly.
-3. Check the independently selected [trust profile](../schemas/TrustProfile.json). Recompute each key fingerprint. Reject duplicate key IDs, duplicate revocation entries and a threshold that cannot be met by the remaining keys.
-4. Verify the signed bytes under matching enrolled keys. Count each valid, unrevoked key once. The count MUST meet the chosen threshold. Extra signatures cannot lower it.
+3. Check the independently selected trust profile. Recompute each key fingerprint from its public key. Reject duplicate key IDs, duplicate revocation entries, a minimum for an algorithm you do not implement, and a threshold or minimum that cannot be met by the remaining keys.
+4. Verify the signed bytes under each matching enrolled, unrevoked key with that key’s algorithm. Count each valid key once, however many entries repeat it. The count MUST meet the threshold and every per-algorithm minimum. Extra or unknown signatures cannot lower either.
 5. Parse the payload strictly, require its canonical encoding to equal the signed bytes, and validate §3. Reject unknown manifest fields and unsupported versions. Never insert defaults into the signed bytes.
 
 A valid signature authenticates the signer’s account of the capture. Attributing the files to an upstream developer requires independent evidence (§7).
+
+### Release status of these rules
+
+The algorithm rules above are a **proposal in Draft 0.2**. Released Sovereign readers implement Draft 0.1, which accepts only Ed25519 and rejects an envelope containing any other entry ([Envelope.json](../schemas/Envelope.json)). Readers that accept the proposed [EnvelopeV2](../schemas/proposed/EnvelopeV2.json) must ship before writers add ML-DSA-65 signatures. Until then, writers produce Ed25519-only envelopes, which both drafts accept.
+
+### Timestamps
+
+`as_of` in a trust profile is chosen by the operator, and nothing in an envelope proves when it was signed. If a signature algorithm is broken, a forged capture can claim any date. Archives SHOULD record each manifest ID in an independent timestamp service or transparency log soon after signing, so a later reader can tell a capture that existed before a break from one made after it. This draft does not define that record.
 
 ## 5. Store a portable copy
 
@@ -340,6 +387,16 @@ caaccfb151c9d5765cf86c7706e0bd7bf005562932c9b3a466f6c78312f0d877
 
 This digest identifies this exact kit encoding. Other valid encodings of the trust record can change the kit digest without changing the manifest ID.
 
+### Post-quantum signature test
+
+The [post-quantum vector](vectors/pq/pmf-pq-v0.2.json) reuses this example’s payload and its original Ed25519 signature, adds an ML-DSA-65 signature from a published test seed, and lists 17 envelope and profile pairs with the expected result. Check your verifier against each pair, or run the [reference verifier](vectors/pq/verify_pq_vectors.py):
+
+```bash
+uv run python docs/rfcs/vectors/pq/verify_pq_vectors.py
+```
+
+It must accept the hybrid envelope under the hybrid profile and the Draft 0.1 envelope under the Draft 0.1 profile. It must reject a missing ML-DSA-65 signature under a profile with an ML-DSA-65 minimum, the wrong ML-DSA context, a signature over another payload type, a repeated key counted twice, a revoked key, an ML-DSA entry without `alg`, an Ed25519 entry with `alg` and a zero minimum. It must ignore an entry with an unknown algorithm. Never enroll the test keys.
+
 ### Failure cases
 
 | Change to the example | Expected result |
@@ -362,6 +419,8 @@ Can you represent a model from your ecosystem without inventing an origin, rewri
 Please include the draft number, the section you tried and any difference between expected and observed results in your [feedback](https://github.com/Foxlight-Foundation/foxlight-model-preservation/issues). Use the [private reporting process](../../SECURITY.md) for suspected vulnerabilities. [Project governance](../../GOVERNANCE.md) describes how maintainers review changes.
 
 ### Revision history
+
+**Draft 0.2 · 31 December 2026.** Proposes algorithm-agile signatures: ML-DSA-65 beside Ed25519 with algorithm-tagged key IDs, a `trust.v2` profile with per-algorithm minimums, rules for ignoring unknown algorithms, a recommendation to dual-sign and timestamp new captures, and [test vectors](vectors/pq/pmf-pq-v0.2.json) with a [reference verifier](vectors/pq/verify_pq_vectors.py). The manifest format and payload type are unchanged.
 
 **Draft 0.1 · 28 December 2026.** Initial proposal for the [Portable Model Format draft](../portable-model-format.md), including the common manifest, optional profiles and a reproducible offline recovery example.
 

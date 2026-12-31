@@ -1,0 +1,86 @@
+{
+  "$defs": {
+    "Signature": {
+      "additionalProperties": false,
+      "description": "One DSSE signature. The algorithm is the key ID prefix. Legacy ed25519 entries omit alg; every other entry carries alg equal to that prefix. Entries with an algorithm the reader does not implement are ignored, never counted.",
+      "properties": {
+        "keyid": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}:[0-9a-f]{64}$",
+          "title": "Keyid",
+          "type": "string",
+          "description": "Algorithm-tagged key ID: algorithm, a colon, then the lowercase SHA-256 of the raw public key."
+        },
+        "alg": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+          "title": "Alg",
+          "type": "string",
+          "description": "Required unless the key ID prefix is ed25519, where it is omitted. Must equal the key ID prefix."
+        },
+        "sig": {
+          "maxLength": 16384,
+          "minLength": 4,
+          "title": "Sig",
+          "type": "string",
+          "description": "Padded base64 signature. Ed25519 is 64 bytes; ML-DSA-65 is 3309 bytes (4412 characters)."
+        }
+      },
+      "required": [
+        "keyid",
+        "sig"
+      ],
+      "if": {
+        "properties": {
+          "keyid": {
+            "pattern": "^ed25519:"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "alg"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "alg"
+        ]
+      },
+      "title": "Signature",
+      "type": "object"
+    }
+  },
+  "$comment": "Proposed for RFC-002 Draft 0.2 section 4. Not yet produced or accepted by released Sovereign readers, which use docs/schemas/Envelope.json.",
+  "additionalProperties": false,
+  "description": "Bounded standard DSSE envelope with algorithm-agile signatures; keys are never inferred from this object.",
+  "properties": {
+    "payloadType": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Payloadtype",
+      "type": "string"
+    },
+    "payload": {
+      "maxLength": 16777216,
+      "title": "Payload",
+      "type": "string"
+    },
+    "signatures": {
+      "items": {
+        "$ref": "#/$defs/Signature"
+      },
+      "maxItems": 32,
+      "minItems": 1,
+      "title": "Signatures",
+      "type": "array"
+    }
+  },
+  "required": [
+    "payloadType",
+    "payload",
+    "signatures"
+  ],
+  "title": "EnvelopeV2",
+  "type": "object"
+}

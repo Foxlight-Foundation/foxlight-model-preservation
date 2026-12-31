@@ -1,0 +1,95 @@
+{
+  "$defs": {
+    "TrustedKey": {
+      "additionalProperties": false,
+      "description": "One independently enrolled public key. Recompute key_id from public_key.",
+      "properties": {
+        "key_id": {
+          "pattern": "^(ed25519|ml-dsa-65):[0-9a-f]{64}$",
+          "title": "Key Id",
+          "type": "string"
+        },
+        "public_key": {
+          "maxLength": 4096,
+          "minLength": 40,
+          "title": "Public Key",
+          "type": "string",
+          "description": "Padded base64 raw public key: 32 bytes for ed25519, 1952 bytes for ml-dsa-65."
+        }
+      },
+      "required": [
+        "key_id",
+        "public_key"
+      ],
+      "title": "TrustedKey",
+      "type": "object"
+    }
+  },
+  "$comment": "Proposed for RFC-002 Draft 0.2 section 4. trust.v1 profiles are unchanged and remain valid.",
+  "additionalProperties": false,
+  "description": "Explicit historical trust snapshot with algorithm-agile keys, never automatically imported from a peer.",
+  "properties": {
+    "schema_version": {
+      "const": "foxlight.model-preservation.trust.v2",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "keys": {
+      "items": {
+        "$ref": "#/$defs/TrustedKey"
+      },
+      "maxItems": 32,
+      "minItems": 1,
+      "title": "Keys",
+      "type": "array"
+    },
+    "threshold": {
+      "maximum": 32,
+      "minimum": 1,
+      "title": "Threshold",
+      "type": "integer",
+      "description": "Distinct valid, unrevoked enrolled keys required, counting every algorithm."
+    },
+    "minimum_signatures": {
+      "additionalProperties": false,
+      "description": "Optional per-algorithm minimums, each also required. {\"ed25519\": 1, \"ml-dsa-65\": 1} requires a hybrid signature.",
+      "properties": {
+        "ed25519": {
+          "minimum": 1,
+          "maximum": 32,
+          "type": "integer"
+        },
+        "ml-dsa-65": {
+          "minimum": 1,
+          "maximum": 32,
+          "type": "integer"
+        }
+      },
+      "title": "Minimum Signatures",
+      "type": "object"
+    },
+    "revoked_keys": {
+      "default": [],
+      "items": {
+        "pattern": "^[a-z0-9][a-z0-9-]{0,31}:[0-9a-f]{64}$",
+        "type": "string"
+      },
+      "title": "Revoked Keys",
+      "type": "array"
+    },
+    "as_of": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "As Of",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "keys",
+    "threshold",
+    "as_of"
+  ],
+  "title": "TrustProfileV2",
+  "type": "object"
+}
