@@ -20,6 +20,7 @@ from .signing import (
     SigningKey,
     canonical_bytes,
     decode_base64,
+    digest,
     encode_record,
     public_record,
     sign_payload,
@@ -123,6 +124,7 @@ def reattest_archive(
     keys: tuple[SigningKey, ...],
     *,
     target_trust: TrustProfile,
+    expected_envelope_sha256: str | None = None,
     control: OperationControl | None = None,
 ) -> ArchiveManifest:
     """Add enrolled signatures to a verified archive without changing its identity.
@@ -145,6 +147,11 @@ def reattest_archive(
     ):
         active.phase("checking")
         original = read_metadata(root, path)
+        if (
+            expected_envelope_sha256 is not None
+            and digest(original) != expected_envelope_sha256
+        ):
+            raise PreservationError("archive differs from the reviewed envelope")
         manifest = verify_archive_manifest(original, trust, manifest_id)
         for file in archive_objects(manifest):
             verify_object(root, file, control=active)
