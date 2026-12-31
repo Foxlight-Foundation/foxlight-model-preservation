@@ -157,6 +157,10 @@ class Arguments(
     alias: str | None = None
     card_id: str
     proof: Path | None = None
+    pq_root: Path | None = None
+    pq_policy: Path | None = None
+    pq_companion: list[str] | None = None
+    minimum_policy_version: int | None = None
     root: Path | None = None
     root_chain: list[Path]
     timestamp: Path
@@ -318,11 +322,32 @@ def argument_parser() -> argparse.ArgumentParser:
         proof.add_argument("--card-id", required=True)
         proof.add_argument("--historical", action="store_true")
         proof.add_argument("--minimum-versions", type=Path)
+        proof.add_argument(
+            "--pq-root",
+            type=Path,
+            help="require a fresh hybrid proof under this enrolled registry PQ root",
+        )
+        proof.add_argument(
+            "--minimum-policy-version",
+            type=int,
+            help="reject older registry PQ policies",
+        )
         if name == "proof-verify":
             proof.add_argument("--proof", type=Path, required=True)
         else:
             for option in ("timestamp", "snapshot", "targets", "target", "output"):
                 proof.add_argument("--" + option, type=Path, required=True)
+            proof.add_argument(
+                "--pq-policy",
+                type=Path,
+                help="exact bytes of the signed policy document",
+            )
+            proof.add_argument(
+                "--pq-companion",
+                action="append",
+                metavar="NAME=FILE",
+                help="repeat for the signed policy and four role companion names",
+            )
             proof.add_argument("--target-path", required=True)
             proof.add_argument("--root-chain", type=Path, action="append", default=[])
     evidence = commands.add_parser(
@@ -565,6 +590,15 @@ def _card_commands(arguments: Arguments) -> dict[str, JsonValue]:
 def _proof_commands(arguments: Arguments) -> dict[str, JsonValue]:
     if arguments.root is None:
         raise PreservationError("registry proof verification needs an enrolled root")
+    hybrid = arguments.pq_root is not None
+    if hybrid and arguments.historical:
+        raise PreservationError("hybrid proofs require fresh evidence")
+    if not hybrid and (
+        arguments.pq_policy is not None
+        or arguments.pq_companion
+        or arguments.minimum_policy_version is not None
+    ):
+        raise PreservationError("registry PQ options require an independent --pq-root")
     root = read_input(arguments.root)
     if arguments.command == "proof-create":
         proof = create_registry_proof(
@@ -576,7 +610,28 @@ def _proof_commands(arguments: Arguments) -> dict[str, JsonValue]:
             target=read_input(arguments.target),
             root_chain=tuple(read_input(path) for path in arguments.root_chain),
         )
-        data = encode_record(proof)
+        if hybrid:
+            from .registry_pq import create_registry_proof_v2
+
+            if arguments.pq_policy is None or len(arguments.pq_companion or []) != 5:
+                raise PreservationError(
+                    "hybrid proof requires a policy and five companions"
+                )
+            companions: dict[str, bytes] = {}
+            for item in arguments.pq_companion or []:
+                name, separator, filename = item.partition("=")
+                if not name or not separator or not filename or name in companions:
+                    raise PreservationError(
+                        "supply unique registry companions as NAME=FILE"
+                    )
+                companions[name] = read_input(Path(filename))
+            data = encode_record(
+                create_registry_proof_v2(
+                    proof, policy=read_input(arguments.pq_policy), companions=companions
+                )
+            )
+        else:
+            data = encode_record(proof)
     else:
         if arguments.proof is None:
             raise PreservationError("registry proof input required")
@@ -588,17 +643,34 @@ def _proof_commands(arguments: Arguments) -> dict[str, JsonValue]:
         if arguments.minimum_versions is not None
         else None
     )
-    verified = verify_registry_proof(
-        data,
-        root,
-        arguments.card_id,
-        mode="historical" if arguments.historical else "fresh",
-        minimum_versions=floors,
-    )
+    if arguments.pq_root is not None:
+        from .registry_pq import verify_registry_proof_v2
+
+        floor = arguments.minimum_policy_version
+        result = verify_registry_proof_v2(
+            data,
+            root,
+            arguments.card_id,
+            trusted_pq_root=read_input(arguments.pq_root),
+            minimum_policy_version=1 if floor is None else floor,
+            minimum_versions=floors,
+        )
+        report = result.report.model_dump(mode="json")
+        report["pq_policy_version"] = result.policy_version
+        report["pq_policy_sha256"] = result.policy_sha256
+    else:
+        verified = verify_registry_proof(
+            data,
+            root,
+            arguments.card_id,
+            mode="historical" if arguments.historical else "fresh",
+            minimum_versions=floors,
+        )
+        report = verified.report.model_dump(mode="json")
     if arguments.command == "proof-create":
         with arguments.output.open("xb") as stream:
             stream.write(data)
-    return verified.report.model_dump(mode="json")
+    return report
 
 
 def _pmf_sources(values: list[str]) -> dict[str, Path]:

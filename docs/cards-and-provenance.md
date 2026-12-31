@@ -113,6 +113,45 @@ signature limits. Unsupported profiles, invalid signatures, a different card,
 contradictory metadata or a wrong root fail. There is no automatic downgrade
 after a failed registry proof.
 
+## Experimental offline hybrid proofs
+
+The opt-in `foxlight.registry-proof.v2` container adds an authenticated registry
+policy and five detached ML-DSA-65 signature files to the original TUF evidence.
+The receiver enrolls the TUF root and registry PQ root independently. A proof
+cannot supply its own trust pins. The PQ root uses the `skulk-pq-root-v1`
+format for `registry.foxlight.ai`.
+
+This example uses root 1, timestamp 2, snapshot 3, targets 4 and policy 7.
+Use the versions of the actual signed documents. Each name before `=` is
+part of the signed message. The filename after `=` is local.
+
+```sh
+model-preserve proof-create --root enrolled-root.json --card-id CARD_ID \
+  --timestamp timestamp.json --snapshot snapshot.json --targets targets.json \
+  --target-path v1/catalog.json --target catalog.json --output hybrid.json \
+  --pq-root enrolled-pq-root.json --pq-policy policy.json \
+  --pq-companion pq/policy.json=policy.json.mldsa \
+  --pq-companion 1.root.json=1.root.json.mldsa \
+  --pq-companion 2.timestamp.json=2.timestamp.json.mldsa \
+  --pq-companion 3.snapshot.json=3.snapshot.json.mldsa \
+  --pq-companion 4.targets.json=4.targets.json.mldsa
+
+model-preserve proof-verify --root enrolled-root.json --card-id CARD_ID \
+  --pq-root enrolled-pq-root.json --proof hybrid.json \
+  --minimum-policy-version 7 --minimum-versions floors.json
+```
+
+Both commands verify before reporting success. Supplying `--pq-root` requires
+fresh evidence for all four final roles and the policy, even if the feed makes
+PQ verification optional. A missing signature, expired policy or failed TUF
+check stops verification. Keep the returned `pq_policy_version`, policy digest
+and TUF versions in independent receiver storage. Supply the retained version
+floors on subsequent checks. The CLI does not persist them.
+
+Keep the hybrid file separately. The Library catalog refresh, `card-retain`
+and historical recovery paths still use v1. The hybrid check makes no network
+requests and installs no keys.
+
 ## Fresh statements and historical recovery
 
 Fresh mode is the default. Final root, timestamp, snapshot and targets must be
