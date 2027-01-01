@@ -74,6 +74,7 @@ jobs:
         run: swift build --package-path desktop/macos --scratch-path /tmp/sovereign-swift
 
   mac-bundle:
+    needs: public-package
     name: Independent Apple silicon bundle (${{ matrix.library }})
     strategy:
       fail-fast: false
@@ -86,12 +87,15 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install uv==0.12.23
+      - name: Get the exact install archive tested by the public package job
+        if: matrix.library == 'checkout'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: preservation-library-public
+          path: /tmp/library
       - name: Stage a private Mac reader recipe from this checkout
         if: matrix.library == 'checkout'
         run: |
-          uv build --project capability --out-dir /tmp/library
-          uv build --wheel --out-dir /tmp/core
-          python scripts/release_install.py --project capability --dist /tmp/library --revision "$GITHUB_SHA" --desktop-core-wheel /tmp/core/*.whl
           python - <<'PYTHON'
           import hashlib, json, os, pathlib, zipfile
           path = pathlib.Path('desktop/macos/inputs.json')
@@ -149,6 +153,7 @@ jobs:
           python scripts/qualify_native_reader.py --resources "/tmp/sovereign-native-cli/User apps Ω/Relocated app.app/Contents/Resources" --library-archive /tmp/library.archive --revision "$GITHUB_SHA"
 
   windows-app:
+    needs: public-package
     # Exercise both current development and the precise public release input.
     name: Windows app and per-user MSI (unsigned, ${{ matrix.library }})
     strategy:
@@ -174,15 +179,15 @@ jobs:
           cargo test --release --locked
           cargo clippy --release --locked -- -D warnings
       - run: dotnet tool install --global wix --version 5.0.2
-      - name: Build the Library install archive from this checkout
+      - name: Get the exact install archive tested by the public package job
+        if: matrix.library == 'checkout'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: preservation-library-public
+          path: C:/sw/library
+      - name: Stage a private Windows reader recipe from this checkout
         if: matrix.library == 'checkout'
         run: |
-          set -euo pipefail
-          uv build --project capability --out-dir C:/sw/library
-          uv build --wheel --out-dir C:/sw/core
-          python scripts/release_install.py --project capability --dist C:/sw/library --revision "$GITHUB_SHA" --desktop-core-wheel C:/sw/core/*.whl
-          # The checkout lane uses the next private installer identity. Leave
-          # the pinned lane and the public release record unchanged.
           python - <<'PY'
           import hashlib, json, os, pathlib, zipfile
           path = pathlib.Path('desktop/windows/inputs.json')
