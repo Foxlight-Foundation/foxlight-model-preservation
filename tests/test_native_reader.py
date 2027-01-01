@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import py_compile
 import runpy
 from pathlib import Path
 from zipfile import ZipFile
@@ -66,7 +67,17 @@ def test_native_reader_requires_matching_source_archive_and_installed_files(tmp_
         path.write_bytes(b"# stale")
         with pytest.raises(ValueError, match="differs from wheel"):
             check_bundle(resources, archive, revision)
+        cached = Path(
+            py_compile.compile(
+                str(path),
+                doraise=True,
+                invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+            )
+        )
         path.write_bytes(b"# fixture")
+        with pytest.raises(ValueError, match="inventory"):
+            check_bundle(resources, archive, revision)
+        cached.unlink()
     archive.write_bytes(b"different archive")
     with pytest.raises(ValueError, match="unexpected native Library"):
         check_bundle(resources, archive, revision)

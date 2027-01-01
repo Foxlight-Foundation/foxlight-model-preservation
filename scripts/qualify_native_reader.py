@@ -36,6 +36,8 @@ def check_bundle(resources: Path, archive: Path, revision: str) -> dict[str, str
         ):
             raise ValueError("unexpected native reader revision or receipt")
         site = resources / "site-packages"
+        if site.resolve() != site:
+            raise ValueError("external site-packages")
         for component, package in (
             (library, "foxlight_preservation_library"),
             (core, "foxlight_model_preservation"),
@@ -44,13 +46,30 @@ def check_bundle(resources: Path, archive: Path, revision: str) -> dict[str, str
             if hashlib.sha256(wheel).hexdigest() != component["wheel_sha256"]:
                 raise ValueError("unexpected native wheel digest")
             with ZipFile(io.BytesIO(wheel)) as files:
-                for name in files.namelist():
-                    if not name.startswith(package + "/") or name.endswith("/"):
-                        continue
-                    path = (site / name).resolve()
-                    if not path.is_relative_to(site) or path.read_bytes() != files.read(
-                        name
-                    ):
+                # -B suppresses writes but Python still loads existing caches.
+                # Require the exact source-only package tree before any imports.
+                expected = {
+                    name
+                    for name in files.namelist()
+                    if name.startswith(package + "/") and not name.endswith("/")
+                }
+                root = site / package
+                if root.is_symlink() or f"{package}/__init__.py" not in expected:
+                    raise ValueError(f"invalid package root for {package}")
+                actual = set()
+                for path in root.rglob("*"):
+                    if path.is_symlink():
+                        raise ValueError(f"unexpected link in {package}")
+                    if path.is_file():
+                        actual.add(path.relative_to(site).as_posix())
+                if actual != expected or any(
+                    name.lower().endswith((".pyc", ".pyo")) for name in actual
+                ):
+                    raise ValueError(
+                        f"unexpected installed file inventory for {package}"
+                    )
+                for name in expected:
+                    if (site / name).read_bytes() != files.read(name):
                         raise ValueError(f"installed app differs from wheel at {name}")
     return {
         "source_revision": revision,

@@ -217,7 +217,8 @@ python scripts/qualify_native_reader.py --resources "$RESOURCES" \
 Use the app’s `Contents/Resources` on macOS, `/opt/foxlight/sovereign` on
 Linux or the installed `Programs/Sovereign` directory under local app data
 on Windows. The check compares the build receipt and both installed packages
-with the wheels in the archive, then runs the reader checks with bundled
+with the wheels in the archive. It rejects extra files, including cached
+bytecode in Core or Library, before running the reader checks with bundled
 Python in isolated mode. Save its JSON output with the installer digest.
 
 The checkout workflows exercise a relocated Mac app and upgrades from the
