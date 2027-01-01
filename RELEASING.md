@@ -202,6 +202,30 @@ results. A fixture pass does not show that deployed readers have upgraded.
 Qualify each native application separately and keep automatic migration
 disabled until readers and recovery tooling have been deployed.
 
+### Check the native reader after installation
+
+Run this on a disposable test host with the matching Library install archive
+and its verified software revision. The native packaging commit can differ
+from the software revision. Verify the installer and archive independently
+before running the installed interpreter.
+
+```sh
+python scripts/qualify_native_reader.py --resources "$RESOURCES" \
+  --library-archive "$LIBRARY_ARCHIVE" --revision "$SOFTWARE_REVISION"
+```
+
+Use the app’s `Contents/Resources` on macOS, `/opt/foxlight/sovereign` on
+Linux or the installed `Programs/Sovereign` directory under local app data
+on Windows. The check compares the build receipt and both installed packages
+with the wheels in the archive, then runs the reader checks with bundled
+Python in isolated mode. Save its JSON output with the installer digest.
+
+The checkout workflows exercise a relocated Mac app and upgrades from the
+public Windows and Linux installers. Repeat with the final signed or packaged
+downloads before expanding deployment. Keep earlier readers available for
+rollback and confirm offline recovery tools have also upgraded before enabling
+hybrid writes. The checkout workflows never publish these test installers.
+
 ## Rehearse
 
 Once `release.yml` is on `main`, rehearse any branch before tagging:

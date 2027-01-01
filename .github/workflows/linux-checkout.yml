@@ -7,6 +7,8 @@ on:
       - 'desktop/linux/**'
       - 'scripts/build_linux.py'
       - 'scripts/qualify_linux.py'
+      - 'scripts/qualify_native_reader.py'
+      - 'scripts/qualify_installed_reader.py'
       - 'scripts/release_install.py'
       - '.github/workflows/linux-checkout.yml'
       - '.github/workflows/linux-desktop.yml'

@@ -1,9 +1,9 @@
 name: Library interface
 on:
   push:
-    paths: ['capability/**', 'src/foxlight_model_preservation/local_host/**', 'desktop/**', 'scripts/*macos.py', 'scripts/package_desktop.py', 'scripts/release_install.py', 'scripts/install_release.py', 'scripts/qualify_installed_desktop.py', 'scripts/qualify_installed_reader.py', 'scripts/qualify_macos_cli.py', 'scripts/*windows.py', '.github/workflows/library-ui.yml']
+    paths: ['capability/**', 'src/foxlight_model_preservation/local_host/**', 'desktop/**', 'scripts/*macos.py', 'scripts/package_desktop.py', 'scripts/release_install.py', 'scripts/install_release.py', 'scripts/qualify_installed_desktop.py', 'scripts/qualify_installed_reader.py', 'scripts/qualify_native_reader.py', 'scripts/qualify_macos_cli.py', 'scripts/*windows.py', '.github/workflows/library-ui.yml']
   pull_request:
-    paths: ['capability/**', 'src/foxlight_model_preservation/local_host/**', 'desktop/**', 'scripts/*macos.py', 'scripts/package_desktop.py', 'scripts/release_install.py', 'scripts/install_release.py', 'scripts/qualify_installed_desktop.py', 'scripts/qualify_installed_reader.py', 'scripts/qualify_macos_cli.py', 'scripts/*windows.py', '.github/workflows/library-ui.yml']
+    paths: ['capability/**', 'src/foxlight_model_preservation/local_host/**', 'desktop/**', 'scripts/*macos.py', 'scripts/package_desktop.py', 'scripts/release_install.py', 'scripts/install_release.py', 'scripts/qualify_installed_desktop.py', 'scripts/qualify_installed_reader.py', 'scripts/qualify_native_reader.py', 'scripts/qualify_macos_cli.py', 'scripts/*windows.py', '.github/workflows/library-ui.yml']
 permissions:
   contents: read
 jobs:
@@ -74,7 +74,11 @@ jobs:
         run: swift build --package-path desktop/macos --scratch-path /tmp/sovereign-swift
 
   mac-bundle:
-    name: Independent Apple silicon bundle
+    name: Independent Apple silicon bundle (${{ matrix.library }})
+    strategy:
+      fail-fast: false
+      matrix:
+        library: [checkout, pinned]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -82,7 +86,28 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install uv==0.12.23
-      - name: Fetch and verify pinned public inputs
+      - name: Stage a private Mac reader recipe from this checkout
+        if: matrix.library == 'checkout'
+        run: |
+          uv build --project capability --out-dir /tmp/library
+          uv build --wheel --out-dir /tmp/core
+          python scripts/release_install.py --project capability --dist /tmp/library --revision "$GITHUB_SHA" --desktop-core-wheel /tmp/core/*.whl
+          python - <<'PYTHON'
+          import hashlib, json, os, pathlib, zipfile
+          path = pathlib.Path('desktop/macos/inputs.json')
+          lock = json.loads(path.read_bytes())
+          archive, = pathlib.Path('/tmp/library').glob('*-install.zip')
+          with zipfile.ZipFile(archive) as z:
+              software = json.loads(z.read('INSTALL.json'))
+          assert software['source_revision'] == os.environ['GITHUB_SHA']
+          lock.update(version=software['version'], build_number=str(int(lock['build_number']) + 1), library={
+              'url': archive.as_uri(),
+              'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
+              'source_revision': software['source_revision'],
+          })
+          path.write_text(json.dumps(lock, indent=2) + '\n')
+          PYTHON
+      - name: Fetch and verify pinned inputs
         run: |
           python - <<'PY'
           import hashlib, json, pathlib, urllib.request, zipfile
@@ -117,6 +142,11 @@ jobs:
         run: |
           sh -n desktop/macos/cli/launcher.sh
           python scripts/qualify_macos_cli.py --app /tmp/sovereign-native/Sovereign.app --directory /tmp/sovereign-native-cli
+
+      - name: Check the reader in the relocated Mac app
+        if: matrix.library == 'checkout'
+        run: |
+          python scripts/qualify_native_reader.py --resources "/tmp/sovereign-native-cli/User apps Ω/Relocated app.app/Contents/Resources" --library-archive /tmp/library.archive --revision "$GITHUB_SHA"
 
   windows-app:
     # Exercise both current development and the precise public release input.
@@ -161,7 +191,7 @@ jobs:
           with zipfile.ZipFile(archive) as z:
               software = json.loads(z.read('INSTALL.json'))
           assert software['source_revision'] == os.environ['GITHUB_SHA']
-          assert software['version'] == '1.1.10'
+          assert software['version'] == '1.1.11'
           lock.update(version=software['version'], build_number='24', library={
               'url': archive.as_uri(),
               'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
@@ -219,7 +249,8 @@ jobs:
           python - <<'PY'
           import json, pathlib, urllib.request
           from scripts.build_macos import check_input
-          prior = '1.0.0-build6'
+          import os
+          prior = '1.1.10-build23' if os.environ['LIBRARY'] == 'checkout' else '1.0.0-build6'
           record = json.loads(pathlib.Path(f'desktop/windows/releases/{prior}.json').read_bytes())
           (name, digest), = record['artifacts'].items()
           url = f"https://github.com/Foxlight-Foundation/foxlight-model-preservation/releases/download/{record['tag']}/{name}"
@@ -227,7 +258,11 @@ jobs:
           urllib.request.urlretrieve(url, previous)
           check_input(previous, digest)
           PY
-          python scripts/qualify_windows.py --msi C:/sw/previous.msi --upgrade-msi C:/sb/Sovereign-*-windows-x64.msi --expected-receipt C:/sb/Sovereign/build-receipt.json --logs C:/sb/logs/previous
+          args=()
+          if [[ "$LIBRARY" == checkout ]]; then
+            args=(--reader-archive C:/sw/library/*-install.zip --reader-revision "$GITHUB_SHA")
+          fi
+          python scripts/qualify_windows.py "${args[@]}" --msi C:/sw/previous.msi --upgrade-msi C:/sb/Sovereign-*-windows-x64.msi --expected-receipt C:/sb/Sovereign/build-receipt.json --logs C:/sb/logs/previous
       - name: Install per user, run, upgrade and uninstall
         run: python scripts/qualify_windows.py --msi C:/sb/Sovereign-*-windows-x64.msi --upgrade-msi C:/sb/upgrade-test.msi --logs C:/sb/logs
       - name: Record private checkout candidate without uploading the installer
@@ -240,7 +275,7 @@ jobs:
           import json, pathlib
           receipt = json.loads(pathlib.Path('C:/sb/Sovereign/build-receipt.json').read_bytes())
           assert receipt['distribution'] == 'checkout-preview'
-          assert receipt['inputs']['version'] == receipt['software']['version'] == '1.1.10'
+          assert receipt['inputs']['version'] == receipt['software']['version'] == '1.1.11'
           assert receipt['inputs']['library']['sha256'] == receipt['library_archive_sha256']
           print({key: receipt[key] for key in ('source_revision', 'shell_sha256', 'library_archive_sha256')})
           PY

@@ -6,6 +6,12 @@ tagged `library-v*`; versions without a tag are source previews installed from
 
 ## Unreleased
 
+## 1.1.11 (source preview)
+
+- Pair the independent desktop reader with Core 1.1.3. Review required
+  signature algorithms and revoked keys before accepting a handoff or
+  restoring a recovery kit. Existing copies keep their original signatures.
+
 ## Sovereign desktop 1.1.10
 
 - Mac build 44, Windows build 23 and Linux revision 30 include Library 1.1.10

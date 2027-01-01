@@ -7,6 +7,10 @@ installation: it downloads native prerequisites and builds the pinned public
 Core source. This is a development preview, not a frozen or stable desktop
 release.
 
+The **1.1.11 source preview** pairs with Core 1.1.3 for legacy and hybrid
+signature verification. The 1.1.10 installation examples below use the
+previous reader. Ordinary signing still uses Ed25519.
+
 ## Current development cohort
 
 For independent source following and private recovery without Skulk, use the
