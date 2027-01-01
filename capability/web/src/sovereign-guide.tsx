@@ -1,9 +1,10 @@
+import {signatureSummary,type SignatureRequirements} from './signature-requirements';
 import {useEffect,useState} from 'react';
 import {api} from './client';
 import {allSources,changeSource,type SourceKey,type Sources} from './browse-sources';
 import {Callout,CopyButton,Details,Icon,Mono,Sheet,Step} from './ui';
 
-interface RecoveryInfo {name:string;manifest_id:string;threshold:number;keys:string[];revoked_keys:string[]}
+interface RecoveryInfo extends SignatureRequirements {name:string;manifest_id:string;keys:string[];revoked_keys:string[]}
 
 /** Disclosure before enabling external searches and public receive routes. */
 export function SourceIntro({busy,managed=false,choose}:{busy:boolean;managed?:boolean;choose:(sources:Sources)=>void}){
@@ -70,8 +71,8 @@ export function RecoveryGuide({copyId,onClose}:{copyId:string;onClose:()=>void})
   const instructions=info?[
     'Sovereign recovery instructions',info.name,
     'Install Sovereign from https://github.com/Foxlight-Foundation/foxlight-model-preservation',
-    'Open recovery kit, review this exact archive and compare the full verification keys through a separately trusted channel.',
-    `Exact archive: ${info.manifest_id}`,`Required capture signatures: ${info.threshold}`,
+    'Open recovery kit, review this exact archive and compare the full verification keys and signature requirements through a separately trusted channel.',
+    `Exact archive: ${info.manifest_id}`,info.minimum_signatures?signatureSummary(info):`Required capture signatures: ${info.threshold}`,
     ...info.keys.map(key=>`${info.revoked_keys.includes(key)?'Revoked key (do not accept)':'Capture verification key'}: ${key}`),
     'These are public key identifiers, not private signing keys. They do not establish the sender’s identity by themselves.',
     'After explicit acceptance and import, open Library and choose Restore files. No original Core, registry or Skulk is required.',
@@ -80,11 +81,11 @@ export function RecoveryGuide({copyId,onClose}:{copyId:string;onClose:()=>void})
   ].join('\n\n'):'';
   return <Sheet kicker="Keep separately from your kit" title="Recovery instructions" back="Close recovery instructions" onClose={onClose}>
     {failed?<Callout tone="bad" role="alert">The saved copy’s instructions could not be read. Close this view and try again. Your files are kept; no verification keys were accepted.</Callout>:!info?<p role="status">Reading this saved copy’s verification information…</p>:<>
-      <h3>{info.name}</h3><p>Save these instructions separately. A recipient must confirm the full verification key with you through an existing trusted conversation, rather than trusting a key merely because it arrived with the kit.</p>
+      <h3>{info.name}</h3><p>Save these instructions separately. A recipient must confirm the verification keys and signature requirements with you through an existing trusted conversation, rather than trusting a key merely because it arrived with the kit.</p>
       <div className="sk-actions"><CopyButton value={instructions} label="recovery instructions"/><span>Copy recovery instructions to paste into your own note or message.</span></div>
       <Details summary="Instructions to save or send"><label className="sk-field">Select and copy these instructions<textarea className="sk-input" aria-label="Recovery instructions to save or send" readOnly rows={10} value={instructions}/></label><p>You can select and copy this text even when the app cannot access your clipboard.</p></Details>
       <Step n={1} title="Open the complete kit"><p>On the recipient’s computer, install Sovereign and choose Open recovery kit. Opening it does not accept its sender or start networking.</p></Step>
-      <Step n={2} title="Compare the exact copy and keys"><Details summary="Full verification information"><Mono value={info.manifest_id} label="exact archive"/><p>{info.threshold} capture {info.threshold===1?'signature is':'signatures are'} required.</p>{info.keys.map(key=><Mono key={key} value={key} label={info.revoked_keys.includes(key)?'revoked capture key':'capture verification key'}/>)}</Details><p>These identifiers are safe to share. They contain no private signing key. Matching them does not establish registry approval, model quality or permission to execute code.</p></Step>
+      <Step n={2} title="Compare the exact copy and keys"><Details summary="Full verification information"><Mono value={info.manifest_id} label="exact archive"/>{info.minimum_signatures?<p>{signatureSummary(info)}</p>:<p>{info.threshold} capture {info.threshold===1?'signature is':'signatures are'} required.</p>}{info.keys.map(key=><Mono key={key} value={key} revoked={info.revoked_keys.includes(key)} label={info.revoked_keys.includes(key)?'revoked capture key':'capture verification key'}/>)}</Details><p>These identifiers are safe to share. They contain no private signing key. Matching them does not establish registry approval, model quality or permission to execute code.</p></Step>
       <Step n={3} title="Import, then restore"><p>After independently checking the keys and accepting this exact capture, import it. In Library, choose Restore files and open the completed folder from Activity. The model, companions and original provenance stay together without Skulk or the original registry.</p></Step>
       <Callout tone="warn">A kit is not encrypted and may contain private capture information. Send it only after reviewing what you are sharing. These instructions contain no model files and cannot recover a model without its kit.</Callout>
     </>}

@@ -25,6 +25,16 @@ from ..storage import directory, manifest_path, object_path, open_file
 from .model_capabilities import capability_details
 
 
+def signature_requirements(trust: TrustProfile) -> dict[str, JsonValue]:
+    """Show all signature requirements while preserving the legacy response."""
+    result: dict[str, JsonValue] = {"threshold": trust.threshold}
+    if trust.minimum_signatures is not None:
+        minima = trust.minimum_signatures.model_dump(mode="json")
+        if minima:
+            result["minimum_signatures"] = minima
+    return result
+
+
 def metadata_page(
     rows: Iterable[dict[str, JsonValue]],
     *,

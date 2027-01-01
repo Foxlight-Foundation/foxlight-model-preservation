@@ -133,6 +133,7 @@ from .presentation import (
     manifest_summary,
     metadata_page,
     search_words,
+    signature_requirements,
     upstream_coding,
 )
 from .recovery import Recovery, review_request, same_selection
@@ -2405,7 +2406,7 @@ class LocalOwner:
                 return {
                     "name": copy.name,
                     "manifest_id": copy.manifest_id,
-                    "threshold": copy.trust.threshold,
+                    **signature_requirements(copy.trust),
                     "keys": [key.key_id for key in copy.trust.keys],
                     "revoked_keys": list(copy.trust.revoked_keys),
                 }
@@ -2779,7 +2780,7 @@ class LocalOwner:
                                     / str(body["upload_id"])
                                 )
                             ),
-                            "threshold": info.trust.threshold,
+                            **signature_requirements(info.trust),
                             "revoked_keys": list(info.trust.revoked_keys),
                             "trust": info.trust.model_dump(mode="json"),
                             "size_bytes": info.manifest.total_bytes,

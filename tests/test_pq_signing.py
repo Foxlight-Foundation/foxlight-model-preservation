@@ -10,7 +10,10 @@ from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
 from jsonschema import Draft202012Validator
 
 from foxlight_model_preservation.archives import reattest_archive, verify_archive
-from foxlight_model_preservation.invitations import accept_model_keys
+from foxlight_model_preservation.cli import Arguments, argument_parser, run
+from foxlight_model_preservation.handoffs import Handoff
+from foxlight_model_preservation.invitations import accept_model_keys, create_invitation
+from foxlight_model_preservation.kits import export_kit
 from foxlight_model_preservation.models import TRUST_V1, TRUST_V2, PreservationError
 from foxlight_model_preservation.signing import (
     Envelope,
@@ -268,3 +271,30 @@ def test_rfc003_dual_signature_matches_public_identity(role):
     first, second = envelope["signatures"]
     ed.public_key().verify(base64.b64decode(first["sig"]), pae)
     pq.public_key().verify(base64.b64decode(second["sig"]), pae, context=b"dsse-v1")
+
+
+def test_cli_reports_candidate_minima_even_when_threshold_is_one(capture, tmp_path):
+    pq = MLDSA65PrivateKey.generate()
+    trust = _policy(capture.key, pq)
+    store = tmp_path / "dual"
+    identity = pack(capture.recipe, capture.sources, store, (capture.key, pq))
+    invitation = create_invitation(store, identity, trust, ("https://mirror.example",))
+    path = tmp_path / "invitation.json"
+    path.write_bytes(encode_record(invitation))
+    handoff = tmp_path / "handoff.json"
+    handoff.write_bytes(encode_record(Handoff(reference=invitation)))
+    kit = tmp_path / "copy.foxkit"
+    export_kit(store, identity, trust, kit)
+    enrolled = tmp_path / "trusted.json"
+    enrolled.write_bytes(encode_record(trust))
+    parser = argument_parser()
+    for command in (
+        ["inspect-invitation", path],
+        ["handoff-inspect", "--handoff", handoff],
+        ["kit-inspect", "--kit", kit],
+        ["kit-verify", identity, "--trust", enrolled, "--kit", kit],
+    ):
+        result = run(parser.parse_args(list(map(str, command)), namespace=Arguments()))
+        assert result["candidate_threshold"] == 1
+        assert result["candidate_minimum_signatures"] == {"ed25519": 1, "ml-dsa-65": 1}
+        assert not result.get("publisher_authenticated")

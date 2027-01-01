@@ -1,3 +1,4 @@
+import {signatureSummary,type SignatureRequirements} from './signature-requirements';
 import {useEffect,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {api,bytes,errorText} from './client';
@@ -11,7 +12,7 @@ export interface BucketSummary {provider:string;provider_name:string;jurisdictio
 export interface BucketModel {manifest_id:string;name:string|null;size_bytes:number|null;synced_at:number|null}
 // Pages are bounded by count and size; next_offset continues the list.
 interface BucketContents {models:BucketModel[];total:number;offset:number;next_offset:number|null;public_url:string|null}
-interface BucketKeys {manifest_id:string;keys:string[];threshold:number}
+interface BucketKeys extends SignatureRequirements {manifest_id:string;keys:string[]}
 type Connected<T>=T&{status:'ready'|'upload'|'public'|'disconnected'};
 
 const fieldLabel:Record<Field,[string,string]>={
@@ -110,21 +111,37 @@ function BucketContentsList({bucket}:{bucket:BucketSummary}) {
 /** What a recipient needs, per model; signing keys are read one model at a time. */
 function ExportSheet({bucket,contents,onClose}:{bucket:BucketSummary;contents:BucketContents;onClose:()=>void}) {
  const models=contents.models;
- const [keys,setKeys]=useState<string[]|null>(null),[error,setError]=useState('');
- useEffect(()=>{let live=true;let firstError='';let failures=0;void Promise.all(models.map(item=>api<BucketKeys>('desktop-community-bucket-keys',{manifest_id:item.manifest_id}).then(value=>value.keys,err=>{failures++;if(!firstError)firstError=err instanceof Error?err.message:'host_unavailable';return [] as string[];}))).then(found=>{if(!live)return;const unique=[...new Set(found.flat())];setKeys(unique);if(failures>0&&(unique.length===0||failures===models.length))setError(firstError||'host_unavailable');});return()=>{live=false;};},[models]);
+ const [profiles,setProfiles]=useState<BucketKeys[]|null>(null),[error,setError]=useState('');
+ useEffect(()=>{
+   let live=true;
+   const read=(item:BucketModel)=>api<BucketKeys>('desktop-community-bucket-keys',{manifest_id:item.manifest_id});
+   void Promise.allSettled(models.map(read)).then(results=>{
+     if(!live)return;
+     const failed=results.find(r=>r.status==='rejected');
+     setError(failed?(failed.reason instanceof Error?failed.reason.message:'host_unavailable'):'');
+     setProfiles(results.flatMap(r=>r.status==='fulfilled'?[r.value]:[]));
+   });
+   return()=>{live=false;};
+ },[models]);
+ const separate=profiles?.some(profile=>profile.threshold>1||profile.minimum_signatures);
  return createPortal(<Sheet kicker="Cloud storage" title="Verification info for recipients" back="Close verification info" onClose={onClose}>
-   <p>Recipients need three things to download from this bucket and check every byte: its public address, the exact manifest ID, and the public key that signed the model. Each model’s sharing file below carries all three, together with the signed manifest. It holds no bucket keys and nothing private.</p>
+   <p>Recipients need three things to download from this bucket and check every byte: its public address, the exact manifest ID, and the signature requirements and verification keys for that model. Each model’s sharing file below carries all three, together with the signed manifest. It holds no bucket keys and nothing private.</p>
    <Step n={1} title="Save a sharing file for each model">
     <Row k="Public address"><Mono value={contents.public_url??bucket.public_url} label="bucket public address"/></Row>
     <ul className="sk-list" aria-label="Sharing files">{models.map(item=><li key={item.manifest_id} className="sk-list-row"><span><strong>{item.name??'Unnamed model'}</strong><br/><code className="sk-meta">{item.manifest_id.slice(0,16)}…</code></span><a className="sk-btn sk-outline" href={handoffHref(item.manifest_id)} download={`${(item.name??'model').replace(/[^A-Za-z0-9._-]+/g,'-').slice(0,60)}.foxhandoff`} aria-label={`Save sharing file for ${item.name??item.manifest_id}`}>Save sharing file</a></li>)}</ul>
    </Step>
-   <Step n={2} title="Confirm the signing key separately">
-    <p>A file alone can’t prove who sent it. Tell recipients this verification key through a channel they already trust, such as a call or your website, so they can compare it before accepting.</p>
+   <Step n={2} title="Confirm the signing keys separately">
+    <p>A file alone can’t prove who sent it. Give recipients the verification keys and signature requirements through a channel they already trust, such as a call or your website, so they can compare them before accepting.</p>
     {error&&<Callout tone="warn">{bucketError(error)}</Callout>}
-    {keys===null?<p className="sk-meta" role="status">Reading the signing keys…</p>:keys.map(key=><Mono key={key} value={key} label="signing key"/>)}
+    {profiles===null?<p className="sk-meta" role="status">Reading the signing keys…</p>:separate?
+      profiles.map(profile=><div key={profile.manifest_id}>
+        <Mono value={profile.manifest_id} label="exact manifest"/>
+        <p>{signatureSummary(profile)}</p>
+        {profile.keys.map(key=><Mono key={key} value={key} label="signing key"/>)}
+      </div>):[...new Set(profiles.flatMap(profile=>profile.keys))].map(key=><Mono key={key} value={key} label="signing key"/>)}
    </Step>
    <Step n={3} title="What recipients do">
-    <p>In Sovereign: <strong>Find → Independent sources → Open sharing file</strong>, compare the key, then download. With the command-line tools: <code>model-preserve handoff-inspect --handoff FILE</code>, then <code>handoff-fetch --handoff FILE --store DIR --accept-key KEY</code>.</p>
+    <p>In Sovereign: <strong>Find → Independent sources → Open sharing file</strong>, compare the keys and requirements, then download. With the command-line tools: <code>model-preserve handoff-inspect --handoff FILE</code>, then <code>handoff-fetch --handoff FILE --store DIR --accept-key KEY</code>. Repeat <code>--accept-key</code> for each key you independently checked.</p>
    </Step>
   </Sheet>,document.body);
 }
