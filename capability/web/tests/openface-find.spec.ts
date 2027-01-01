@@ -1625,3 +1625,74 @@ test('Keep prefers one weight layout and offers the original archive before savi
   expect(choices).toEqual([true,false]);
   expect(state.starts).toBe(0);
 });
+
+for(const scenario of ['immediate','after closing','unknown','legacy'] as const){
+  test('managed Use this model explains a failed load '+scenario,async({page})=>{
+    await managedFind(page,true,true,false,true);
+    const id='e'.repeat(64);
+    const failure={state:'failed',reason:scenario==='unknown'?'/private/model':scenario==='legacy'?undefined:'unsupported_projector'};
+    let starts=0;
+    await page.route('**/api/managed-use-review',route=>route.fulfill({json:{review_id:id,model_id:repo,requires_owner_approval:false}}));
+    await page.route('**/api/managed-use-place',route=>{
+      starts++;
+      return route.fulfill({json:scenario==='after closing'?{state:'starting'}:failure});
+    });
+    await page.route('**/api/managed-use-status',route=>{
+      expect(route.request().postDataJSON()).toEqual({review_id:id});
+      return route.fulfill({json:failure});
+    });
+    await page.getByRole('button',{name:'Library',exact:true}).click();
+    const use=page.getByRole('button',{name:'Use this model',exact:true});
+    await use.click();
+    const dialog=page.getByRole('dialog');
+    await dialog.getByRole('button',{name:'Use in Skulk',exact:true}).click();
+    if(scenario==='after closing'){
+      await expect(dialog).toContainText('Starting in Skulk');
+      await dialog.getByRole('button',{name:'Close',exact:true}).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole('alert').filter({hasText:'vision projector'})).toContainText('Update Skulk');
+      await use.click();
+    }
+    await expect(dialog).toContainText(scenario==='unknown'||scenario==='legacy'?'failed placement':'vision projector');
+    await expect(dialog).not.toContainText('/private/model');
+    await expect(dialog).not.toContainText('memory');
+    await expect(dialog.getByRole('button',{name:'Check again'})).toBeVisible();
+    if(scenario==='immediate'){
+      await dialog.getByRole('button',{name:'Close model review'}).click();
+      const notice=page.getByRole('alert').filter({hasText:'vision projector'});
+      await expect(notice).toBeInViewport();
+      await notice.getByRole('button',{name:'Dismiss'}).click();
+      await expect(notice).toHaveCount(0);
+    }
+    expect(starts).toBe(1);
+  });
+}
+
+test('managed Use this model observes a submitted start after close and rechecks a past success',async({page})=>{
+  await managedFind(page,true,true,false,true);
+  let starts=0, reviews=0;
+  let resume!:()=>void;
+  const wait=new Promise<void>(resolve=>{resume=resolve;});
+  await page.route('**/api/managed-use-review',route=>{
+    reviews++;
+    return route.fulfill({json:{review_id:first,model_id:repo,requires_owner_approval:false}});
+  });
+  await page.route('**/api/managed-use-place',async route=>{
+    starts++;await wait;
+    await route.fulfill({json:{state:'starting'}});
+  });
+  await page.route('**/api/managed-use-status',route=>route.fulfill({json:{state:'ready'}}));
+  await page.getByRole('button',{name:'Library',exact:true}).click();
+  const use=page.getByRole('button',{name:'Use this model',exact:true});
+  await use.click();
+  const sheet=page.getByRole('dialog');
+  await sheet.getByRole('button',{name:'Use in Skulk',exact:true}).click();
+  await expect(sheet).toContainText('Checking your saved files');
+  await sheet.getByRole('button',{name:'Close',exact:true}).click();
+  resume();
+  await expect(page.getByText('Started in Skulk.',{exact:true})).toBeVisible();
+  await use.click();
+  await expect(sheet.getByRole('button',{name:'Use in Skulk',exact:true})).toBeVisible();
+  expect(reviews).toBe(2);
+  expect(starts).toBe(1);
+});

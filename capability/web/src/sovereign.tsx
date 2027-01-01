@@ -3,7 +3,7 @@ import {FindTools} from './find-tools';
 import {sameSelection,Saves,SearchProgress,useReadingPosition,type Receipt,type SaveJob} from './find-session';
 import {distinct,useContinuation} from './continuation';
 import {selectedPrecision} from './quantization';
-import {ManagedUseSheet} from './managed-use';
+import {ManagedUses} from './managed-use';
 import {saveSources,type Sources} from './browse-sources';
 import {AdapterNote,adapterFiles,needsAdapterCheck,reviewPaths,useAdapterIndex} from './adapters';
 import {FindLibrary,existingSelection,useOpenedCopy,type LibraryTarget} from './find-library';
@@ -25,7 +25,7 @@ import {DirectOpenFace,parseOpenFaceLink} from './openface-link';
 import {rediscoverHeld} from './held-find';
 import {DirectFind,type DirectMatch,findSearchInput} from './direct-find';
 import {AdoptLocalSheet} from './adopt-local';
-import {BridgeMirrorSection,RuntimeHandoffSheet} from './phase2-bridge';
+import {BridgeMirrorSection,DesktopUses} from './phase2-bridge';
 import {CollectionPlannerSheet,PortableDriveSheet} from './phase3-mission';
 import {RemoveCopy} from './remove-copy';
 import {DownloadProgress} from './download-progress';
@@ -255,7 +255,7 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
     if(previousLibrary.current!==null&&previousLibrary.current!==libraryScope){
       setLibraryVersion(v=>v+1);
       setApprovedSearch(null);
-      setQuery('');setPages(1);setReview(null);
+      setQuery('');setPages(1);setReview(null);setHandoffCopy(null);
     }
     previousLibrary.current=libraryScope;
   },[!!page,managed?.unconfigured,managed?.settingUp,libraryScope]);
@@ -573,6 +573,8 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
   const messages=<>{error&&<Callout tone="bad" role="alert">{localError(error)}</Callout>}{notice&&<div className="sk-banner" data-tone="ok" role="status"><span>{notice}</span><button className="sk-icon-btn" aria-label="Dismiss message" onClick={()=>setNotice('')}><Icon name="close"/></button></div>}</> ;
   const content=<>
     <MainRegion embedded={embedded} inert={Boolean(review)||sourceOpen||Boolean(sharingChoice)||Boolean(handoffCopy)||portableOpen||collectionsOpen||Boolean(guideCopy)||journeyOpen||adoptOpen}><PageBanner/>
+      {embedded&&<ManagedUses key={libraryScope} active={handoffCopy} onClose={()=>setHandoffCopy(null)}/>}
+      {!embedded&&<DesktopUses key={libraryScope} active={handoffCopy} busy={busy} explainError={localError} onClose={()=>setHandoffCopy(null)}/>}
       {showFind&&<div hidden={area!=='find'} ref={reading}><Saves.Provider value={{items:saves,view:viewSave}}><FindLibrary copies={copies} count={page?.copy_count??copies.length} open={openCopy} findVersions={findVersions} latest={latestCopy} available={page?.library?.available}><section><div className="sk-hero"><h1><span>Find a model.</span> <span>Keep your own copy.</span></h1><p>Recover it even if its original host disappears.</p>{<div className="sk-page-actions">
           {browse&&<FindTools
             receive={embedded?undefined:()=>document.querySelector<HTMLInputElement>('#sovereign-sharing-file')?.click()}
@@ -650,8 +652,6 @@ export function Sovereign({managed}:{managed?:ManagedView}) {
     </MainRegion>
     {sharingCopy&&<SovereignSharing copy={sharingCopy} version={version} onClose={()=>setSharingCopy(null)} onStarted={()=>{navigate('activity');void refresh();}} onDialogChange={setSourceOpen}/>}
     {backupCopy&&<SovereignBackups copy={backupCopy} onClose={()=>{epoch.current++;setBackupCopy(null);}} onPlan={reviewBackup} onDialogChange={setSourceOpen}/>}
-    {embedded&&handoffCopy&&<ManagedUseSheet key={handoffCopy.copy_id+handoffCopy.manifest_id} copy={handoffCopy} onClose={()=>setHandoffCopy(null)}/>}
-    {!embedded&&handoffCopy&&<RuntimeHandoffSheet key={handoffCopy.copy_id} copy={handoffCopy} busy={busy} explainError={localError} onClose={()=>setHandoffCopy(null)}/>}
     {portableOpen&&<PortableDriveSheet copies={copies} busy={busy} explainError={localError} onClose={()=>setPortableOpen(false)} onJobStarted={()=>{void refresh();}} onOpenActivity={()=>{setPortableOpen(false);navigate('activity');}}/>}
     {collectionsOpen&&<CollectionPlannerSheet busy={busy} explainError={localError} onClose={()=>setCollectionsOpen(false)} onPlanMirror={manifest=>plan({kind:'receive',origin:'mirror',manifest})}/>}
     {adoptOpen&&<AdoptLocalSheet initialPath={adoptPath} busy={busy} explainError={localError} onClose={()=>{setAdoptOpen(false);setAdoptPath('');}} onPlan={plan}/>}

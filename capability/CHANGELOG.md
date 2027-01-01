@@ -11,6 +11,10 @@ tagged `library-v*`; versions without a tag are source previews installed from
 - Pair the independent desktop reader with Core 1.1.3. Review required
   signature algorithms and revoked keys before accepting a handoff or
   restoring a recovery kit. Existing copies keep their original signatures.
+- Show the model name, cause and next step when Skulk cannot load a saved
+  copy. Keep the result visible if you close the review while it starts.
+- Show general advice when the connected computer cannot provide a diagnosis.
+  The managed capability and the standalone Library have separate updates.
 
 ## Sovereign desktop 1.1.10
 

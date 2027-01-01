@@ -15,6 +15,10 @@ The **1.1.11 source preview** pairs with Core 1.1.3 for legacy and hybrid
 signature verification. The 1.1.10 installation examples below use the
 previous reader. Ordinary signing still uses Ed25519.
 
+When a model fails to start, the Library keeps the result visible even if
+you have closed the review. Skulk 2.6.2 can explain what went wrong and
+what to try next. Older hosts may provide only a general failure message.
+
 The optional **Sovereign** independent mode adds a local owner through
 `foxlight-sovereign` with the public core installed. Source builds use the `desktop` extra;
 v2 public installation archives provide the hash-locked

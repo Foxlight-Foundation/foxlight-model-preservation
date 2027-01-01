@@ -105,6 +105,31 @@ class _Reply(Record):
     instance_id: Digest | None = None
 
 
+class _Diagnosis(Record):
+    """Optional status detail, bound to the already failed exchange."""
+
+    version: Literal["sovereign.skulk.v1"]
+    action: Literal["diagnose"]
+    operation_id: Digest
+    target: _Target
+    instance_id: Digest | None
+    reason: Literal[
+        "unsupported_projector",
+        "unsupported_architecture",
+        "insufficient_memory",
+        "engine_start_timeout",
+        "engine_start_failed",
+        "placement_failed",
+        "node_unavailable",
+        "runner_crashed",
+        "runner_unresponsive",
+        "runner_wedged",
+        "engine_install_failed",
+        "download_failed",
+        "model_trust_rejected",
+    ]
+
+
 class _Inspect(Record):
     action: Literal["inspect"]
     cluster_id: Digest
@@ -240,6 +265,30 @@ class SkulkLink:
             raise PreservationError("placement_changed")
         return _Plan(session=plan.session, reply=reply, expires=plan.expires)
 
+    def _diagnosis(self, reply: _Reply) -> str | None:
+        # Older hosts understand only the original, strict placement replies.
+        # No optional detail may change the outcome or resubmit the start.
+        if reply.target is None:
+            return None
+        try:
+            detail = _Diagnosis.model_validate(
+                self._exchange(
+                    "diagnose",
+                    operation_id=reply.operation_id,
+                    target=_fields(reply.target),
+                    instance_id=reply.instance_id,
+                )
+            )
+        except (ValueError, OSError):
+            return None
+        if (
+            detail.operation_id != reply.operation_id
+            or detail.target != reply.target
+            or detail.instance_id != reply.instance_id
+        ):
+            return None
+        return detail.reason
+
     def control(
         self, body: dict[str, JsonValue], lookup: Callable[[str, bool], Selection]
     ) -> dict[str, JsonValue]:
@@ -269,7 +318,12 @@ class SkulkLink:
             if len(self._plans) >= 64 and op not in self._plans:
                 self._plans.pop(next(iter(self._plans)))
             self._plans[op] = plan
-            return {"state": reply.state, "operation_id": op}
+            result: dict[str, JsonValue] = {"state": reply.state, "operation_id": op}
+            if reply.state == "failed":
+                reason = self._diagnosis(reply)
+                if reason is not None:
+                    result["reason"] = reason
+            return result
         except _Disconnected:
             return {"state": "disconnected"}
         except (ValueError, OSError):

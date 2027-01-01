@@ -360,3 +360,29 @@ test('a running installation needs its own Library approval and Settings can rev
   expect(access).toBe(false);
   expect(actions).toEqual(['inspect']);
 });
+
+for(const closed of [true,false]) test(`desktop failure survives review closure ${closed}`,async({page})=>{
+  await mountLibrary(page);
+  const cluster_id='3'.repeat(64),operation_id='4'.repeat(64);
+  await page.route('**/api/desktop-runtimes-detect',r=>r.fulfill({json:{
+    skulk:{state:'connected',cluster_id,label:'Studio'},runtimes:[],
+  }}));
+  const calls:string[]=[];
+  await page.route('**/api/desktop-skulk',r=>{
+    const action=r.request().postDataJSON().action;
+    calls.push(action);
+    return r.fulfill({json:action==='observe'?{state:'failed',operation_id,reason:'unsupported_projector'}
+      :{state:action==='inspect'?'available':'starting',operation_id}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'Use this model'}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByRole('button',{name:'Use in Skulk',exact:true}).click();
+  if(closed)await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(closed?page.getByRole('alert').filter({hasText:'vision projector'}):dialog).toContainText('vision projector');
+  expect(calls).toEqual(['inspect','place','observe']);
+  if(closed){
+    await page.getByRole('alert').getByRole('button',{name:'Dismiss'}).click();
+    await expect(page.getByText(/vision projector/)).toHaveCount(0);
+  }
+});

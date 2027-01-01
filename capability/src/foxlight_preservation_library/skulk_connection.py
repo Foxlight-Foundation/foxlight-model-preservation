@@ -145,7 +145,9 @@ class SkulkConnection:
                 if hello:
                     self._offer = None
                 request_id = secrets.token_hex(32)
-                deadline = time.monotonic() + (2 if hello else 120)
+                # Optional diagnostics can go unanswered on older Skulk hosts.
+                quick = hello or message.get("action") == "diagnose"
+                deadline = time.monotonic() + (2 if quick else 120)
                 atomic_bytes(
                     root,
                     REQUEST,

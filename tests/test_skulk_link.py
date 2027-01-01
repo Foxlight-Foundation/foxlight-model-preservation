@@ -26,6 +26,8 @@ class Host:
     connected = True
     state = "available"
     mutation = None
+    failed = False
+    diagnosis = "unsupported_projector"
 
     def __init__(self):
         self.calls = []
@@ -47,6 +49,18 @@ class Host:
         target = dict(
             cluster_id=self.cluster, card_id=self.card, selection=self.registered
         )
+        if action == "diagnose":
+            assert self.state == "failed"
+            assert request["target"] == target
+            assert request["instance_id"] == self.instance
+            if self.diagnosis == "old":
+                raise TimeoutError
+            request.update(
+                self.diagnosis
+                if isinstance(self.diagnosis, dict)
+                else {"reason": self.diagnosis}
+            )
+            return json.dumps(dict(reply, action=action, **request)).encode()
         if action == "inspect":
             assert request["selection"] == self.registered
             assert request["cluster_id"] == self.cluster
@@ -59,11 +73,11 @@ class Host:
                 )
                 self.state = "starting"
             else:
-                self.state = "ready"
+                self.state = "failed" if self.failed else "ready"
         reply.update(
             state=self.state, target=target, operation_id=request["operation_id"]
         )
-        if self.state in ("starting", "ready"):
+        if self.state in ("starting", "ready", "failed"):
             reply["instance_id"] = self.instance
         if self.mutation:
             self.mutation(reply)
@@ -345,3 +359,32 @@ def test_same_name_different_copy_cannot_substitute_for_the_review(connected, tm
     }
     assert "inspect" not in host.calls
     assert owner.control("skulk", inspect)["state"] == "available"
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "unsupported_projector",
+        "old",
+        "/private/log",
+        {"reason": "engine_start_failed", "operation_id": "e" * 64},
+        {"reason": "engine_start_failed", "instance_id": "e" * 64},
+        {"reason": "engine_start_failed", "target": None},
+    ],
+)
+def test_failure_detail_never_changes_outcome_or_replays_start(connected, detail):
+    owner, host, inspect, _ = connected
+    host.failed = True
+    host.diagnosis = detail
+    op = owner.control("skulk", inspect)["operation_id"]
+    assert (
+        owner.control("skulk", dict(action="place", operation_id=op))["state"]
+        == "starting"
+    )
+    observed = owner.control("skulk", dict(action="observe", operation_id=op))
+    expected = dict(operation_id=op, state="failed")
+    if detail == "unsupported_projector":
+        expected["reason"] = detail
+    assert observed == expected
+    assert host.calls[-2:] == ["observe", "diagnose"]
+    assert host.calls.count("place") == 1

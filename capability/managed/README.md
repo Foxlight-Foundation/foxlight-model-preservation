@@ -108,7 +108,7 @@ The **Sovereign managed SDK1 candidate** workflow:
    receipt is uploaded, without service roots, keys or bearer URLs.
 
 Each platform checks both the [2.0.3 baseline](skulk-baseline.json) and
-the [2.6.0 candidate](skulk-candidate.json). On Windows this exercise
+the [2.6.2 candidate](skulk-candidate.json). On Windows this exercise
 covers installation, restart and a host without a local preservation
 service. Only macOS and Linux run the preservation job in steps 4 and 5.
 Matched host packages and final release qualification remain separate gates.

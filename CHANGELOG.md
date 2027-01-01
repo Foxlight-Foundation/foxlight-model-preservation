@@ -9,6 +9,9 @@
   post-quantum root. Ordinary capture signing still uses Ed25519.
 - Add encrypted signing identities, key rotation and explicit re-attestation
   for eligible local captures. Upgrading does not migrate existing copies.
+- Let a connected desktop Library request a safe explanation for a failed
+  Skulk placement without repeating the original start. Older Skulk versions
+  still return the original result.
 
 ## Sovereign desktop 1.1.10
 
