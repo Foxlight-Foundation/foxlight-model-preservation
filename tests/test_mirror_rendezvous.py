@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import socket
+import struct
 import threading
 import time
 from pathlib import Path
@@ -459,3 +462,73 @@ def test_reading_the_router_answer_never_waits_for_a_lookup() -> None:
         worker.join(5)
     finally:
         node.close()
+
+
+def test_reader_finds_an_unknown_publisher_through_omd_key_hints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """RFC-001 section 6.1 over a real local DHT and real sockets."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from test_omd_key_hints import HINTS
+
+    from foxlight_model_preservation import mirror_rendezvous
+
+    monkeypatch.setattr(mirror_rendezvous, "RENDEZVOUS_KEY", HINTS.MEETING_POINT)
+    salt = b"omd.catalog-head.v1"
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes_raw()
+    expanded = bytearray(hashlib.sha512(key.private_bytes_raw()).digest())
+    expanded[0] &= 248
+    expanded[31] = expanded[31] & 63 | 64
+    # Only the DHT item is under test, so the head and torrent hashes are zero.
+    pointer = b"omd-head-v1:" + bytes(64) + struct.pack(">QQ", 1, 2_000_000_000)
+
+    server = socket.create_server(("127.0.0.1", 0))
+    port = int(server.getsockname()[1])
+
+    def introduce() -> None:
+        while True:
+            try:
+                connection, _ = server.accept()
+            except OSError:
+                return
+            with connection:
+                try:
+                    HINTS.exchange(connection, [public], seconds=5)
+                except (OSError, ValueError):
+                    continue
+
+    thread = threading.Thread(target=introduce, daemon=True)
+    thread.start()
+    router = Rendezvous(interface="127.0.0.1", bootstrap=(), lab=True)
+    nodes: list[Rendezvous] = [router]
+    try:
+        boot = (("127.0.0.1", router.port),)
+        publisher = Rendezvous(interface="127.0.0.1", bootstrap=boot, lab=True)
+        reader = Rendezvous(interface="127.0.0.1", bootstrap=boot, lab=True)
+        nodes += [publisher, reader]
+        router.add_node(("127.0.0.1", publisher.port))
+        time.sleep(2)
+        publisher.announce(port)
+        # Refresh one unchanged pointer. The library raises the outer sequence.
+        for _ in range(2):
+            publisher.put_pointer(bytes(expanded), public, salt, pointer)
+            time.sleep(2)
+
+        url = f"http://127.0.0.1:{port}"
+        end = time.monotonic() + 30
+        while url not in reader.lookup(seconds=5):
+            assert time.monotonic() < end, "introducer not found"
+        # The reader has no publisher key until the introducer supplies one.
+        with socket.create_connection(("127.0.0.1", port), 5) as sock:
+            (hint,) = HINTS.exchange(sock)
+        Ed25519PublicKey.from_public_bytes(hint)
+        found = None
+        while found is None and time.monotonic() < end:
+            found = reader.get_pointer(hint, salt, seconds=5)
+        assert found == pointer
+    finally:
+        for node in nodes:
+            node.close()
+        server.close()
+        thread.join(5)

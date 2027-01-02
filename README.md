@@ -341,7 +341,7 @@ covers what each check proves, offline evidence and installing a verified wheel.
 | Check a downloaded release before installing it | [Verifying a release](docs/releases.md) |
 | Publish an open model card or retain registry evidence | [Public cards and offline provenance](docs/cards-and-provenance.md) |
 | Use draft PMF or round-trip an existing Skulk/preservation archive | [Portable Model Format](docs/portable-model-format.md) |
-| Review how peers could discover and recover a model after the original directory disappears | [RFC-001 · Open Model Discovery (Draft 0.2)](docs/rfcs/0001-open-model-discovery.md) |
+| Review how to find and recover models over BitTorrent after all hosted services disappear | [RFC-001 · Open Model Discovery (Draft 0.3)](docs/rfcs/0001-open-model-discovery.md) |
 
 ## Download, verify, restore
 
