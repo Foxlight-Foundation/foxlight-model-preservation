@@ -208,7 +208,8 @@ def main() -> None:
         raise ValueError("the independent app cannot contain Core or the SDK")
     normalize_installer_metadata(site)
     # The app runs Python with -B and never writes into its install folder, so
-    # bytecode is compiled here. Unchecked hashes: installed file times vary.
+    # cache runtime and third-party dependencies here. Keep Core and Library
+    # source-only so the installed reader runs the exact verified wheel files.
     subprocess.run(  # noqa: S603 - the bundled runtime, fixed arguments
         [
             str(python),
@@ -220,6 +221,8 @@ def main() -> None:
             "0",
             "--invalidation-mode",
             "unchecked-hash",
+            "-x",
+            r"[/\\](foxlight_model_preservation|foxlight_preservation_library)[/\\]",
             str(app / "python/Lib"),
             str(site),
         ],

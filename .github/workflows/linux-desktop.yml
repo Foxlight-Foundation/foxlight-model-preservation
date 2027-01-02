@@ -80,7 +80,7 @@ jobs:
           assert software['source_revision'] == os.environ['SOURCE']
           if expected := os.environ.get('LIBRARY_SHA256'):
               assert hashlib.sha256(archive.read_bytes()).hexdigest() == expected
-          assert software['version'] == '1.1.10'
+          assert software['version'] == '1.1.11'
           assert int(lock['revision']) < 31
           lock.update(version=software['version'], revision='31', library={
               'url': archive.as_uri(),
@@ -137,6 +137,20 @@ jobs:
           dbus-run-session -- xvfb-run -a /usr/bin/python3 -I -B "$GITHUB_WORKSPACE/scripts/qualify_linux.py" --directory /tmp/previous-session
           find previous-session/native-library -type f -exec sha256sum {} + > previous-checksums
           test -s previous-checksums
+      - name: Upgrade through the currently published desktop
+        if: inputs.test_checkout
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          python - <<'PYTHON'
+          import os, pathlib
+          from scripts.install_sovereign_linux import PACKAGES, RELEASE, VERSION, download
+          arch = os.environ['ARCHITECTURE']
+          download(f'{RELEASE}/foxlight-sovereign_{VERSION}_{arch}.deb',
+                   pathlib.Path('/tmp/current.deb'), PACKAGES[arch], 256 * 1024 * 1024)
+          PYTHON
+          sudo apt-get install -y /tmp/current.deb
+          test "$(dpkg-query -W -f='${Version}' foxlight-sovereign)" = "$(dpkg-deb -f /tmp/current.deb Version)"
       - name: Install the actual package and exercise its native session
         run: |
           cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns > /tmp/sovereign-userns-before
@@ -144,6 +158,11 @@ jobs:
           sudo apt-get install -y /tmp/sovereign-linux-a/*.deb
           cd /tmp
           dbus-run-session -- xvfb-run -a /usr/bin/python3 -I -B "$GITHUB_WORKSPACE/scripts/qualify_linux.py" --directory /tmp/sovereign-linux-qualification
+      - name: Exercise the upgraded native reader
+        if: inputs.test_checkout
+        env:
+          SOURCE: ${{ inputs.candidate_source || github.sha }}
+        run: python scripts/qualify_native_reader.py --resources /opt/foxlight/sovereign --library-archive /tmp/library.archive --revision "$SOURCE"
       - name: Verify the installed upgrade and previous Library
         if: inputs.test_checkout
         run: |

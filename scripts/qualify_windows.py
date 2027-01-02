@@ -28,6 +28,8 @@ import urllib.request
 import winreg
 from pathlib import Path
 
+from qualify_native_reader import qualify_native_reader
+
 INSTALL = Path(os.environ["LOCALAPPDATA"]) / "Programs/Sovereign"
 HOME = Path(os.environ["LOCALAPPDATA"]) / "Foxlight/Sovereign"
 SHORTCUT = (
@@ -144,8 +146,12 @@ def main() -> None:
     parser.add_argument("--msi", type=Path, required=True)
     parser.add_argument("--upgrade-msi", type=Path, required=True)
     parser.add_argument("--expected-receipt", type=Path)
+    parser.add_argument("--reader-archive", type=Path)
+    parser.add_argument("--reader-revision")
     parser.add_argument("--logs", type=Path, required=True)
     args = parser.parse_args()
+    if bool(args.reader_archive) != bool(args.reader_revision):
+        parser.error("reader qualification requires both archive and source revision")
     args.logs.mkdir(parents=True, exist_ok=True)
     if INSTALL.exists() or installed_products():
         raise SystemExit("qualify on a Windows without Sovereign installed")
@@ -201,13 +207,25 @@ def main() -> None:
         marker.write(b"preserve this profile")
     saved = Path(marker.name)
     try:
-        check_upgrade(args.upgrade_msi, args.logs, args.expected_receipt, saved)
+        check_upgrade(
+            args.upgrade_msi,
+            args.logs,
+            args.expected_receipt,
+            saved,
+            args.reader_archive,
+            args.reader_revision,
+        )
     finally:
         saved.unlink(missing_ok=True)
 
 
 def check_upgrade(
-    upgrade_msi: Path, logs: Path, expected_receipt: Path | None, saved: Path
+    upgrade_msi: Path,
+    logs: Path,
+    expected_receipt: Path | None,
+    saved: Path,
+    reader_archive: Path | None,
+    reader_revision: str | None,
 ) -> None:
     """Exercise the upgraded installation and verify profile retention."""
     msiexec("/i", str(upgrade_msi.resolve()), log=logs / "upgrade.log")
@@ -222,6 +240,8 @@ def check_upgrade(
     if saved.read_bytes() != b"preserve this profile":
         raise SystemExit("upgrade changed the Library profile marker")
     run_library()
+    if reader_archive is not None and reader_revision is not None:
+        qualify_native_reader(INSTALL, reader_archive, reader_revision)
     print("upgrade: replaced in place and reopened the Library")
 
     msiexec("/x", str(upgrade_msi.resolve()), log=logs / "uninstall.log")

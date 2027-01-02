@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.1.3 (source preview)
+
+- Read legacy and hybrid Ed25519 and ML-DSA-65 signatures, enforce independent
+  algorithm requirements and verify offline registry proofs with a pinned
+  post-quantum root. Ordinary capture signing still uses Ed25519.
+- Add encrypted signing identities, key rotation and explicit re-attestation
+  for eligible local captures. Upgrading does not migrate existing copies.
+
 ## Sovereign desktop 1.1.10
 
 - Mac build 44, Windows build 23 and Linux revision 30 include Library 1.1.10

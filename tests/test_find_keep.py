@@ -63,46 +63,49 @@ def test_slow_origin_has_one_isolated_challenger(owner, tmp_path, monkeypatch, o
     destination = tmp_path / "saved"
     control = OperationControl()
     started = threading.Event()
-    stopped = threading.Event()
+    origin_stopped = threading.Event()
+    alternate_stopped = threading.Event()
     calls = []
 
     def download(repo, revision, file, target, worker, *, partial, **kwargs):
-        partial.write_bytes(b"first")
-        worker.advance(received=5)
-        if outcome != "no_space":
-            assert started.wait(5)
-        else:
-            time.sleep(0.2)
-        if outcome in ("origin", "missing", "no_space"):
-            partial.replace(target)
-            return
+        # Even the first progress update can observe cancellation if the
+        # challenger finishes while the partial file is being written.
         try:
+            partial.write_bytes(b"first")
+            worker.advance(received=5)
+            if outcome != "no_space":
+                assert started.wait(5)
+            else:
+                time.sleep(0.2)
+            if outcome in ("origin", "missing", "no_space"):
+                partial.replace(target)
+                return
             while True:
                 time.sleep(0.01)
                 worker.checkpoint()
         finally:
-            stopped.set()
+            origin_stopped.set()
 
     def alternate(file, target, staging, worker, *args):
-        calls.append(target)
-        assert target != destination
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"other")
-        started.set()
-        if outcome == "mirror":
-            return "mirror"
-        if outcome == "missing":
-            raise SourcesExhausted("missing")
-        if outcome == "disk":
-            raise StorageFailed("write")
-        if outcome == "cancel":
-            control.cancel()
         try:
+            calls.append(target)
+            assert target != destination
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"other")
+            started.set()
+            if outcome == "mirror":
+                return "mirror"
+            if outcome == "missing":
+                raise SourcesExhausted("missing")
+            if outcome == "disk":
+                raise StorageFailed("write")
+            if outcome == "cancel":
+                control.cancel()
             while True:
                 time.sleep(0.01)
                 worker.checkpoint()
         finally:
-            stopped.set()
+            alternate_stopped.set()
 
     monkeypatch.setattr(host, "download_file", download)
     monkeypatch.setattr(owner, "_save_from_mirrors", alternate)
@@ -133,8 +136,8 @@ def test_slow_origin_has_one_isolated_challenger(owner, tmp_path, monkeypatch, o
         assert all(not item.exists() for item in calls)
         assert not (owner._data() / "partials" / (SHA + ".partial")).exists()
     assert len(calls) == (0 if outcome == "no_space" else 1)
-    if outcome not in ("no_space", "missing"):
-        assert stopped.is_set()
+    assert origin_stopped.is_set()
+    assert alternate_stopped.is_set() == bool(calls)
 
 
 def snapshot(sha=SHA, gated=False):

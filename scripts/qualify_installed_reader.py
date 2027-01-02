@@ -208,7 +208,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", required=True)
     args = parser.parse_args()
-    result = _installed(args.revision)
+    qualify_reader(_installed(args.revision))
+
+
+def qualify_reader(result: dict[str, object]) -> None:
+    """Run the same offline checks in a verified installation or native bundle."""
     vector = json.loads((ROOT / "docs/rfcs/vectors/pq/pmf-pq-v0.2.json").read_bytes())
     result["python"] = sys.version.split()[0]
     result["rfc_cases"] = _cases(vector)

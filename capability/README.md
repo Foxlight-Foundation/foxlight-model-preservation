@@ -11,6 +11,10 @@ everyday use, and Activity through Skulk Core's durable preservation host. It
 uses local HTTP; its optional managed adapter uses the capability authoring SDK. It includes no Skulk imports,
 private owner code, signing keys, verifier, artifact transfer or byte worker.
 
+The **1.1.11 source preview** pairs with Core 1.1.3 for legacy and hybrid
+signature verification. The 1.1.10 installation examples below use the
+previous reader. Ordinary signing still uses Ed25519.
+
 The optional **Sovereign** independent mode adds a local owner through
 `foxlight-sovereign` with the public core installed. Source builds use the `desktop` extra;
 v2 public installation archives provide the hash-locked
