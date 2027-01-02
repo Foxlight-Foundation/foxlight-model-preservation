@@ -312,8 +312,7 @@ class FileSharer:
         with self._lock:
             handle = self._handles.pop(sha256, None)
             if handle is not None:
-                self._earlier += int(handle.status().total_payload_upload)
-                self.session.remove_torrent(handle)
+                self._remove(handle)
 
     def shared(self) -> frozenset[str]:
         """SHA-256s of the files this session shares."""
@@ -334,8 +333,7 @@ class FileSharer:
         with self._lock:
             for v2 in [v2 for v2 in self._listings if v2 not in wanted]:
                 handle = self._listings.pop(v2)
-                self._earlier += int(handle.status().total_payload_upload)
-                self.session.remove_torrent(handle)
+                self._remove(handle)
             for v2, item in wanted.items():
                 if v2 in self._listings:
                     continue
@@ -487,9 +485,7 @@ class FileSharer:
             self._repository_providers.pop(infohash, None)
             if entry is not None:
                 handle, _complete = entry
-                handle.pause()
-                self._earlier += int(handle.status().total_payload_upload)
-                self.session.remove_torrent(handle)
+                self._remove(handle)
 
     def pirate_face_shared(self) -> frozenset[str]:
         """Infohashes of Pirate Face torrents currently in this session."""
@@ -554,7 +550,7 @@ class FileSharer:
         ]
 
     def uploaded(self) -> int:
-        """Bytes uploaded since this session began (for upload totals)."""
+        """Payload charged since start, including interrupted socket writes."""
         with self._lock:
             return self._earlier + sum(
                 int(handle.status().total_payload_upload) for handle in self._all()
@@ -565,10 +561,54 @@ class FileSharer:
         with self._lock:
             self.session.apply_settings({"upload_rate_limit": max(0, rate)})
 
+    @staticmethod
+    def _issued(handle: Any) -> int:
+        """Bound writes issued to the socket but absent from the payload counter."""
+        # libtorrent 2.0.14 skips on_sent when a disconnect wins the write
+        # callback. Only cover an actual network write, never the whole queue
+        # or a peer still waiting for bandwidth. A write cannot exceed either
+        # the occupied buffer or its current grant.
+        status = handle.status()
+        if not status.num_peers:
+            return 0
+        issued = sum(
+            min(int(peer.used_send_buffer), int(peer.send_quota))
+            for peer in handle.get_peer_info()
+            if peer.write_state & peer.bw_network
+            and (peer.total_upload or peer.upload_queue_length)
+        )
+        return int(status.total_payload_upload) + issued if issued else 0
+
+    def _remove(self, handle: Any) -> None:
+        """Reconcile a single withdrawal before invalidating its counters."""
+        issued = 0
+        with contextlib.suppress(RuntimeError):
+            issued = self._issued(handle)
+        handle.pause()
+        self._earlier += max(issued, int(handle.status().total_payload_upload))
+        self.session.remove_torrent(handle)
+
     def pause(self) -> None:
-        """Stop uploading until resumed (an upload total was reached)."""
+        """Stop uploading and retain only the uncovered part of issued writes."""
         with self._lock:
-            self.session.pause()
+            pending: list[tuple[Any, int]] = []
+            try:
+                # Keep withdrawal prompt even with thousands of idle files.
+                deadline = time.monotonic() + WATCH_SECONDS / 4
+                for handle in self._all():
+                    if time.monotonic() >= deadline:
+                        break
+                    if issued := self._issued(handle):
+                        pending.append((handle, issued))
+            except RuntimeError:
+                # A diagnostic failure must never prevent revocation.
+                pass
+            finally:
+                self.session.pause()
+            for handle, issued in pending:
+                self._earlier += max(
+                    0, issued - int(handle.status().total_payload_upload)
+                )
 
     def resume(self) -> None:
         """Upload again."""
@@ -584,7 +624,7 @@ class FileSharer:
     def close(self) -> None:
         """Stop sharing everything now, not when this object is collected."""
         with self._lock:
-            self.session.pause()
+            self.pause()
             for handle in self._all():
                 # status() runs after the pause on the native thread. Retain
                 # its final counter before removal invalidates the handle.

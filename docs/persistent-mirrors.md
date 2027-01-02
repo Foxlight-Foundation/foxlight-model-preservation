@@ -418,7 +418,12 @@ run permission before resuming and while uploading, including when the mirror
 already reserved credit. If permission expires or the ledger cannot be read,
 the watchdog pauses the session. A completed reservation stays charged.
 These checks are cooperative. A stalled system can delay them, and peers can
-still receive bytes already buffered for delivery.
+still receive bytes already buffered for delivery. If a disconnect interrupts
+a socket write, the native engine can miss its completion. During a pause or
+withdrawal Sovereign accounts conservatively for writes it sees in flight,
+up to the smaller of the occupied buffer and its bandwidth grant. The final
+counter covers any part that did complete. This can charge some unsent bytes
+when a write is interrupted. A peer waiting for bandwidth adds no such charge.
 
 `mirror config --clear-public-url` stops announcing and removes the peers
 document; an already published card lapses when it expires. The desktop

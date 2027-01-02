@@ -1,3 +1,4 @@
+import {placementFailure,PlacementNotice} from './placement-failure';
 import {useEffect,useRef,useState} from 'react';
 import type {ModelDetails} from './model-info';
 import {api,bytes,errorText} from './client';
@@ -10,7 +11,7 @@ type ConnectionOffer={installation:string;cluster_id:string;label:string};
 type Session={state:'running'}|{state:'connected';cluster_id:string;label:string};
 type Startup={available:boolean;allowed:boolean};
 type StartState='ask'|'waiting'|'ready'|'failed'|'timeout'|'unavailable'|'denied'|'busy'|'permissionError';
-type Placement={state:'available'|'approval_required'|'starting'|'ready'|'failed'|'unavailable'|'expired'|'disconnected'|'busy';operation_id?:string};
+type Placement={state:'available'|'approval_required'|'starting'|'ready'|'failed'|'unavailable'|'expired'|'disconnected'|'busy';operation_id?:string;reason?:string};
 interface HandoffResult {runtime:string;manifest_id:string;name:string;destination:string;file_count:number;total_bytes:number;cloned_files:number;copied_files:number;zero_copy:boolean;primary_file:string|null;helper_files:string[];command:string|null;instructions:string}
 interface CarExportResult {manifest_id:string;name:string;output_path:string;root_cid:string;ipfs_uri:string;car_bytes:number;block_count:number;file_count:number}
 interface HfMirrorReview {manifest_id:string;name:string;target_repository:string;private:boolean;licence:string|null;licence_open_default:boolean;file_count:number;total_bytes:number;warnings:string[];provenance_preview:string}
@@ -33,8 +34,30 @@ const bridgeError=(code:string,explainError?:(code:string)=>string)=>({
   hf_mirror_commit_failed:'Committing the mirrored files to Hugging Face failed. Your local Sovereign copy is unchanged.',
 } as Record<string,string>)[code]??(explainError?explainError(code):errorText(code));
 
-/** Explicit one-click "Use this model" handoff sheet (Skulk first, then Ollama, llama.cpp, LM Studio, MLX, or folder). */
-export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopySummary;busy:boolean;explainError?:(code:string)=>string;onClose:()=>void}) {
+interface HandoffProps {
+  busy:boolean;
+  explainError?:(code:string)=>string;
+  onClose:()=>void;
+}
+
+const keyOf=(copy:CopySummary)=>copy.copy_id+copy.manifest_id;
+
+/** Keep submitted desktop operations alive until the owner dismisses their result. */
+export function DesktopUses({active,...props}:HandoffProps&{active:CopySummary|null}){
+  const [watching,setWatching]=useState<CopySummary[]>([]);
+  const current=active&&keyOf(active);
+  const copies=active&&!watching.some(c=>keyOf(c)===current)?[...watching,active]:watching;
+  return copies.map(copy=>{
+    const key=keyOf(copy);
+    return <RuntimeHandoffSheet {...props} key={key} copy={copy} open={current===key}
+      watch={()=>setWatching(previous=>previous.some(c=>keyOf(c)===key)?previous:[...previous,copy])}
+      dismiss={()=>setWatching(previous=>previous.filter(c=>keyOf(c)!==key))}/>;
+  });
+}
+
+function RuntimeHandoffSheet({copy,busy,explainError,onClose,open,watch,dismiss}:HandoffProps&{
+  copy:CopySummary;open:boolean;watch:()=>void;dismiss:()=>void;
+}) {
   const [runtimes,setRuntimes]=useState<RuntimeOption[]>([
     {id:'skulk',label:'Skulk',detected:false,default_dir:null,summary:'Prepare a folder for Skulk. This won’t start the model.'},
     {id:'ollama',label:'Ollama',detected:false,default_dir:null,summary:'Prepares verified GGUF weights plus a ready Modelfile and the exact ollama create command.'},
@@ -57,6 +80,19 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
   const [attempt,setAttempt]=useState(0);
   const [startup,setStartup]=useState<StartState>();
   const requested=useRef(false);
+
+  const wasOpen=useRef(open);
+  useEffect(()=>{
+    const reopened=open&&!wasOpen.current;
+    wasOpen.current=open;
+    // A completed start may have stopped since the notice appeared. Keep
+    // pending observations and failures intact, and never replay a start.
+    if(reopened&&placement?.state==='ready'){
+      dismiss();
+      setManual(false);setStartup(undefined);setSession(undefined);
+      setPlacement(undefined);setChecking(true);setAttempt(a=>a+1);
+    }
+  },[open,placement?.state,dismiss]);
 
   async function startSkulk(grant:boolean){
     if(requested.current)return;
@@ -100,7 +136,7 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
         const review=await api<Placement>('desktop-skulk',{
           action:'inspect',cluster_id:info.skulk.cluster_id,copy_id:copy.copy_id,manifest_id:copy.manifest_id,
         });
-        if(live)setPlacement(review);
+        if(live){if(review.state==='starting')watch();setPlacement(review);}
       }catch{
         if(live)setPlacement({state:'unavailable'});
       }finally{
@@ -125,6 +161,7 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
 
   async function place(){
     if(working||(placement?.state!=='available'&&placement?.state!=='approval_required')||!placement.operation_id)return;
+    watch();
     setWorking(true);
     try{
       setPlacement(await api<Placement>('desktop-skulk',{action:placement.state==='approval_required'?'approve':'place',operation_id:placement.operation_id}));
@@ -146,6 +183,14 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
       setResult(value);
     }catch(err){setError(err instanceof Error?err.message:'host_unavailable');}
     finally{setWorking(false);}
+  }
+
+  if(!open){
+    const pending=working||placement?.state==='starting';
+    const ready=placement?.state==='ready';
+    return <PlacementNotice name={copy.name} pending={pending} ready={ready} dismiss={dismiss}
+      message={placement?.state==='failed'?placementFailure(placement.reason)
+        :'Skulk couldn’t confirm the result. Check the dashboard before trying again.'}/>;
   }
 
   if(!manual&&offer&&session?.state==='running'){
@@ -177,7 +222,7 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
         <button className="sk-btn sk-outline" disabled={working} onClick={()=>setManual(true)}>Other apps</button>
         {available?<button className="sk-btn sk-solid" disabled={busy||working} onClick={()=>void place()}>{working?'Checking files…':owner?'Approve and start':'Use in Skulk'}</button>
           :checking||starting||ready?<button className="sk-btn sk-solid" onClick={onClose}>{ready?'Done':'Close'}</button>
-          :<button className="sk-btn sk-solid" onClick={()=>{setChecking(true);setPlacement(undefined);setAttempt(a=>a+1);}}>Check again</button>}
+          :<button className="sk-btn sk-solid" onClick={()=>{dismiss();setChecking(true);setPlacement(undefined);setAttempt(a=>a+1);}}>Check again</button>}
       </>}>
       <Row k="Saved copy"><span className="sk-wrap">{[copy.details?.format?.toUpperCase(),copy.details?.quantization,bytes(copy.size_bytes)].filter(Boolean).join(' · ')}</span></Row>
       <Row k="Skulk cluster"><span className="sk-wrap">{session.label}</span></Row>
@@ -187,7 +232,7 @@ export function RuntimeHandoffSheet({copy,busy,explainError,onClose}:{copy:CopyS
           :ready?<Callout tone="ok">Ready in Skulk.</Callout>
           :starting?<p>Starting in Skulk… You can close this window.</p>
           :<Callout tone="warn">{placement?.state==='disconnected'?'Skulk’s connection changed. Check the cluster before starting.'
-            :placement?.state==='failed'?'Skulk couldn’t start this model. Check that your Library drive is connected and Skulk has enough disk space and memory. Then choose Check again.'
+            :placement?.state==='failed'?placementFailure(placement.reason)
             :placement?.state==='expired'?'Check this copy again to refresh its status.'
             :placement?.state==='busy'?'Skulk is checking another request. Try again in a moment.'
             :'Skulk couldn’t confirm this exact copy. You can still prepare a folder.'}</Callout>}

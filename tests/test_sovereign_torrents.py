@@ -701,3 +701,59 @@ def test_a_file_falls_back_to_the_next_swarm_and_cancelling_stops_at_once(
             deadline=time.monotonic() + 30,
         )
     assert calls == ["sovereign"]
+
+
+@pytest.mark.parametrize("completed", [False, True])
+@pytest.mark.parametrize("stop", ["close", "pause", "withdraw"])
+def test_shutdown_accounts_for_issued_writes_once(
+    tmp_path: Path, capture, completed: bool, stop: str
+) -> None:
+    """A native disconnect can race the completion of a payload write."""
+    from types import SimpleNamespace
+
+    ledger, sharing = _limited(tmp_path, capture, None, None)
+    before = ledger.read().egress_day_used
+    block = 16 * 1024
+    peer = SimpleNamespace(
+        write_state=4,
+        bw_network=4,
+        used_send_buffer=2 * block,
+        send_quota=block,
+        total_upload=4 * block,
+        upload_queue_length=1,
+    )
+    waiting = SimpleNamespace(**{**vars(peer), "write_state": 3})
+    idle = SimpleNamespace(**{**vars(peer), "used_send_buffer": 0})
+    paused = False
+
+    def pause() -> None:
+        nonlocal paused
+        paused = True
+
+    def status() -> SimpleNamespace:
+        return SimpleNamespace(
+            total_payload_upload=(4 + int(paused and completed)) * block,
+            num_peers=0 if paused else 3,
+        )
+
+    handle = SimpleNamespace(
+        status=status,
+        pause=pause,
+        get_peer_info=lambda: [] if paused else [peer, waiting, idle],
+    )
+    session = SimpleNamespace(
+        pause=pause,
+        remove_torrent=lambda _handle: None,
+    )
+    sharer = FileSharer(tmp_path / "sharer", open_router=False, settings=LAB)
+    sharer.session = session
+    sharer._pirate_face["active"] = (handle, True)
+    sharing.sharer = sharer
+    if stop == "pause":
+        sharer.pause()
+    elif stop == "withdraw":
+        sharer.stop_pirate_face("active")
+    sharing.stop()
+    sharing.stop()
+    assert paused
+    assert ledger.read().egress_day_used == before + 5 * block

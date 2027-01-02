@@ -98,6 +98,13 @@ If the Library computer goes offline, reconnect it to the same cluster.
 Use **Check status** if a start was already sent. This checks the original
 request without starting the model again.
 
+If you close the review while the model loads, keep Sovereign open in the
+same tab. A message names your copy and reports how the start ends. If the
+engine cannot read the model's vision projector, update llama.cpp on the
+computer loading the model or choose a compatible model. Older Skulk versions
+may provide only a general failure notice. Check the failed placement in
+Skulk for more detail.
+
 **Use this model** reads the selected copy from your Sovereign Library.
 The computer running the model may need temporary disk space for the files.
 Keep the Library drive connected. If a computer with a compatible engine
@@ -173,3 +180,12 @@ See the [SDK1 managed build and qualification guide](../capability/managed/READM
 for public authoring, immutable runtime dependencies, installed job/restart checks
 and the protected release pipeline. The application and public preservation core
 are Apache-2.0; model materials retain their own licenses and terms.
+
+### Connected desktop Library
+
+With the standalone Library 1.1.11 and Skulk 2.6.2, the desktop app asks
+for a reason only after Skulk reports that the exact start failed. This
+read uses the same connection and cannot repeat a placement. If you close
+the review, keep the Library open to see the result. Older versions may
+show a general failure. Open **Recent model failures** in Skulk to check
+the latest attempt. A missing answer is not evidence of a memory shortage.
