@@ -81,6 +81,19 @@ function RuntimeHandoffSheet({copy,busy,explainError,onClose,open,watch,dismiss}
   const [startup,setStartup]=useState<StartState>();
   const requested=useRef(false);
 
+  const wasOpen=useRef(open);
+  useEffect(()=>{
+    const reopened=open&&!wasOpen.current;
+    wasOpen.current=open;
+    // A completed start may have stopped since the notice appeared. Keep
+    // pending observations and failures intact, and never replay a start.
+    if(reopened&&placement?.state==='ready'){
+      dismiss();
+      setManual(false);setStartup(undefined);setSession(undefined);
+      setPlacement(undefined);setChecking(true);setAttempt(a=>a+1);
+    }
+  },[open,placement?.state,dismiss]);
+
   async function startSkulk(grant:boolean){
     if(requested.current)return;
     requested.current=true;

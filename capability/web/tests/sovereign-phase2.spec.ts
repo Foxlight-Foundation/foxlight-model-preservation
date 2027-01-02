@@ -386,3 +386,67 @@ for(const closed of [true,false]) test(`desktop failure survives review closure 
     await expect(page.getByText(/vision projector/)).toHaveCount(0);
   }
 });
+
+for(const disconnected of [false,true]) test(`desktop rechecks a completed start on reopen, offline ${disconnected}`,async({page})=>{
+  await mountLibrary(page);
+  const cluster_id='3'.repeat(64),operation_id='4'.repeat(64);
+  const calls:string[]=[];
+  await page.route('**/api/desktop-runtimes-detect',r=>{
+    const offline=disconnected&&calls.length>0;
+    calls.push('detect');
+    return r.fulfill({json:offline?{runtimes:[],startup:{available:true,allowed:true}}:
+      {skulk:{state:'connected',cluster_id,label:'Studio'},runtimes:[]}});
+  });
+  await page.route('**/api/desktop-skulk-start',r=>{
+    calls.push('start');
+    return r.fulfill({json:{state:'unavailable'}});
+  });
+  await page.route('**/api/desktop-skulk',r=>{
+    const action=r.request().postDataJSON().action;
+    calls.push(action);
+    return r.fulfill({json:{state:action==='inspect'?'available':'ready',operation_id}});
+  });
+  await page.goto('/');
+  const open=page.getByRole('button',{name:'Use this model'});
+  const dialog=page.getByRole('dialog');
+  const place=dialog.getByRole('button',{name:'Use in Skulk',exact:true});
+  await open.click();
+  await place.click();
+  await expect(dialog).toContainText('Ready in Skulk');
+  await dialog.getByRole('button',{name:'Done',exact:true}).click();
+  await open.click();
+  if(disconnected)await expect(dialog.getByRole('button',{name:'Prepare for Skulk'})).toBeEnabled();
+  else await expect(place).toBeEnabled();
+  await expect(dialog).not.toContainText('Ready in Skulk');
+  expect(calls).toEqual(['detect','inspect','place','detect',...(disconnected?[]:['inspect'])]);
+});
+
+test('desktop reopens a pending start without replacing its observation',async({page})=>{
+  await mountLibrary(page);
+  const cluster_id='3'.repeat(64),operation_id='4'.repeat(64);
+  const calls:string[]=[];
+  let finish!:()=>void;
+  const pending=new Promise<void>(resolve=>{finish=resolve;});
+  await page.route('**/api/desktop-runtimes-detect',r=>{
+    calls.push('detect');
+    return r.fulfill({json:{skulk:{state:'connected',cluster_id,label:'Studio'},runtimes:[]}});
+  });
+  await page.route('**/api/desktop-skulk',async r=>{
+    const action=r.request().postDataJSON().action;
+    calls.push(action);
+    if(action==='observe')await pending;
+    return r.fulfill({json:{state:action==='inspect'?'available':action==='place'?'starting':'ready',operation_id}});
+  });
+  await page.goto('/');
+  const open=page.getByRole('button',{name:'Use this model'});
+  const dialog=page.getByRole('dialog');
+  await open.click();
+  await dialog.getByRole('button',{name:'Use in Skulk',exact:true}).click();
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  await expect.poll(()=>calls.at(-1)).toBe('observe');
+  await open.click();
+  await expect(dialog).toContainText('Starting in Skulk');
+  finish();
+  await expect(dialog).toContainText('Ready in Skulk');
+  expect(calls).toEqual(['detect','inspect','place','observe']);
+});
